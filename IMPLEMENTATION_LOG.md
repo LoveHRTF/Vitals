@@ -5,6 +5,23 @@
 
 ---
 
+## 2026-12-28（第十一轮）· webview 缓存旧前端 → 磁盘单位"修了还显示 MB"（build 2026-12-28T）
+
+用户：动态单位修了（28S），但主界面磁盘还是固定 MB/s、数字大得笑死人。
+
+### 真凶：WKWebView 缓存
+服务器 `build_spa_response` 给**所有**资源（含 index.html）发 `Cache-Control: public, max-age=3600`。WKWebView 把 index.html + 旧哈希 JS bundle 缓存一小时 → **重启 app 后 webview 仍加载缓存里的旧 index.html（引用旧哈希 JS）→ 跑旧前端**。二进制是新的（28S），前端是旧的，所以磁盘还是固定 MB/s。这也解释了之前若干"修了没生效"的错觉。
+
+### 修
+- index.html → `no-store, no-cache, must-revalidate`（每次拉新，永远拿到最新哈希的 bundle）。
+- 带哈希的 js/css → `public, max-age=3600, immutable`（文件名随内容变，长缓存安全）。
+- 实测 28T：index.html `no-store`，js `immutable`。
+
+### 磁盘动态单位本身（28S 已修，这轮确认部署到位）
+`fmtRate`/`rateParts`：≥1000 MB/s→GB/s、≥1→MB/s、<1→KB/s。idle 实测 61KB/s（KB/s 单位正确）；副行 min/max/avg 混合动态单位。GB/s 阈值是简单算术，高速物理读（NVMe ~3GB/s）时会显示 X.XX GB/s。
+
+---
+
 ## 2026-12-28（第十轮）· 磁盘/网络速率动态单位（build 2026-12-28S）
 
 用户：硬盘速度单位固定在 MB/s 不对，应动态。
