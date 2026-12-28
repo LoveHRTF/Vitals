@@ -121,10 +121,24 @@
 | 系统 | Time Machine 最近备份 | （同上） | `tmutil latestbackup`；About 一行 | P2 / R2.3 |
 | 连接 | **USB/Thunderbolt 设备树** | iStat 招牌面板 | IORegistry IOUSBHost 族枚举 | P2 / R2.3 |
 | 连接 | 显示器刷新率 | iStat | `CGDisplayMode` 主显 refresh rate；About 分辨率行补 | P2 / R2.3 |
-| 控制 | **"阻止睡眠"开关** | caffeinate/iStat 快捷动作 | tray + About 挂 `IOPMAssertion`（PreventUserIdleSystemSleep），个人仪表盘真刚需 | P1 / R2.2 |
+| ~~控制~~ | ~~"阻止睡眠"开关~~ | — | 只读立场（见追加判断 B）：IOPMAssertion 是系统动作，不做 | 撤 |
 | 元功能 | **自定义卡片 / series picker** | Grafana 核心（lite explore） | 从 history 任意序列挑进一张自定义卡；存 config | P2 / R2.3 |
 
 **标杆已覆盖、无需补的**：逐核视图（热力图）、负载、逐接口流量、电池循环、风扇、多机聚合（Beszel hub 对标）、告警状态机+渠道（Beszel 对标）、历史分级（Netdata 对标）、进程表（htop 对标，#8）、托盘读数（iStat 对标）。
+
+### 追加判断（对标表照不出的，我的 opinion）
+
+| # | 项 | 为什么 | 路径 / 批次 |
+|---|----|--------|------------|
+| A | **离散系统事件总线**：外接盘插拔、睡眠/唤醒、电源插拔、Wi-Fi 切换 | 现在全是连续量；逐 SSD 面板加了之后"disk1 何时插上"这类问题查不到。事件落进事件列表 + 自动注释 | IOKit 通知（IOMedia/MachineKit）+ NSWorkspace 睡眠通知 + IOPS power-source 通知 + SCNetworkReachability；P1 / R2.2 |
+| B | **只读立场（用户决定 2026-12-28）**：监控台只观察、不动手 | 无 terminate / eject / Wi-Fi 开关 / 阻止睡眠（IOPMAssertion）等系统动作。配置类写操作（阈值/LAN/端口/注释/静默）属于 dashboard 自身内容，保留 | — |
+| C | **告警静默 / 维护窗口** | 现成痛点：跑 TEST-PLAN 压测脚本（cpu_spin/thermal_sox）会疯狂触发通知。Grafana 标配 | config 加 silence 区间 + 一键 mute；P1 / R2.2 |
+| D | **时间位移对比**：展开视图叠上一周期（1d/7d offset） | 硬件场景"今天比昨天热吗"；history 多拉一个 offset 区间叠绘，成本近零 | P1 / R2.2 |
+| E | **App 模式内嵌 server 崩溃自愈** | headless 有 KeepAlive，App 内嵌的 vitalsd 崩了需要 supervise 循环重启，可靠性底线 | Tauri shell 里 spawn + 重启循环；P1 / R2.1 |
+| F | WidgetKit 桌面小组件 | Stats 的 glanceable 层；但要 Swift extension、破坏单二进制纯度 | P2 / 可选 |
+| G | Hub 机群 rollup 条（哪台在告警）+ "添加 Mac"向导（agent 命令一键复制） | 多机时 hub 页应一眼见 fleet 健康；装 agent 的 UX 门槛 | P2 / R2.3 |
+
+**明确不加**：ML 异常检测（Netdata 那套，单机过度）、per-app 流量归因（已延后）、风扇控制（macOS 27 SMC 写死路）。
 
 ---
 
@@ -140,7 +154,7 @@
 | 批次 | 内容 | 预估 |
 |------|------|------|
 | **R2.1**（纯 UI/薄采集，1 周内） | P0 全部：#1–#7 面板 + 功能 #1–#3 + 进程/线程总数 | ~1 周 |
-| **R2.2**（新采集器，1 周） | #8 进程表、#9/#10 powermetrics 频率+GPU 利用率、#11 电池健康、**每块 SSD 温度+健康面板**（smartctl -j，含逐盘 IO join）+ 标杆 P1：接口 errors/drops、cache 分解并入 #2、充放电速率 W、节流指示、阻止睡眠开关 | ~1 周 |
+| **R2.2**（新采集器，1 周） | #8 进程表、#9/#10 powermetrics 频率+GPU 利用率、#11 电池健康、**每块 SSD 温度+健康面板**（smartctl -j，含逐盘 IO join）+ 标杆 P1：接口 errors/drops、cache 分解并入 #2、充放电速率 W、节流指示 | ~1 周 |
 | **R2.3**（体验，1 周） | 功能 #4–#7 + P2 面板挑做（#14 Wi-Fi、#15 常驻热力图）+ 标杆 P2：连接数、page-in/out、FileVault/TM、USB 设备树、刷新率、自定义卡片 | ~1 周 |
 
 每批配套 TEST-PLAN 增补：R2.1 补 T2/T10 用例（per-iface 断言、分解条求和=used、阈值 UI 持久化、托盘读数与 snapshot 一致）；R2.2 补进程表与 `top`/`powermetrics` 交叉验证（T4 系）、sudo 降级矩阵；R2.3 补导出/事件页/Hub 对比用例。

@@ -263,3 +263,5 @@ button { font-family: var(--font); }
 .prompt-box input:focus { border-color: var(--blue); }
 .prompt-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .icon-btn.primary { background: var(--green); color: #04110c; border: none; font-weight: 600; }
+
+.live-badge .badge-clock { font-variant-numeric: tabular-nums; opacity: 0.75; font-size: 11px; margin-left: 2px; }

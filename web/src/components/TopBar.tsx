@@ -10,11 +10,16 @@ function toLocalInput(ts: number): string {
 }
 
 export function TopBar() {
-  const { view, setView, timeMode, setTimeMode, goLive, wsConnected, hosts, host, setHost } = useStore()
+  const { view, setView, timeMode, setTimeMode, goLive, wsConnected, hosts, host, setHost, frames } = useStore()
   const [showCustom, setShowCustom] = useState(false)
 
   const isLive = timeMode.kind === 'live'
   const range = currentRange(timeMode)
+  // 最新帧的时钟时间——逐秒跳动即证明数据在实时流入（排查"完全不动"用）
+  const lastFrameTs = frames.length ? frames[frames.length - 1].ts_ms : 0
+  const lastFrameClock = lastFrameTs
+    ? new Date(lastFrameTs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    : ''
 
   return (
     <div className="topbar">
@@ -28,7 +33,7 @@ export function TopBar() {
         title={isLive ? (wsConnected ? 'WS 实时推流中' : 'WS 断开，重连中…') : '点击进入 Live'}
       >
         <span className="pulse" />
-        {isLive ? (wsConnected ? 'Live' : 'Live…') : '历史'}
+        {isLive ? (wsConnected ? <>Live{lastFrameClock && <span className="badge-clock"> · {lastFrameClock}</span>}</> : 'Live…') : '历史'}
       </span>
 
       <div className="time-presets">
