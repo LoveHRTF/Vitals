@@ -5,6 +5,16 @@
 
 ---
 
+## 2026-12-28（第七轮）· ANE 卡空 + 内存 69G（build 2026-12-28O）
+
+### ANE 卡为什么是空的
+ANE = Apple Neural Engine（苹果神经网络引擎，M 系列里专门跑 Core ML / 机器学习推理的加速器）。卡片的 `value` 之前**硬编码 `null`**（永远显示"—"），只在副行塞了功耗。macOS 27 上 ANE **利用率**确实无路径（AGX/ANE user client 不支持，见 PUZZLE P11/P12），但 **powermetrics 有 ANE Power** 实测。修：主数字直接显示功耗（单位 W，idle 时 0.00 W，有神经网络负载时实测瓦数），副行注明"利用率 macOS 27 无路径"。不再是空卡。
+
+### 内存为什么显示 69G
+`hw.memsize` = 68719476736 B = **64 GiB**（64×2³⁰）。之前 `ram_gb = memsize / 1e9`（十进制）= 68.72 → 显示"69 GB"。macOS「关于本机」按 **GiB** 报内存（64 GB）。修：DeviceInfo.ram_gb 和 mem 的 used/total/compressed/wired/swap 全改 ÷2³⁰ → "64 GB"。存储保持十进制（÷1e9 → 994 GB ≈ 1TB SSD，符合 Finder/厂商标称）。
+
+---
+
 ## 2026-12-28（第六轮）· 风扇 / 配置面板 / 白屏二次 / 时间轴拉伸（build 2026-12-28N）
 
 用户四连反馈，逐个挖实测。
