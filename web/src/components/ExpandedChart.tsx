@@ -373,6 +373,8 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
 
 export function ExpandedView() {
   const { expanded, setExpanded, timeMode, setTimeMode, annotations, setAnnotations } = useStore()
+  // 应用内注释输入（WKWebView/Tauri 里 window.prompt 不可用）
+  const [prompt, setPrompt] = useState<{ a: number; b: number | null; text: string } | null>(null)
   const range = currentRange(timeMode)
   const now = Math.floor(Date.now() / 1000)
   const from = range?.from ?? now - 3600
@@ -395,17 +397,19 @@ export function ExpandedView() {
     if (timeMode.kind === 'custom' && timeMode.from === nf && timeMode.to === nt) return
     setTimeMode({ kind: 'custom', from: nf, to: nt })
   }
-  const onAddPoint = async (ts: number) => {
-    const text = window.prompt('注释内容：', '')
-    if (text == null) return
-    await api.addAnnotation(Math.floor(ts), text, ['manual'])
-    setAnnotations(await api.annotations(from - 86400, to + 86400))
+  const onAddPoint = (ts: number) => {
+    setPrompt({ a: Math.floor(ts), b: null, text: '' })
   }
-  const onAddRegion = async (f: number, t: number) => {
-    const text = window.prompt('区域注释内容（如：一次编译会话）：', '')
-    if (text == null) return
-    await api.addAnnotation(Math.floor(f), text, ['manual', 'region'], Math.floor(f), Math.floor(t))
+  const onAddRegion = (f: number, t: number) => {
+    setPrompt({ a: Math.floor(f), b: Math.floor(t), text: '' })
+  }
+  const submitPrompt = async () => {
+    if (!prompt) return
+    const text = prompt.text.trim() || (prompt.b != null ? '区域注释' : '手动注释')
+    const tags = prompt.b != null ? ['manual', 'region'] : ['manual']
+    await api.addAnnotation(prompt.a, text, tags, prompt.b != null ? prompt.a : null, prompt.b ?? null)
     setAnnotations(await api.annotations(from - 86400, to + 86400))
+    setPrompt(null)
   }
 
 
@@ -434,6 +438,24 @@ export function ExpandedView() {
         {expanded === 'mem' && <Timeline kind="pressure" from={from} to={to} />}
         {expanded === 'battery' && <Timeline kind="battery" from={from} to={to} />}
 
+        {prompt && (
+          <div className="prompt-overlay" onClick={() => setPrompt(null)}>
+            <div className="prompt-box" onClick={(e) => e.stopPropagation()}>
+              <div className="section-title">{prompt.b != null ? '区域注释' : '点注释'}</div>
+              <input
+                autoFocus
+                value={prompt.text}
+                onChange={(e) => setPrompt({ ...prompt, text: e.target.value })}
+                onKeyDown={(e) => { if (e.key === 'Enter') submitPrompt(); if (e.key === 'Escape') setPrompt(null) }}
+                placeholder={prompt.b != null ? '如：一次编译会话' : '注释内容'}
+              />
+              <div className="prompt-actions">
+                <button className="icon-btn" onClick={() => setPrompt(null)}>取消</button>
+                <button className="icon-btn primary" onClick={submitPrompt}>添加</button>
+              </div>
+            </div>
+          </div>
+        )}
         {inRange.length > 0 && (
           <div className="annot-list">
             <div className="section-title">注释（{inRange.length}）</div>

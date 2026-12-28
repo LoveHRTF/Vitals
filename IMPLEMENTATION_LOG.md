@@ -5,6 +5,36 @@
 
 ---
 
+## 2026-12-28 · 用户反馈修复轮（白屏 / 托盘 / 权限弹窗）
+
+### 1. 白屏（"点击了几个东西后变成空白"）
+- 根因候选（此前已修）：React #310（ExpandedView early return 卡 hooks，踩两次）、uPlot 渲染死循环（setScale→onZoom→新数组 identity 无限重建）、uPlot 缺 parent 参数。headless 全量点击巡游（10 卡展开/关闭 ×2 圈 + 8 预设 + 24h 热力图/zoom/双击/Cmd+注释 + mem/battery timeline + About 全操作 + Hub）零死亡零 pageerror。
+- 用户大概率跑的是修复前的旧 bundle（#310 点卡即白屏）。
+- **防御**：App 加 `AppErrorBoundary`——任何未捕获渲染错误显示"界面出了点问题 + 重新加载"恢复屏而非白屏。
+
+### 2. 托盘图标点击死区
+- 原 icon.png 是 512×512 全幅图直接当 tray 用（NSStatusItem 里尺寸错乱 → 图标右侧、菜单命中区左侧的死区）。
+- 修：gen 专用 `tray-icon.png` 44×44（心电 glyph、透明底、黑色 template 风格），tauri.conf `trayIcon: icons/tray-icon.png + iconAsTemplate: true` → macOS 自动着色、22pt 标准菜单栏尺寸。
+
+### 3. "显示没有权限" → 点击弹授权窗
+- 指 powermetrics 功耗（"需 sudo powermetrics"）。全链路实现：
+  - `POST /api/v1/power/sudo {enable}` → `osascript "do shell script … with administrator privileges"` → **macOS 原生密码弹窗**；
+  - 批准后写 `/etc/sudoers.d/vitals-powermetrics`（`<user> ALL=(root) NOPASSWD: /usr/bin/powermetrics`）→ vitalsd 的 `sudo -n powermetrics` 永久免密；
+  - PowerManager 加 `wake: Notify`——装好 sudoers 立即重试 spawn，不等 60s；
+  - UI：功耗卡 sub 变"⚡ 授予 powermetrics 权限"按钮（stopPropagation 不触发卡片展开）、About 诊断 power 行同款按钮；`api.powerSudo(enable)`。
+- **实测全链路通**：用户输密码批准 → sudoers 落盘 → powermetrics 以 root 跑起来 → 发现解析器按小写 "CPU power:" 匹配而 macOS 27 实际输出 **"CPU Power: 3233 mW"（大写 P）** → 修 parse_line 大小写不敏感 → snapshot 真实值：package 2.74W / GPU 1.42W / ANE 0.07W。功耗卡/展开图/告警（package_w 状态机）自此有数据。
+- powermetrics 路径改绝对路径 /usr/bin/sudo、/usr/bin/powermetrics（LaunchAgent PATH 安全）。
+
+### 回归
+- UI 套件 17/17（套件 T9-04 同步改为操作应用内 prompt-box——window.prompt 在 WKWebView/Tauri 里本来就不可用，注释输入已换成应用内 overlay，浏览器/托盘 App 双端可用）。
+- 点击巡游 2 圈零死亡。App bundle 8.93 MiB 重打，内嵌 serve 8787 + 功耗数据验证通过。
+- 附带：config port 又被 `--port 8795` 测试持久化污染一次（8795），已 reset 8787——CLI --port 持久化是设计行为，测试记得还原。
+
+### Git
+- 本节改动待提交。
+
+---
+
 ## 2026-12-28 · TEST-PLAN 集成测试全轮（报告见 TEST-REPORT.md）
 
 ### 新建测试资产

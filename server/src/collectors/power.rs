@@ -22,17 +22,23 @@ pub struct PowerState {
 
 pub struct PowerManager {
     pub state: Arc<Mutex<PowerState>>,
+    /// 外部 poke（如刚装好 sudoers）→ 立刻重试而非等 60s
+    pub wake: Arc<tokio::sync::Notify>,
 }
 
 impl PowerManager {
     pub fn new() -> Self {
-        Self { state: Arc::new(Mutex::new(PowerState { available: false, detail: "not started".into(), ..Default::default() })) }
+        Self {
+            state: Arc::new(Mutex::new(PowerState { available: false, detail: "not started".into(), ..Default::default() })),
+            wake: Arc::new(tokio::sync::Notify::new()),
+        }
     }
 
     /// 启动后台功耗采集任务。
     pub fn spawn(self) -> Arc<Mutex<PowerState>> {
         let state_out = self.state.clone();
         let state = self.state;
+        let wake = self.wake.clone();
         tokio::spawn(async move {
             loop {
                 let st = {
@@ -55,16 +61,46 @@ impl PowerManager {
                         s.detail = format!("powermetrics unavailable: {} — run `sudo -v` to cache credentials, or enable passwordless sudo", e);
                     }
                 }
-                tokio::time::sleep(Duration::from_secs(60)).await;
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(60)) => {}
+                    _ = wake.notified() => {}
+                }
             }
         });
         state_out
     }
 }
 
+/// 装 /etc/sudoers.d/vitals-powermetrics（免密 /usr/bin/powermetrics）。
+/// osascript "with administrator privileges" → macOS 原生密码授权弹窗。同步阻塞，调用方放 spawn_blocking。
+pub fn install_sudoers() -> anyhow::Result<String> {
+    let user = std::env::var("USER")
+        .or_else(|_| std::env::var("LOGNAME"))
+        .unwrap_or_else(|_| "root".into());
+    let script = format!(
+        "do shell script \"echo '{} ALL=(root) NOPASSWD: /usr/bin/powermetrics' > /etc/sudoers.d/vitals-powermetrics && chmod 440 /etc/sudoers.d/vitals-powermetrics\" with administrator privileges with prompt \"Vitals 需要以 root 运行 powermetrics 来读取 CPU/GPU/ANE 功耗。\"",
+        user
+    );
+    let out = std::process::Command::new("/usr/bin/osascript").arg("-e").arg(&script).output()?;
+    if !out.status.success() {
+        anyhow::bail!("授权未完成: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(format!("{} 已获免密 powermetrics（/etc/sudoers.d/vitals-powermetrics）", user))
+}
+
+/// 撤掉 sudoers 条目（同样走管理员弹窗）。
+pub fn revoke_sudoers() -> anyhow::Result<String> {
+    let script = "do shell script \"rm -f /etc/sudoers.d/vitals-powermetrics\" with administrator privileges with prompt \"Vitals: 移除免密 powermetrics sudo。\"";
+    let out = std::process::Command::new("/usr/bin/osascript").arg("-e").arg(script).output()?;
+    if !out.status.success() {
+        anyhow::bail!("撤销未完成: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok("已移除免密 powermetrics sudo".into())
+}
+
 async fn run_powermetrics(state: &Arc<Mutex<PowerState>>) -> anyhow::Result<()> {
-    let mut child = Command::new("sudo")
-        .args(["-n", "powermetrics", "--samplers", "cpu_power,gpu_power", "-i", "1000", "-n", "999999"])
+    let mut child = Command::new("/usr/bin/sudo")
+        .args(["-n", "/usr/bin/powermetrics", "--samplers", "cpu_power,gpu_power", "-i", "1000", "-n", "999999"])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true)
@@ -132,13 +168,15 @@ fn parse_line(line: &str) -> Option<(Option<f64>, Option<f64>, Option<f64>)> {
     let mut cpu = None;
     let mut gpu = None;
     let mut ane = None;
-    if line.contains("CPU power:") {
+    // 实测 macOS 27 输出是 "CPU Power: 3233 mW"（大写 P）——大小写不敏感匹配
+    let lower = line.to_ascii_lowercase();
+    if lower.contains("cpu power:") {
         cpu = mW(line);
-    } else if line.contains("GPU power:") {
+    } else if lower.contains("gpu power:") {
         gpu = mW(line);
-    } else if line.contains("ANE power:") {
+    } else if lower.contains("ane power:") {
         ane = mW(line);
-    } else if line.contains("Combined Power") {
+    } else if lower.contains("combined power") {
         // "Combined Power (CPU + GPU + ANE): X mW" — 不用，自己加
         return None;
     } else {

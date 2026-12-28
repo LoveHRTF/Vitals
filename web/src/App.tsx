@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import React, { useEffect } from 'react'
 import { api } from './api'
 import { About } from './components/About'
 import { ExpandedView } from './components/ExpandedChart'
@@ -7,6 +7,32 @@ import { Monitor } from './components/Monitor'
 import { TopBar } from './components/TopBar'
 import { useStore } from './store'
 import { startWs, stopWs } from './ws'
+
+// 崩溃兜底：React 树任何未捕获渲染错误 → 恢复界面而非白屏
+class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { error: Error | null }> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props)
+    this.state = { error: null }
+  }
+  static getDerivedStateFromError(error: Error) {
+    return { error }
+  }
+  componentDidCatch(error: Error, info: React.ErrorInfo) {
+    console.error('Vitals UI crash:', error, info.componentStack)
+  }
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="error-screen">
+          <h2>界面出了点问题</h2>
+          <p className="error-msg">{String(this.state.error.message ?? this.state.error)}</p>
+          <button onClick={() => window.location.reload()}>重新加载</button>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
 
 export default function App() {
   const { view, setSnapshot, setConfig, alerts } = useStore()
@@ -29,6 +55,7 @@ export default function App() {
   const recentAlerts = alerts.slice(-3)
 
   return (
+    <AppErrorBoundary>
     <div className="app">
       <TopBar />
       <div className="main">
@@ -46,5 +73,6 @@ export default function App() {
         ))}
       </div>
     </div>
+    </AppErrorBoundary>
   )
 }

@@ -68,7 +68,13 @@ await page.keyboard.down('Meta')
 const cbox = await page.locator('canvas').first().boundingBox().catch(() => null)
 if (cbox) await page.mouse.click(cbox.x + cbox.width / 2, cbox.y + cbox.height / 2)
 await page.keyboard.up('Meta')
-await page.waitForTimeout(2000)
+await page.waitForTimeout(1000)
+// 应用内注释输入框（不再是 window.prompt）
+if (await page.locator('.prompt-box').count()) {
+  await page.fill('.prompt-box input', 'Playwright 套件注释')
+  await page.click('.prompt-box button.primary')
+}
+await page.waitForTimeout(1500)
 const after = await page.evaluate(() => fetch(`/api/v1/annotations?from=${Math.floor(Date.now()/1000)-7200}&to=${Math.floor(Date.now()/1000)+300}`).then(r => r.json()).then(a => a.filter(x => x.kind === 'manual').length))
 ok('T9-04', after > before, `manual annotations before=${before} after=${after}`)
 

@@ -27,6 +27,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v1/stream", get(ws_stream))
         .route("/api/v1/alerts/stream", get(alerts_stream))
         .route("/api/v1/hub/{*path}", get(hub_proxy))
+        .route("/api/v1/power/sudo", post(power_sudo))
         .route("/metrics", get(metrics))
         .with_state(state.clone());
 
@@ -502,4 +503,44 @@ async fn hub_fetch(base: &str, path: &str, query: &str, token: &str) -> anyhow::
         .find(|l| l.to_ascii_lowercase().starts_with("content-type:"))
         .map(|l| l[13..].trim().to_string());
     Ok((status, ctype, body))
+}
+
+
+// ---- powermetrics sudo 授权（osascript 管理员弹窗 → sudoers.d 免密）----
+
+#[derive(Deserialize)]
+struct PowerSudoPatch {
+    enable: bool,
+}
+
+async fn power_sudo(
+    State(state): State<Arc<AppState>>,
+    axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Query(q): Query<TokenQuery>,
+    Json(body): Json<PowerSudoPatch>,
+) -> Response {
+    if !addr.ip().is_loopback() && !token_ok(&state, &headers, q.token.as_deref()) {
+        return (StatusCode::UNAUTHORIZED, "token required").into_response();
+    }
+    let r = if body.enable {
+        tokio::task::spawn_blocking(crate::collectors::power::install_sudoers).await
+    } else {
+        tokio::task::spawn_blocking(crate::collectors::power::revoke_sudoers).await
+    };
+    match r {
+        Ok(Ok(msg)) => {
+            if body.enable {
+                {
+                    let mut cfg = state.config.write().unwrap();
+                    cfg.powermetrics_enabled = true;
+                    let _ = cfg.save();
+                }
+                state.power_wake.notify_one();
+            }
+            Json(serde_json::json!({ "ok": true, "detail": msg })).into_response()
+        }
+        Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("task: {}", e)).into_response(),
+    }
 }

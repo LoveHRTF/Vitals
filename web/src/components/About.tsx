@@ -121,6 +121,9 @@ export function About() {
               <span className={`status-dot ${c.status === 'ok' ? 'ok' : c.status === 'degraded' ? 'warn' : 'missing'}`} />
               <span className="dname">{c.name}</span>
               <span className="ddetail">{c.detail}</span>
+              {c.name.startsWith('power') && c.status !== 'ok' && (
+                <button className="link-btn" onClick={() => { api.powerSudo(true).catch(() => {}) }}>授予权限</button>
+              )}
             </div>
           ))}
         </div>

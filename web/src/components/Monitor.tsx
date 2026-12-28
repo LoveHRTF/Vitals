@@ -206,7 +206,7 @@ export function Monitor() {
           sub={
             pkgTotal > 0
               ? <>cpu {(pkgW ?? 0).toFixed(1)} · gpu {(gpuPower ?? 0).toFixed(1)}{anePower != null && <> · ane {anePower.toFixed(1)}</>}</>
-              : <span className="warn">需 sudo powermetrics（sudo -v 后自动恢复）</span>
+              : <button className="link-btn" onClick={async (e) => { e.stopPropagation(); try { await api.powerSudo(true) } catch { /* 弹窗被取消 */ } }}>⚡ 授予 powermetrics 权限</button>
           }
           points={points['cpu.package_w']} color={GREEN} threshold={th?.package_w ?? null} formatValue={fmtW}
           alert={powerAlert}

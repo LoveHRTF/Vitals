@@ -1,0 +1,32 @@
+import { chromium } from 'playwright'
+const browser = await chromium.launch()
+const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+page.on('pageerror', e => console.log('PAGEERROR:', String(e).slice(0, 200)))
+await page.goto('http://127.0.0.1:8787', { waitUntil: 'domcontentloaded' })
+await page.waitForSelector('.card')
+await page.waitForTimeout(2500)
+await page.evaluate(() => document.querySelector('[data-card="cpu"]').click())
+await page.waitForTimeout(2000)
+const cb = await page.locator('canvas').first().boundingBox()
+// Cmd+click → 应弹应用内 prompt-box（不是 window.prompt）
+await page.keyboard.down('Meta')
+await page.mouse.click(cb.x + cb.width * 0.5, cb.y + cb.height * 0.5)
+await page.keyboard.up('Meta')
+await page.waitForTimeout(800)
+const hasPrompt = await page.evaluate(() => document.querySelectorAll('.prompt-box').length)
+console.log('prompt-box appeared:', hasPrompt === 1)
+if (hasPrompt) {
+  await page.fill('.prompt-box input', 'Playwright 应用内注释')
+  await page.click('.prompt-box button.primary')
+  await page.waitForTimeout(1200)
+  const saved = await page.evaluate(() => fetch('/api/v1/annotations?from=' + (Math.floor(Date.now()/1000)-300) + '&to=' + (Math.floor(Date.now()/1000)+300)).then(r => r.json()).then(a => a.some(x => x.text.includes('应用内注释'))))
+  console.log('annotation saved:', saved)
+  const listed = await page.evaluate(() => document.body.innerText.includes('应用内注释'))
+  console.log('annotation listed in modal:', listed)
+}
+// 功耗卡按钮存在？
+await page.evaluate(() => document.querySelector('.modal-backdrop')?.click())
+await page.waitForTimeout(600)
+const powerBtn = await page.evaluate(() => { const b = Array.from(document.querySelectorAll('.link-btn')).find(x => x.textContent.includes('powermetrics')); return b ? b.textContent.trim() : null })
+console.log('power grant button:', powerBtn)
+await browser.close()

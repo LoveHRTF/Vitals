@@ -20,6 +20,8 @@ pub struct AppState {
     pub ring: Arc<Ring>,
     pub collectors: Mutex<CollectorSet>,
     pub power: Arc<Mutex<crate::collectors::PowerState>>,
+    /// powermetrics 即时重试信号（sudoers 装好后 poke）
+    pub power_wake: Arc<tokio::sync::Notify>,
     pub tx: broadcast::Sender<Frame>,
     pub alerts_tx: broadcast::Sender<AlertEvent>,
     pub alerts: Arc<Alerts>,
@@ -58,6 +60,7 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
     let (alerts_tx, _) = broadcast::channel::<AlertEvent>(32);
     let alerts = Arc::new(Alerts::new(db.clone(), alerts_tx.clone(), config.thresholds.clone()));
     let power_mgr = PowerManager::new();
+    let power_wake = power_mgr.wake.clone();
     let power = power_mgr.spawn();
     let collectors = CollectorSet::new();
     let device = collectors.device.clone();
@@ -68,6 +71,7 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
         ring: ring.clone(),
         collectors: Mutex::new(collectors),
         power: power.clone(),
+        power_wake,
         tx: tx.clone(),
         alerts_tx: alerts_tx.clone(),
         alerts: alerts.clone(),
