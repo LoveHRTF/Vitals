@@ -1,0 +1,408 @@
+//! 路由：/api/v1/* + WS /api/v1/stream + /metrics + SPA。
+//! 鉴权：loopback 豁免；远程需 token（?token= / Authorization: Bearer / X-Vitals-Token）。
+
+use std::sync::Arc;
+
+use axum::extract::{Query, State, WebSocketUpgrade};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::Deserialize;
+use tokio::sync::broadcast;
+
+use crate::api::{assets, build_spa_response, AppState};
+use crate::config::{Config, Thresholds};
+use crate::types::Annotation;
+
+pub fn router(state: Arc<AppState>) -> Router {
+    let api = Router::new()
+        .route("/api/v1/snapshot", get(snapshot))
+        .route("/api/v1/device", get(device))
+        .route("/api/v1/history", get(history))
+        .route("/api/v1/annotations", get(list_annotations).post(add_annotation))
+        .route("/api/v1/config", get(get_config).post(post_config))
+        .route("/api/v1/collectors", get(collectors))
+        .route("/api/v1/stream", get(ws_stream))
+        .route("/api/v1/alerts/stream", get(alerts_stream))
+        .route("/metrics", get(metrics))
+        .with_state(state.clone());
+
+    Router::new()
+        .merge(api)
+        .fallback(spa)
+        .with_state(state)
+}
+
+// ---- token 鉴权 ----
+
+fn token_ok(state: &AppState, headers: &HeaderMap, query_token: Option<&str>) -> bool {
+    // loopback 由调用方判断；这里只验 token
+    let cfg = state.config.read().unwrap();
+    if cfg.token.is_empty() {
+        return true;
+    }
+    if let Some(qt) = query_token {
+        if qt == cfg.token {
+            return true;
+        }
+    }
+    if let Some(auth) = headers.get("authorization").and_then(|v| v.to_str().ok()) {
+        if let Some(t) = auth.strip_prefix("Bearer ") {
+            if t == cfg.token {
+                return true;
+            }
+        }
+    }
+    if let Some(t) = headers.get("x-vitals-token").and_then(|v| v.to_str().ok()) {
+        if t == cfg.token {
+            return true;
+        }
+    }
+    false
+}
+
+// ---- handlers ----
+
+async fn snapshot(
+    State(state): State<Arc<AppState>>,
+    axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Query(q): Query<TokenQuery>,
+) -> Response {
+    if !addr.ip().is_loopback() && !token_ok(&state, &headers, q.token.as_deref()) {
+        return (StatusCode::UNAUTHORIZED, "token required").into_response();
+    }
+    let mut snap = state.snapshot();
+    snap.history = Some(crate::types::HistoryBlock {
+        window_s: 300,
+        step_s: 1,
+        series: state.ring.series(300, crate::store::DEFAULT_SERIES),
+    });
+    Json(snap).into_response()
+}
+
+async fn device(State(state): State<Arc<AppState>>) -> Json<crate::types::DeviceInfo> {
+    Json(state.device.clone())
+}
+
+#[derive(Deserialize)]
+struct TokenQuery {
+    token: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct HistoryQuery {
+    series: String,
+    from: i64,
+    to: i64,
+    #[serde(default)]
+    step: Option<String>, // "auto" 或数字
+}
+
+async fn history(
+    State(state): State<Arc<AppState>>,
+    axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Query(q): Query<HistoryQuery>,
+) -> Response {
+    if !addr.ip().is_loopback() && !token_ok(&state, &headers, None) {
+        return (StatusCode::UNAUTHORIZED, "token required").into_response();
+    }
+    let series: Vec<String> = q.series.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    if series.is_empty() {
+        return (StatusCode::BAD_REQUEST, "series required").into_response();
+    }
+    let step = q.step.as_deref().and_then(|s| {
+        if s == "auto" {
+            None
+        } else {
+            s.parse::<u32>().ok()
+        }
+    });
+    match state.db.query_history(&series, q.from, q.to, step) {
+        Ok((step_s, data)) => Json(serde_json::json!({ "step_s": step_s, "series": data })).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+async fn list_annotations(
+    State(state): State<Arc<AppState>>,
+    axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Query(q): Query<RangeQuery>,
+) -> Response {
+    if !addr.ip().is_loopback() && !token_ok(&state, &headers, q.token.as_deref()) {
+        return (StatusCode::UNAUTHORIZED, "token required").into_response();
+    }
+    let now = chrono::Utc::now().timestamp();
+    let from = q.from.unwrap_or(now - 7 * 86400);
+    let to = q.to.unwrap_or(now);
+    match state.db.list_annotations(from, to) {
+        Ok(list) => Json(list).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct RangeQuery {
+    from: Option<i64>,
+    to: Option<i64>,
+    token: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct AnnotationIn {
+    ts: i64,
+    text: String,
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default)]
+    region_from: Option<i64>,
+    #[serde(default)]
+    region_to: Option<i64>,
+    token: Option<String>,
+}
+
+async fn add_annotation(
+    State(state): State<Arc<AppState>>,
+    axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<AnnotationIn>,
+) -> Response {
+    if !addr.ip().is_loopback() && !token_ok(&state, &headers, body.token.as_deref()) {
+        return (StatusCode::UNAUTHORIZED, "token required").into_response();
+    }
+    match state.db.add_annotation(body.ts, &body.text, &body.tags, body.region_from, body.region_to, "manual") {
+        Ok(id) => Json(Annotation { id, ts: body.ts, text: body.text, tags: body.tags, region_from: body.region_from, region_to: body.region_to, kind: "manual".into() }).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ConfigPatch {
+    port: Option<u16>,
+    lan_enabled: Option<bool>,
+    powermetrics_enabled: Option<bool>,
+    thresholds: Option<Thresholds>,
+    token: Option<String>,
+}
+
+async fn get_config(State(state): State<Arc<AppState>>) -> axum::response::Response {
+    let cfg = state.config.read().unwrap().clone();
+    // About 页 "服务与访问" 卡数据：LAN 地址 + mDNS 名（DESIGN §5）
+    let lan_ip = local_lan_ip().unwrap_or_else(|| "127.0.0.1".to_string());
+    let lan_url = if cfg.lan_enabled {
+        format!("http://{}:{}", lan_ip, cfg.port)
+    } else {
+        format!("http://127.0.0.1:{}", cfg.port)
+    };
+    let body = serde_json::json!({
+        "port": cfg.port,
+        "lan_enabled": cfg.lan_enabled,
+        "token": cfg.token,
+        "powermetrics_enabled": cfg.powermetrics_enabled,
+        "thresholds": cfg.thresholds,
+        "autostart": crate::service::is_installed(),
+        "lan_url": lan_url,
+        "mdns_name": if cfg.lan_enabled { "vitals.local" } else { "" },
+        "running": true,
+        "started_ms": state.started_ms,
+    });
+    axum::Json(body).into_response()
+}
+
+fn local_lan_ip() -> Option<String> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("8.8.8.8:80").ok()?;
+    match socket.local_addr().ok()?.ip() {
+        std::net::IpAddr::V4(v4) => Some(v4.to_string()),
+        _ => None,
+    }
+}
+
+async fn post_config(
+    State(state): State<Arc<AppState>>,
+    axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Json(patch): Json<ConfigPatch>,
+) -> Response {
+    if !addr.ip().is_loopback() && !token_ok(&state, &headers, None) {
+        return (StatusCode::UNAUTHORIZED, "token required").into_response();
+    }
+    {
+        let mut cfg = state.config.write().unwrap();
+        if let Some(p) = patch.port {
+            cfg.port = p;
+        }
+        if let Some(l) = patch.lan_enabled {
+            cfg.lan_enabled = l;
+        }
+        if let Some(pm) = patch.powermetrics_enabled {
+            cfg.powermetrics_enabled = pm;
+        }
+        if let Some(t) = patch.thresholds {
+            cfg.thresholds = t.clone();
+            state.alerts.set_thresholds(t);
+        }
+        if let Some(tk) = patch.token {
+            if !tk.is_empty() {
+                cfg.token = tk;
+            }
+        }
+        if let Err(e) = cfg.save() {
+            return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+        }
+    }
+    Json(state.config.read().unwrap().clone()).into_response()
+}
+
+async fn collectors(State(state): State<Arc<AppState>>) -> Json<Vec<crate::types::CollectorDiag>> {
+    Json(state.snapshot().collectors)
+}
+
+// ---- WS ----
+
+async fn ws_stream(
+    ws: WebSocketUpgrade,
+    State(state): State<Arc<AppState>>,
+    axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Query(q): Query<TokenQuery>,
+) -> Response {
+    if !addr.ip().is_loopback() && !token_ok(&state, &headers, q.token.as_deref()) {
+        return (StatusCode::UNAUTHORIZED, "token required").into_response();
+    }
+    ws.on_upgrade(move |socket| handle_ws(socket, state))
+}
+
+async fn handle_ws(mut socket: axum::extract::ws::WebSocket, state: Arc<AppState>) {
+    use axum::extract::ws::Message;
+    use futures::{SinkExt, StreamExt};
+    let mut rx = state.tx.subscribe();
+    // 首帧：当前快照
+    if let Ok(f) = rx.recv().await {
+        if socket.send(Message::Text(serde_json::to_string(&f).unwrap_or_default().into())).await.is_err() {
+            return;
+        }
+    }
+    loop {
+        tokio::select! {
+            r = rx.recv() => {
+                match r {
+                    Ok(f) => {
+                        let txt = serde_json::to_string(&f).unwrap_or_default();
+                        if socket.send(Message::Text(txt.into())).await.is_err() { break; }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                }
+            }
+            msg = socket.next() => {
+                match msg {
+                    Some(Ok(m)) => {
+                        if matches!(m, axum::extract::ws::Message::Close(_)) { break; }
+                    }
+                    Some(Err(_)) => break,
+                    None => break,
+                }
+            }
+        }
+    }
+}
+
+async fn alerts_stream(
+    ws: WebSocketUpgrade,
+    State(state): State<Arc<AppState>>,
+    axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Query(q): Query<TokenQuery>,
+) -> Response {
+    if !addr.ip().is_loopback() && !token_ok(&state, &headers, q.token.as_deref()) {
+        return (StatusCode::UNAUTHORIZED, "token required").into_response();
+    }
+    ws.on_upgrade(move |socket| handle_alerts_ws(socket, state))
+}
+
+async fn handle_alerts_ws(mut socket: axum::extract::ws::WebSocket, state: Arc<AppState>) {
+    use axum::extract::ws::Message;
+    use futures::{SinkExt, StreamExt};
+    // 告警事件走独立 broadcast channel（Alerts 内部发送）
+    let mut rx = state.alerts_tx.subscribe();
+    loop {
+        tokio::select! {
+            r = rx.recv() => {
+                match r {
+                    Ok(ev) => {
+                        let txt = serde_json::to_string(&ev).unwrap_or_default();
+                        if socket.send(Message::Text(txt.into())).await.is_err() { break; }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                }
+            }
+            msg = socket.next() => {
+                match msg {
+                    Some(Ok(m)) => { if matches!(m, axum::extract::ws::Message::Close(_)) { break; } }
+                    _ => break,
+                }
+            }
+        }
+    }
+}
+
+// ---- Prometheus ----
+
+async fn metrics(State(state): State<Arc<AppState>>) -> Response {
+    let snap = state.snapshot();
+    let mut out = String::new();
+    out.push_str("# HELP vitals_cpu_util CPU utilization (0-1)\n# TYPE vitals_cpu_util gauge\n");
+    out.push_str(&format!("vitals_cpu_util {}\n", snap.cpu.util));
+    out.push_str("# HELP vitals_cpu_temp_c CPU temperature celsius\n# TYPE vitals_cpu_temp_c gauge\n");
+    if let Some(t) = snap.cpu.temp_c {
+        out.push_str(&format!("vitals_cpu_temp_c {}\n", t));
+    }
+    out.push_str("# HELP vitals_package_w CPU package power watts\n# TYPE vitals_package_w gauge\n");
+    if let Some(w) = snap.cpu.package_w {
+        out.push_str(&format!("vitals_package_w {}\n", w));
+    }
+    if let Some(w) = snap.gpu.power_w {
+        out.push_str(&format!("vitals_gpu_power_w {}\n", w));
+    }
+    out.push_str("# HELP vitals_mem_used_bytes memory used bytes\n# TYPE vitals_mem_used_bytes gauge\n");
+    out.push_str(&format!("vitals_mem_used_bytes {}\n", (snap.mem.used_gb * 1e9) as i64));
+    out.push_str("# HELP vitals_mem_pressure memory pressure (0 normal 1 warn 2 critical)\n# TYPE vitals_mem_pressure gauge\n");
+    let p = match snap.mem.pressure.as_str() { "critical" => 2, "warn" => 1, _ => 0 };
+    out.push_str(&format!("vitals_mem_pressure {}\n", p));
+    out.push_str("# HELP vitals_disk_read_mbs disk read MB/s\n# TYPE vitals_disk_read_mbs gauge\n");
+    out.push_str(&format!("vitals_disk_read_mbs {}\nvitals_disk_write_mbs {}\n", snap.disk.read_mbs, snap.disk.write_mbs));
+    let rx: f64 = snap.net.values().map(|i| i.rx_mbs).sum();
+    let tx: f64 = snap.net.values().map(|i| i.tx_mbs).sum();
+    out.push_str(&format!("vitals_net_rx_mbs {}\nvitals_net_tx_mbs {}\n", rx, tx));
+    if let Some(b) = &snap.battery {
+        if let Some(pct) = b.pct {
+            out.push_str(&format!("vitals_battery_pct {}\n", pct));
+        }
+    }
+    out.push_str(&format!("vitals_self_cpu_pct {}\nvitals_self_rss_mb {}\n", snap.selfmon.cpu_pct, snap.selfmon.rss_mb));
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(
+        axum::http::header::CONTENT_TYPE,
+        "text/plain; version=0.0.4".parse().unwrap(),
+    );
+    (StatusCode::OK, headers, out).into_response()
+}
+
+// ---- SPA ----
+
+async fn spa(uri: axum::http::Uri, State(state): State<Arc<AppState>>) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    let path = if path.is_empty() { "index.html" } else { path };
+    // SPA fallback：非资产路径回 index.html
+    let resp = build_spa_response(path);
+    if resp.status() == StatusCode::NOT_FOUND && !path.contains('.') {
+        return build_spa_response("index.html");
+    }
+    let _ = state;
+    resp
+}

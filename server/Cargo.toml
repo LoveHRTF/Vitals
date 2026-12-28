@@ -1,0 +1,31 @@
+[package]
+name = "vitalsd"
+version.workspace = true
+edition.workspace = true
+description = "Vitals — Mac hardware monitor: collectors + axum server + headless daemon"
+
+[lib]
+name = "vitalsd"
+path = "src/lib.rs"
+
+[[bin]]
+name = "vitalsd"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util", "process", "signal"] }
+axum = { version = "0.8", features = ["ws"] }
+tower-http = { version = "0.6", features = ["cors"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+libc = "0.2"
+mdns-sd = "0.13"
+rust-embed = "8"
+rand = "0.8"
+toml = "0.8"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+futures = "0.3"
+chrono = { version = "0.4", features = ["serde"] }

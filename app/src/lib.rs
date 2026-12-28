@@ -1,0 +1,152 @@
+//! Vitals.app Tauri 2 shell：窗口 + 菜单栏托盘 + LAN 开关 + 开机自启。
+//! server 就是进程内同一个 vitalsd axum 实例（DESIGN §3 关键决策：单二进制双壳）。
+
+use std::io::{Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Manager};
+
+static LAN_ON: AtomicBool = AtomicBool::new(false);
+
+fn server_port() -> u16 {
+    vitalsd::Config::load().port
+}
+
+/// 极简 HTTP（loopback，token 豁免）
+fn http(method: &str, path: &str, body: Option<&str>) -> Result<String, String> {
+    let port = server_port();
+    let mut stream = std::net::TcpStream::connect(format!("127.0.0.1:{}", port)).map_err(|e| e.to_string())?;
+    let mut req = format!("{} {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n", method, path, port);
+    match body {
+        Some(b) => {
+            req.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", b.len()));
+        }
+        None => req.push_str("Content-Length: 0\r\n"),
+    }
+    req.push_str("Connection: close\r\n\r\n");
+    if let Some(b) = body {
+        req.push_str(b);
+    }
+    stream.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
+    stream.flush().map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    stream.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    let s = String::from_utf8_lossy(&buf).into_owned();
+    // 去掉 header
+    let body = s.split_once("\r\n\r\n").map(|(_, b)| b.to_string()).unwrap_or(s);
+    Ok(body)
+}
+
+#[tauri::command]
+fn get_config() -> Result<serde_json::Value, String> {
+    let s = http("GET", "/api/v1/config", None)?;
+    serde_json::from_str(&s).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_config(patch: serde_json::Value) -> Result<serde_json::Value, String> {
+    let s = http("POST", "/api/v1/config", Some(&patch.to_string()))?;
+    serde_json::from_str(&s).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn toggle_lan(enabled: bool) -> Result<serde_json::Value, String> {
+    LAN_ON.store(enabled, Ordering::Relaxed);
+    let patch = serde_json::json!({ "lan_enabled": enabled });
+    set_config(patch)
+}
+
+#[tauri::command]
+fn lan_state() -> bool {
+    LAN_ON.load(Ordering::Relaxed)
+}
+
+#[tauri::command]
+fn install_autostart(lan: bool) -> Result<(), String> {
+    vitalsd::service::install(lan).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn uninstall_autostart() -> Result<(), String> {
+    vitalsd::service::uninstall().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn autostart_installed() -> bool {
+    vitalsd::service::is_installed()
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            // 进程内启动 vitalsd server（同一 axum 实例）
+            let port = server_port();
+            std::thread::spawn(move || {
+                let opts = vitalsd::ServeOpts { port, lan: false, bind: None, token: None, hub_url: None };
+                if let Err(e) = vitalsd::run_serve(opts) {
+                    eprintln!("vitalsd server error: {}", e);
+                }
+            });
+            // 等 server 起来
+            std::thread::sleep(std::time::Duration::from_millis(600));
+
+            // 托盘
+            let open_item = MenuItem::with_id(app, "open", "打开 Vitals", true, None::<&str>)?;
+            let lan_item = MenuItem::with_id(app, "lan", "暴露到局域网", true, None::<&str>)?;
+            let autostart_item = MenuItem::with_id(app, "autostart", "开机自启", true, None::<&str>)?;
+            let sep = PredefinedMenuItem::separator(app)?;
+            let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open_item, &lan_item, &autostart_item, &sep, &quit_item])?;
+
+            let _tray = TrayIconBuilder::new()
+                .menu(&menu)
+                .tooltip("Vitals")
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "open" => show_main(app),
+                    "lan" => {
+                        let new = !LAN_ON.load(Ordering::Relaxed);
+                        LAN_ON.store(new, Ordering::Relaxed);
+                        // fire-and-forget：子线程发 config PATCH（托盘回调里不能 await）
+                        std::thread::spawn(move || {
+                            let _ = http("POST", "/api/v1/config", Some(&serde_json::json!({ "lan_enabled": new }).to_string()));
+                        });
+                    }
+                    "autostart" => {
+                        let installed = vitalsd::service::is_installed();
+                        std::thread::spawn(move || {
+                            if installed {
+                                let _ = vitalsd::service::uninstall();
+                            } else {
+                                let _ = vitalsd::service::install(LAN_ON.load(Ordering::Relaxed));
+                            }
+                        });
+                    }
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .build(app)?;
+
+            // 初始窗口隐藏，托盘打开
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_config,
+            set_config,
+            toggle_lan,
+            lan_state,
+            install_autostart,
+            uninstall_autostart,
+            autostart_installed
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

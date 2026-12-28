@@ -1,0 +1,101 @@
+//! vitalsd CLI。模式：
+//!   vitalsd                        内嵌服务（127.0.0.1:8787）
+//!   vitalsd --serve [--port P] [--lan] [--bind ADDR] [--token T]
+//!   vitalsd --hub [--port P]       多 Mac 聚合 hub
+//!   vitalsd --agent <url> [--agent-token T] [--host-id ID]
+//!   vitalsd --install-service [--lan] / --uninstall-service
+//!   vitalsd --token                打印当前 token
+
+fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "vitalsd=info,warn".into()),
+        )
+        .init();
+
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut mode = "serve";
+    let mut port: u16 = 0;
+    let mut lan = false;
+    let mut bind: Option<String> = None;
+    let mut token: Option<String> = None;
+    let mut agent_url: Option<String> = None;
+    let mut host_id: Option<String> = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--serve" => mode = "serve",
+            "--hub" => mode = "hub",
+            "--agent" => {
+                mode = "agent";
+                agent_url = args.get(i + 1).cloned();
+                i += 1;
+            }
+            "--install-service" => mode = "install",
+            "--uninstall-service" => mode = "uninstall",
+            "--token" => mode = "print-token",
+            "--port" => {
+                port = args.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or(8787);
+                i += 1;
+            }
+            "--lan" => lan = true,
+            "--bind" => {
+                bind = args.get(i + 1).cloned();
+                i += 1;
+            }
+            "--token-value" => {
+                token = args.get(i + 1).cloned();
+                i += 1;
+            }
+            "--agent-token" => {
+                token = args.get(i + 1).cloned();
+                i += 1;
+            }
+            "--host-id" => {
+                host_id = args.get(i + 1).cloned();
+                i += 1;
+            }
+            other => {
+                eprintln!("unknown arg: {}", other);
+                std::process::exit(2);
+            }
+        }
+        i += 1;
+    }
+
+    match mode {
+        "serve" => {
+            let opts = vitalsd::ServeOpts {
+                port: if port == 0 { 8787 } else { port },
+                lan,
+                bind,
+                token,
+                hub_url: None,
+            };
+            vitalsd::run_serve(opts)
+        }
+        "hub" => vitalsd::run_hub(if port == 0 { 8788 } else { port }),
+        "agent" => {
+            let url = agent_url.ok_or_else(|| anyhow::anyhow!("--agent needs a url"))?;
+            vitalsd::run_agent(url, token, host_id, port)
+        }
+        "install" => {
+            vitalsd::service::install(lan)?;
+            println!("LaunchAgent installed: ~/Library/LaunchAgents/dev.vitals.server.plist");
+            Ok(())
+        }
+        "uninstall" => {
+            vitalsd::service::uninstall()?;
+            println!("LaunchAgent removed.");
+            Ok(())
+        }
+        "print-token" => {
+            let c = vitalsd::Config::load();
+            println!("{}", c.token);
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}

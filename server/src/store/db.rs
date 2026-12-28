@@ -1,0 +1,355 @@
+//! SQLite 分级保留存储：raw 1s×24h → 1min×90d → 5min×1y（DESIGN §3/§8 M4）。
+//! 宽表 + per_core/temps JSON blob。compaction 幂等（INSERT OR REPLACE + ts 主键）。
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Mutex;
+
+use rusqlite::{params, Connection, OptionalExtension};
+
+use crate::types::{Annotation, Frame};
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS samples_1s (
+  ts INTEGER PRIMARY KEY,
+  cpu_util REAL, cpu_p_res REAL, cpu_e_res REAL, cpu_temp REAL, package_w REAL,
+  gpu_util REAL, gpu_power REAL, gpu_temp REAL,
+  ane_util REAL, ane_power REAL,
+  mem_used_gb REAL, mem_pressure INTEGER, swap_gb REAL, compressed_gb REAL,
+  disk_r_mbs REAL, disk_w_mbs REAL, net_rx_mbs REAL, net_tx_mbs REAL,
+  batt_pct REAL, batt_charging INTEGER, fan_rpm REAL,
+  self_cpu REAL, self_rss REAL,
+  per_core BLOB, temps BLOB
+);
+CREATE TABLE IF NOT EXISTS samples_1m (
+  ts INTEGER PRIMARY KEY,
+  cpu_util REAL, cpu_p_res REAL, cpu_e_res REAL, cpu_temp REAL, package_w REAL,
+  gpu_util REAL, gpu_power REAL, gpu_temp REAL,
+  ane_util REAL, ane_power REAL,
+  mem_used_gb REAL, mem_pressure INTEGER, swap_gb REAL, compressed_gb REAL,
+  disk_r_mbs REAL, disk_w_mbs REAL, net_rx_mbs REAL, net_tx_mbs REAL,
+  batt_pct REAL, batt_charging INTEGER, fan_rpm REAL,
+  self_cpu REAL, self_rss REAL,
+  per_core BLOB, temps BLOB
+);
+CREATE TABLE IF NOT EXISTS samples_5m (
+  ts INTEGER PRIMARY KEY,
+  cpu_util REAL, cpu_p_res REAL, cpu_e_res REAL, cpu_temp REAL, package_w REAL,
+  gpu_util REAL, gpu_power REAL, gpu_temp REAL,
+  ane_util REAL, ane_power REAL,
+  mem_used_gb REAL, mem_pressure INTEGER, swap_gb REAL, compressed_gb REAL,
+  disk_r_mbs REAL, disk_w_mbs REAL, net_rx_mbs REAL, net_tx_mbs REAL,
+  batt_pct REAL, batt_charging INTEGER, fan_rpm REAL,
+  self_cpu REAL, self_rss REAL,
+  per_core BLOB, temps BLOB
+);
+CREATE TABLE IF NOT EXISTS annotations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts INTEGER NOT NULL,
+  text TEXT NOT NULL DEFAULT '',
+  tags TEXT NOT NULL DEFAULT '',
+  region_from INTEGER, region_to INTEGER,
+  kind TEXT NOT NULL DEFAULT 'manual'
+);
+CREATE INDEX IF NOT EXISTS idx_annotations_ts ON annotations(ts);
+CREATE TABLE IF NOT EXISTS hub_hosts (
+  host_id TEXT PRIMARY KEY,
+  name TEXT, last_seen INTEGER, device TEXT
+);
+CREATE TABLE IF NOT EXISTS hub_samples (
+  host_id TEXT, ts INTEGER, data BLOB,
+  PRIMARY KEY (host_id, ts)
+);
+";
+
+const SAMPLE_COLS: &[&str] = &[
+    "cpu_util", "cpu_p_res", "cpu_e_res", "cpu_temp", "package_w",
+    "gpu_util", "gpu_power", "gpu_temp",
+    "ane_util", "ane_power",
+    "mem_used_gb", "mem_pressure", "swap_gb", "compressed_gb",
+    "disk_r_mbs", "disk_w_mbs", "net_rx_mbs", "net_tx_mbs",
+    "batt_pct", "batt_charging", "fan_rpm",
+    "self_cpu", "self_rss",
+];
+
+/// series 名 → 列名
+fn col_for(series: &str) -> Option<&'static str> {
+    Some(match series {
+        "cpu.util" => "cpu_util",
+        "cpu.p_residency" => "cpu_p_res",
+        "cpu.e_residency" => "cpu_e_res",
+        "cpu.temp_c" => "cpu_temp",
+        "cpu.package_w" => "package_w",
+        "gpu.util" => "gpu_util",
+        "gpu.power_w" => "gpu_power",
+        "gpu.temp_c" => "gpu_temp",
+        "ane.util" => "ane_util",
+        "ane.power_w" => "ane_power",
+        "mem.used_gb" => "mem_used_gb",
+        "mem.pressure" => "mem_pressure",
+        "mem.swap_gb" => "swap_gb",
+        "mem.compressed_gb" => "compressed_gb",
+        "disk.read_mbs" => "disk_r_mbs",
+        "disk.write_mbs" => "disk_w_mbs",
+        "net.rx_mbs" => "net_rx_mbs",
+        "net.tx_mbs" => "net_tx_mbs",
+        "batt.pct" => "batt_pct",
+        "fan.rpm" => "fan_rpm",
+        "self.cpu_pct" => "self_cpu",
+        "self.rss_mb" => "self_rss",
+        _ => return None,
+    })
+}
+
+pub struct Db {
+    conn: Mutex<Connection>,
+}
+
+impl Db {
+    pub fn open(path: &Path) -> anyhow::Result<Self> {
+        let conn = Connection::open(path)?;
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
+        conn.execute_batch(SCHEMA)?;
+        Ok(Self { conn: Mutex::new(conn) })
+    }
+
+    pub fn insert_sample(&self, ts_s: i64, f: &Frame) -> anyhow::Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let per_core = serde_json::to_string(&f.cpu.per_core)?;
+        let temps = serde_json::to_string(&f.temps)?;
+        let pressure = match f.mem.pressure.as_str() {
+            "critical" => 2,
+            "warn" => 1,
+            _ => 0,
+        };
+        let charging = f.battery.as_ref().map(|b| b.charging as i32).unwrap_or(-1);
+        let fan_rpm = f.fans.first().map(|x| x.rpm as f64);
+        let nan = f64::NAN;
+        conn.execute(
+            "INSERT OR REPLACE INTO samples_1s (ts, cpu_util, cpu_p_res, cpu_e_res, cpu_temp, package_w,
+             gpu_util, gpu_power, gpu_temp, ane_util, ane_power,
+             mem_used_gb, mem_pressure, swap_gb, compressed_gb,
+             disk_r_mbs, disk_w_mbs, net_rx_mbs, net_tx_mbs,
+             batt_pct, batt_charging, fan_rpm, self_cpu, self_rss, per_core, temps)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
+            params![
+                ts_s,
+                f.cpu.util, f.cpu.p_residency, f.cpu.e_residency,
+                f.cpu.temp_c.unwrap_or(nan), f.cpu.package_w.unwrap_or(nan),
+                f.gpu.util.unwrap_or(nan), f.gpu.power_w.unwrap_or(nan), f.gpu.temp_c.unwrap_or(nan),
+                f.ane.util.unwrap_or(nan), f.ane.power_w.unwrap_or(nan),
+                f.mem.used_gb, pressure, f.mem.swap_gb, f.mem.compressed_gb,
+                f.disk.read_mbs, f.disk.write_mbs,
+                f.net.values().map(|i| i.rx_mbs).sum::<f64>(),
+                f.net.values().map(|i| i.tx_mbs).sum::<f64>(),
+                f.battery.as_ref().and_then(|b| b.pct).unwrap_or(nan),
+                charging,
+                fan_rpm.unwrap_or(nan),
+                f.selfmon.cpu_pct, f.selfmon.rss_mb,
+                per_core, temps,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// 范围查询。step=auto → 目标 ~600 点/序列，按范围选档（1s/1min/5min）。
+    /// 返回 series → [(ts, value)]。
+    pub fn query_history(&self, series: &[String], from: i64, to: i64, step_req: Option<u32>) -> anyhow::Result<(u32, BTreeMap<String, Vec<(i64, f64)>>)> {
+        let range = (to - from).max(1);
+        // 档位选择
+        let (tier, tier_step): (&str, i64) = if range <= 86400 {
+            ("samples_1s", 1)
+        } else if range <= 90 * 86400 {
+            ("samples_1m", 60)
+        } else {
+            ("samples_5m", 300)
+        };
+        let step = step_req.unwrap_or_else(|| {
+            let auto = (range / 600).max(1) as u32;
+            // 对齐到档位粒度
+            auto.max(tier_step as u32)
+        });
+        let step = step.max(tier_step as u32) as i64;
+
+        let conn = self.conn.lock().unwrap();
+        let mut out: BTreeMap<String, Vec<(i64, f64)>> = BTreeMap::new();
+        let blob_series: Vec<&String> = series.iter().filter(|s| s.starts_with("cpu.core.") || s.starts_with("temp.")).collect();
+        let col_series: Vec<&String> = series.iter().filter(|s| col_for(s).is_some()).collect();
+
+        if !col_series.is_empty() {
+            let mut sql = format!(
+                "SELECT ts/{}*{} AS bts, {} FROM {} WHERE ts >= ?1 AND ts <= ?2 GROUP BY bts ORDER BY bts",
+                step,
+                step,
+                col_series
+                    .iter()
+                    .map(|s| format!("AVG({})", col_for(s).unwrap()))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                tier
+            );
+            let _ = &mut sql;
+            let mut stmt = conn.prepare(&sql)?;
+            let mut rows = stmt.query(params![from, to])?;
+            let mut buckets: Vec<(i64, Vec<f64>)> = Vec::new();
+            while let Some(row) = rows.next()? {
+                let bts: i64 = row.get(0)?;
+                let mut vals = Vec::with_capacity(col_series.len());
+                for i in 0..col_series.len() {
+                    let v: Option<f64> = row.get(i + 1)?;
+                    vals.push(v.unwrap_or(f64::NAN));
+                }
+                buckets.push((bts, vals));
+            }
+            for (i, s) in col_series.iter().enumerate() {
+                out.insert(
+                    s.to_string(),
+                    buckets.iter().map(|(ts, vals)| (*ts, vals[i])).collect(),
+                );
+            }
+        }
+
+        if !blob_series.is_empty() {
+            // per-core / temp blob：拉原始行在 Rust 侧提取
+            let mut stmt = conn.prepare(&format!(
+                "SELECT ts, per_core, temps FROM {} WHERE ts >= ?1 AND ts <= ?2 ORDER BY ts",
+                tier
+            ))?;
+            let mut rows = stmt.query(params![from, to])?;
+            let mut all: Vec<(i64, String, String)> = Vec::new();
+            while let Some(row) = rows.next()? {
+                let ts: i64 = row.get(0)?;
+                let pc: String = row.get(1)?;
+                let tp: String = row.get(2)?;
+                all.push((ts, pc, tp));
+            }
+            // 降采样到 step
+            let mut sampled: Vec<(i64, &String, &String)> = Vec::new();
+            let mut last = i64::MIN;
+            for (ts, pc, tp) in &all {
+                if *ts - last >= step || sampled.is_empty() {
+                    sampled.push((*ts, pc, tp));
+                    last = *ts;
+                }
+            }
+            for s in &blob_series {
+                let mut vals = Vec::new();
+                if let Some(idx) = s.strip_prefix("cpu.core.") {
+                    if let Ok(i) = idx.parse::<usize>() {
+                        for (ts, pc, _) in &sampled {
+                            let arr: Vec<f64> = serde_json::from_str(pc).unwrap_or_default();
+                            vals.push((*ts, arr.get(i).copied().unwrap_or(f64::NAN)));
+                        }
+                    }
+                } else if let Some(tname) = s.strip_prefix("temp.") {
+                    for (ts, _, tp) in &sampled {
+                        let arr: Vec<serde_json::Value> = serde_json::from_str(tp).unwrap_or_default();
+                        let v = arr.iter().find(|v| v["name"].as_str() == Some(tname)).and_then(|v| v["temp_c"].as_f64()).unwrap_or(f64::NAN);
+                        vals.push((*ts, v));
+                    }
+                }
+                out.insert(s.to_string(), vals);
+            }
+        }
+
+        Ok((step as u32, out))
+    }
+
+    /// compaction：1s→1m（>24h）、1m→5m（>90d）、清理 >1y。幂等。
+    pub fn compact(&self) -> anyhow::Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let cut_1s = now - 86400;
+        let cut_1m = now - 90 * 86400;
+        let cut_5m = now - 365 * 86400;
+
+        // 1s → 1m
+        conn.execute(&format!(
+            "INSERT OR REPLACE INTO samples_1m (ts, {}) SELECT ts/60*60, {} FROM samples_1s WHERE ts < ?1 GROUP BY ts/60*60",
+            SAMPLE_COLS.join(", "),
+            SAMPLE_COLS.iter().map(|c| format!("AVG({})", c)).collect::<Vec<_>>().join(", ")
+        ), params![cut_1s])?;
+        conn.execute("DELETE FROM samples_1s WHERE ts < ?1", params![cut_1s])?;
+
+        // 1m → 5m
+        conn.execute(&format!(
+            "INSERT OR REPLACE INTO samples_5m (ts, {}) SELECT ts/300*300, {} FROM samples_1m WHERE ts < ?1 GROUP BY ts/300*300",
+            SAMPLE_COLS.join(", "),
+            SAMPLE_COLS.iter().map(|c| format!("AVG({})", c)).collect::<Vec<_>>().join(", ")
+        ), params![cut_1m])?;
+        conn.execute("DELETE FROM samples_1m WHERE ts < ?1", params![cut_1m])?;
+
+        // 1y 清理
+        conn.execute("DELETE FROM samples_5m WHERE ts < ?1", params![cut_5m])?;
+        Ok(())
+    }
+
+    // ---- annotations ----
+
+    pub fn add_annotation(&self, ts: i64, text: &str, tags: &[String], region_from: Option<i64>, region_to: Option<i64>, kind: &str) -> anyhow::Result<i64> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO annotations (ts, text, tags, region_from, region_to, kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![ts, text, tags.join(","), region_from, region_to, kind],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn list_annotations(&self, from: i64, to: i64) -> anyhow::Result<Vec<Annotation>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT id, ts, text, tags, region_from, region_to, kind FROM annotations WHERE ts >= ?1 AND ts <= ?2 ORDER BY ts")?;
+        let rows = stmt.query_map(params![from, to], |row| {
+            Ok(Annotation {
+                id: row.get(0)?,
+                ts: row.get(1)?,
+                text: row.get(2)?,
+                tags: row.get::<_, String>(3)?.split(',').filter(|s| !s.is_empty()).map(|s| s.to_string()).collect(),
+                region_from: row.get(4)?,
+                region_to: row.get(5)?,
+                kind: row.get(6)?,
+            })
+        })?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    // ---- hub (M6) ----
+
+    pub fn hub_upsert_host(&self, host_id: &str, name: &str, device_json: &str) -> anyhow::Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().timestamp();
+        conn.execute(
+            "INSERT INTO hub_hosts (host_id, name, last_seen, device) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(host_id) DO UPDATE SET name=?2, last_seen=?3, device=?4",
+            params![host_id, name, now, device_json],
+        )?;
+        Ok(())
+    }
+
+    pub fn hub_insert_sample(&self, host_id: &str, ts: i64, data: &[u8]) -> anyhow::Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("INSERT OR REPLACE INTO hub_samples (host_id, ts, data) VALUES (?1, ?2, ?3)", params![host_id, ts, data.to_vec()])?;
+        Ok(())
+    }
+
+    pub fn hub_list_hosts(&self) -> anyhow::Result<Vec<(String, String, i64, String)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT host_id, name, last_seen, device FROM hub_hosts ORDER BY name")?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    pub fn hub_latest(&self, host_id: &str) -> anyhow::Result<Option<(i64, String)>> {
+        let conn = self.conn.lock().unwrap();
+        let r: Option<(i64, Vec<u8>)> = conn
+            .query_row("SELECT ts, data FROM hub_samples WHERE host_id = ?1 ORDER BY ts DESC LIMIT 1", params![host_id], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?)))
+            .ok();
+        Ok(r.map(|(ts, data)| (ts, String::from_utf8_lossy(&data).into_owned())))
+    }
+
+    pub fn hub_range(&self, host_id: &str, from: i64, to: i64, step: i64) -> anyhow::Result<Vec<(i64, String)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT ts/(?4)*?4 AS b, data FROM hub_samples WHERE host_id=?1 AND ts>=?2 AND ts<=?3 GROUP BY b ORDER BY b")?;
+        let rows = stmt.query_map(params![host_id, from, to, step], |row| Ok((row.get::<_, i64>(0)?, String::from_utf8_lossy(&row.get::<_, Vec<u8>>(1)?).into_owned())))?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+}
