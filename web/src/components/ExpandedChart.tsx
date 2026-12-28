@@ -34,7 +34,12 @@ function fmtPct(v: number) { return `${(v * 100).toFixed(1)}%` }
 function fmtGb(v: number) { return `${v.toFixed(2)} GB` }
 function fmtW(v: number) { return `${v.toFixed(2)} W` }
 function fmtC(v: number) { return `${v.toFixed(1)} °C` }
-function fmtMbs(v: number) { return `${v.toFixed(2)} MB/s` }
+function fmtMbs(v: number) {
+  if (v >= 1000) return `${(v / 1000).toFixed(2)} GB/s`
+  if (v >= 1) return `${v.toFixed(2)} MB/s`
+  if (v > 0) return `${(v * 1000).toFixed(0)} KB/s`
+  return '0 KB/s'
+}
 function fmtRpm(v: number) { return `${v.toFixed(0)} rpm` }
 function fmtLvl(v: number) { return ['normal', 'warn', 'critical'][Math.round(v)] ?? String(v) }
 

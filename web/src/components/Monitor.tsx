@@ -68,7 +68,19 @@ const fmtPct = (v: number) => `${(v * 100).toFixed(0)}%`
 const fmtGb = (v: number) => `${v.toFixed(1)} GB`
 const fmtW = (v: number) => `${v.toFixed(1)} W`
 const fmtC = (v: number) => `${v.toFixed(1)} °C`
-const fmtMbs = (v: number) => `${v.toFixed(1)} MB/s`
+// 速率动态单位：>=1000 MB/s → GB/s，>=1 → MB/s，<1 → KB/s（磁盘/网络共用）
+const fmtRate = (v: number) => {
+  if (v >= 1000) return `${(v / 1000).toFixed(2)} GB/s`
+  if (v >= 1) return `${v.toFixed(1)} MB/s`
+  if (v > 0) return `${(v * 1000).toFixed(0)} KB/s`
+  return '0 KB/s'
+}
+const rateParts = (v: number): { v: string; u: string } => {
+  if (v >= 1000) return { v: (v / 1000).toFixed(2), u: 'GB/s' }
+  if (v >= 1) return { v: v.toFixed(1), u: 'MB/s' }
+  if (v > 0) return { v: (v * 1000).toFixed(0), u: 'KB/s' }
+  return { v: '0', u: 'KB/s' }
+}
 const fmtRpm = (v: number) => `${v.toFixed(0)} rpm`
 
 // ---- 组件 ----
@@ -233,16 +245,16 @@ export function Monitor() {
         />
         <Card
           id="disk" title="磁盘" icon={<IconDisk />}
-          value={diskR.toFixed(1)} unit="MB/s"
-          sub={subStats('disk.read_mbs', fmtMbs) ?? <>写 {diskW.toFixed(1)} MB/s</>}
-          points={points['disk.read_mbs']} color={BLUE} formatValue={fmtMbs}
+          value={rateParts(diskR).v} unit={rateParts(diskR).u}
+          sub={subStats('disk.read_mbs', fmtRate) ?? <>写 {fmtRate(diskW)}</>}
+          points={points['disk.read_mbs']} color={BLUE} formatValue={fmtRate}
           xDomain={xDomain} onClick={() => open('disk')}
         />
         <Card
           id="net" title="网络" icon={<IconNet />}
-          value={netRx.toFixed(2)} unit="MB/s ↓"
-          sub={<>↑ 发送 {netTx.toFixed(2)} MB/s{isLive ? '' : ' · '}{subStats('net.rx_mbs', fmtMbs) ?? ''}</>}
-          points={points['net.rx_mbs']} color={BLUE} formatValue={fmtMbs}
+          value={rateParts(netRx).v} unit={`${rateParts(netRx).u} ↓`}
+          sub={<>↑ 发送 {fmtRate(netTx)}{isLive ? '' : ' · '}{subStats('net.rx_mbs', fmtRate) ?? ''}</>}
+          points={points['net.rx_mbs']} color={BLUE} formatValue={fmtRate}
           xDomain={xDomain} onClick={() => open('net')}
         />
         <Card
