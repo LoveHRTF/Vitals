@@ -8,6 +8,9 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager};
 
+// 托盘图标：template 风格（系统按明暗菜单栏自动着色），44×44 透明底黑色心电 glyph。
+const TRAY_ICON_PNG: &[u8] = include_bytes!("../icons/tray-icon.png");
+
 static LAN_ON: AtomicBool = AtomicBool::new(false);
 
 fn server_port() -> u16 {
@@ -115,7 +118,9 @@ pub fn run() {
             let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open_item, &lan_item, &autostart_item, &sep, &quit_item])?;
 
+            let tray_icon = tauri::image::Image::from_bytes(TRAY_ICON_PNG)?;
             let _tray = TrayIconBuilder::new()
+                .icon_templated(tray_icon)
                 .menu(&menu)
                 .tooltip("Vitals")
                 .on_menu_event(|app, event| match event.id.as_ref() {
