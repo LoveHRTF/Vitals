@@ -11,6 +11,21 @@ pub struct DeviceInfo {
     pub ram_gb: f64,
     pub os: String,
     pub uptime_s: u64,
+    /// 硬件配置面板（About「本机配置」卡）
+    #[serde(default)]
+    pub serial: String,
+    #[serde(default)]
+    pub computer_name: String,
+    #[serde(default)]
+    pub os_build: String,
+    #[serde(default)]
+    pub storage_total_gb: f64,
+    #[serde(default)]
+    pub storage_free_gb: f64,
+    #[serde(default)]
+    pub display_w: u32,
+    #[serde(default)]
+    pub display_h: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default)]
@@ -79,6 +94,9 @@ pub struct BattMetrics {
 pub struct FanMetrics {
     pub name: String,
     pub rpm: u32,
+    /// true = macOS 27 SMC 风扇路径已死，rpm 由 CPU 温度 + 热压力推断（非实测）
+    #[serde(default)]
+    pub inferred: bool,
 }
 
 /// HID AppleVendor 温度传感器原始读数

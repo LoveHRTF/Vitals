@@ -150,6 +150,8 @@ export function Monitor() {
   }
 
   const open = (id: string) => setExpanded(id)
+  // 历史模式：x 轴按选中窗口缩放，数据不足处留空（live 模式用 ring buffer 自身范围）
+  const xDomain: [number, number] | undefined = isLive || !range ? undefined : [range.from, range.to]
 
   return (
     <div>
@@ -165,7 +167,7 @@ export function Monitor() {
             </>
           }
           points={points['cpu.util']} color={GREEN} formatValue={fmtPct}
-          onClick={() => open('cpu')}
+          xDomain={xDomain} onClick={() => open('cpu')}
         />
         <Card
           id="mem" big title="统一内存" icon={<IconMem />}
@@ -179,7 +181,7 @@ export function Monitor() {
           }
           points={points['mem.used_gb']} color={GREEN} formatValue={fmtGb}
           alert={pressAlert}
-          onClick={() => open('mem')}
+          xDomain={xDomain} onClick={() => open('mem')}
         />
       </div>
 
@@ -191,7 +193,7 @@ export function Monitor() {
             gpuPower != null ? <>{gpuPower.toFixed(1)} W{gpuTemp != null && <> · {gpuTemp.toFixed(0)} °C</>}</> : <span className="warn">利用率：macOS 27 无路径</span>
           }
           points={points['gpu.power_w']} color={GREEN} formatValue={fmtW}
-          onClick={() => open('gpu')}
+          xDomain={xDomain} onClick={() => open('gpu')}
         />
         <Card
           id="temp" title="温度" icon={<IconTemp />}
@@ -199,7 +201,7 @@ export function Monitor() {
           sub={gpuTemp != null ? <>GPU(tdev) {gpuTemp.toFixed(1)} °C</> : <span>传感器 {cur?.temps.length ?? 0} 个 (HID)</span>}
           points={points['cpu.temp_c']} color={AMBER} threshold={th?.temp_c ?? null} formatValue={fmtC}
           alert={tempAlert}
-          onClick={() => open('temp')}
+          xDomain={xDomain} onClick={() => open('temp')}
         />
         <Card
           id="power" title="功耗" icon={<IconPower />}
@@ -211,28 +213,28 @@ export function Monitor() {
           }
           points={points['cpu.package_w']} color={GREEN} threshold={th?.package_w ?? null} formatValue={fmtW}
           alert={powerAlert}
-          onClick={() => open('power')}
+          xDomain={xDomain} onClick={() => open('power')}
         />
         <Card
           id="ane" title="ANE" icon={<IconAne />}
           value={null} unit="%"
           sub={anePower != null ? <>{anePower.toFixed(2)} W</> : <span>利用率：无路径 · 功耗靠 powermetrics</span>}
           points={points['ane.power_w']} color={GREEN} formatValue={fmtW}
-          onClick={() => open('ane')}
+          xDomain={xDomain} onClick={() => open('ane')}
         />
         <Card
           id="disk" title="磁盘" icon={<IconDisk />}
           value={diskR.toFixed(1)} unit="MB/s"
           sub={subStats('disk.read_mbs', fmtMbs) ?? <>写 {diskW.toFixed(1)} MB/s</>}
           points={points['disk.read_mbs']} color={BLUE} formatValue={fmtMbs}
-          onClick={() => open('disk')}
+          xDomain={xDomain} onClick={() => open('disk')}
         />
         <Card
           id="net" title="网络" icon={<IconNet />}
           value={netRx.toFixed(2)} unit="MB/s ↓"
           sub={<>↑ 发送 {netTx.toFixed(2)} MB/s{isLive ? '' : ' · '}{subStats('net.rx_mbs', fmtMbs) ?? ''}</>}
           points={points['net.rx_mbs']} color={BLUE} formatValue={fmtMbs}
-          onClick={() => open('net')}
+          xDomain={xDomain} onClick={() => open('net')}
         />
         <Card
           id="battery" title="电池" icon={<IconBattery />}
@@ -243,14 +245,14 @@ export function Monitor() {
               : <span>无电池（台式机？）</span>
           }
           points={points['batt.pct']} color={GREEN} formatValue={(v) => `${(v * 100).toFixed(0)}%`}
-          onClick={() => open('battery')}
+          xDomain={xDomain} onClick={() => open('battery')}
         />
         <Card
           id="fan" title="风扇" icon={<IconFan />}
           value={fan ? fan.rpm.toFixed(0) : null} unit="rpm"
-          sub={fan ? fan.name : <span>SMC 不可用（macOS 27）</span>}
+          sub={fan ? <>{fan.name}{fan.inferred && <span className="warn"> · 推断（macOS 27 无 SMC 读数）</span>}</> : <span>SMC 不可用（macOS 27）</span>}
           points={points['fan.rpm']} color={GREEN} formatValue={fmtRpm}
-          onClick={() => open('fan')}
+          xDomain={xDomain} onClick={() => open('fan')}
         />
       </div>
     </div>

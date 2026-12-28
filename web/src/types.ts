@@ -7,6 +7,13 @@ export interface DeviceInfo {
   ram_gb: number
   os: string
   uptime_s: number
+  serial?: string
+  computer_name?: string
+  os_build?: string
+  storage_total_gb?: number
+  storage_free_gb?: number
+  display_w?: number
+  display_h?: number
 }
 
 export interface CpuMetrics {
@@ -30,7 +37,7 @@ export interface BattMetrics {
   pct: number | null; charging: boolean; cycle_count: number | null
   temperature_c: number | null; present: boolean
 }
-export interface FanMetrics { name: string; rpm: number }
+export interface FanMetrics { name: string; rpm: number; inferred?: boolean }
 export interface TempSensor { name: string; temp_c: number; group: string }
 export interface SelfMetrics { cpu_pct: number; rss_mb: number }
 export interface CollectorDiag { name: string; status: string; detail: string }

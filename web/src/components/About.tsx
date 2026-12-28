@@ -60,14 +60,21 @@ export function About() {
 
   return (
     <div className="about-grid">
-      {/* This Mac */}
+      {/* 本机配置 */}
       <div className="about-card">
-        <h3>This Mac</h3>
+        <h3>本机配置</h3>
+        <div className="kv"><span className="k">名称</span><span className="v">{d?.computer_name || d?.model || '—'}</span></div>
         <div className="kv"><span className="k">芯片</span><span className="v">{d?.chip ?? '—'}</span></div>
         <div className="kv"><span className="k">机型标识</span><span className="v">{d?.model ?? '—'}</span></div>
-        <div className="kv"><span className="k">核心</span><span className="v">{d ? `${d.cores.p} P + ${d.cores.e} E` : '—'}</span></div>
+        <div className="kv"><span className="k">核心</span><span className="v">{d ? `${d.cores.p} P + ${d.cores.e} E（共 ${d.cores.p + d.cores.e}）` : '—'}</span></div>
         <div className="kv"><span className="k">统一内存</span><span className="v">{d ? `${d.ram_gb.toFixed(0)} GB` : '—'}</span></div>
-        <div className="kv"><span className="k">系统</span><span className="v">{d?.os ?? '—'}</span></div>
+        <div className="kv">
+          <span className="k">存储</span>
+          <span className="v">{d && d.storage_total_gb ? `${d.storage_total_gb.toFixed(0)} GB（可用 ${(d.storage_free_gb ?? 0).toFixed(0)} GB）` : '—'}</span>
+        </div>
+        <div className="kv"><span className="k">显示器</span><span className="v">{d && d.display_w ? `${d.display_w} × ${d.display_h ?? '?'}` : '—'}</span></div>
+        <div className="kv"><span className="k">系统</span><span className="v">{d ? `${d.os}${d.os_build ? `（${d.os_build}）` : ''}` : '—'}</span></div>
+        <div className="kv"><span className="k">序列号</span><span className="v">{d?.serial || '—'}</span></div>
         <div className="kv"><span className="k">运行时间</span><span className="v">{uptime}</span></div>
       </div>
 

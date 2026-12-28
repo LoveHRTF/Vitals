@@ -35,6 +35,33 @@ extern "C" {
         options: u32,
     ) -> CFTypeRef;
     pub fn IORegistryEntryGetName(entry: io_object_t, name: *mut c_char) -> kern_return_t;
+    pub fn IORegistryEntryCreateCFProperties(
+        entry: io_object_t,
+        props: *mut CFTypeRef,
+        alloc: CFTypeRef,
+        options: u32,
+    ) -> kern_return_t;
+    pub fn IOObjectGetClass(obj: io_object_t, buf: *mut c_char, buf_size: u32) -> kern_return_t;
+
+    // IOReport（Apple Silicon 传感器/风扇通道）
+    pub fn IOReportCreateSubscription(
+        service: io_service_t,
+        matching: CFTypeRef,
+        update_freq: *const c_void,
+        client: io_connect_t,
+        handler: *const c_void,
+        context: *const c_void,
+        options: u32,
+    ) -> io_object_t;
+    pub fn IOReportCopyAllChannels(subscription: io_object_t, alloc: CFTypeRef) -> CFTypeRef; // CFArrayRef
+    pub fn IOReportChannelGetChannelName(channel: CFTypeRef) -> CFTypeRef; // CFStringRef
+    pub fn IOReportChannelGetGroup(channel: CFTypeRef) -> CFTypeRef; // CFStringRef
+    pub fn IOReportCopyChannelsInGroup(
+        service: io_service_t,
+        group: CFTypeRef,
+        channel_type: CFTypeRef,
+        options: u32,
+    ) -> CFTypeRef; // CFArrayRef
 
     // IOPowerSources（电池）
     pub fn IOPSCopyPowerSourcesInfo() -> CFTypeRef;

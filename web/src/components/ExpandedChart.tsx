@@ -242,13 +242,15 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
           points: { size: 5, fill: (self, seriesIdx) => block.series[seriesIdx - 1]?.color ?? GREEN },
         },
         scales: {
-          x: { time: true },
+          // x 轴固定到选中窗口 [from, to]：数据不足时缺失部分留空，而非把现有数据拉伸满宽
+          x: { time: true, min: from, max: to },
           y: { auto: true, range: (_self, initMin, initMax) => { const pad = (initMax - initMin) * 0.08 || 1; return [initMin - pad, initMax + pad] } },
         },
         axes: [
           {
             stroke: '#9aa0a6', grid: { stroke: '#232529', width: 1 },
             values: (u2, values) => values.map((v) => {
+              if (v == null || isNaN(v)) return ''
               const d = new Date(v * 1000)
               return to - from > 86400
                 ? `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:00`
@@ -257,7 +259,8 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
           },
           {
             stroke: '#9aa0a6', grid: { stroke: '#232529', width: 1 },
-            values: (u2, values) => values.map((v) => (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1))),
+            // uPlot 对退化/空数据会传 null tick，必须显式挡
+            values: (u2, values) => values.map((v) => (v == null || isNaN(v) ? '' : (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1)))),
           },
         ],
         series: [

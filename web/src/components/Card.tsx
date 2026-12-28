@@ -15,10 +15,11 @@ export interface CardProps {
   alert?: boolean
   big?: boolean
   formatValue?: (v: number) => string
+  xDomain?: [number, number]
   onClick?: () => void
 }
 
-export function Card({ id, title, icon, value, unit, sub, points = [], color, threshold, alert, big, formatValue, onClick }: CardProps) {
+export function Card({ id, title, icon, value, unit, sub, points = [], color, threshold, alert, big, formatValue, xDomain, onClick }: CardProps) {
   return (
     <div className={`card ${big ? 'big' : 'small'} ${alert ? 'alert' : ''}`} onClick={onClick} data-card={id}>
       <div className="card-head">
@@ -30,7 +31,7 @@ export function Card({ id, title, icon, value, unit, sub, points = [], color, th
         {value != null && unit && <span className="card-unit">{unit}</span>}
       </div>
       <div className="card-sub">{sub}</div>
-      <Sparkline points={points} color={alert ? 'var(--red)' : color} height={big ? 64 : 44} threshold={threshold} formatValue={formatValue} />
+      <Sparkline points={points} color={alert ? 'var(--red)' : color} height={big ? 64 : 44} threshold={threshold} formatValue={formatValue} xDomain={xDomain} />
     </div>
   )
 }

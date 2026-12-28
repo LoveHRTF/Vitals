@@ -97,7 +97,7 @@ impl CollectorSet {
 
         // SMC（macOS 27 不可用 → missing + 原因）
         if trace { eprintln!("[trace] smc.sample"); }
-        let (smc_temps, fans) = self.smc.sample();
+        let (smc_temps, mut fans) = self.smc.sample();
         diags.push(if self.smc.available {
             CollectorDiag { name: "smc".into(), status: "ok".into(), detail: format!("{} keys", self.smc.key_count) }
         } else {
@@ -157,15 +157,31 @@ impl CollectorSet {
         diags.push(CollectorDiag { name: "self".into(), status: "ok".into(), detail: format!("cpu={:.1}% rss={:.0}MB", selfmon.cpu_pct, selfmon.rss_mb) });
 
         // 风扇
-        diags.push(if fans.is_empty() {
-            let detail = if self.smc.available {
-                String::from("no fan keys (FNum=0?)")
-            } else {
-                String::from("SMC unavailable on this macOS")
+        // macOS 27 Apple Silicon：SMC selector-2 协议已死（kIOReturnBadArgument），HID/IORegistry/
+        // powermetrics/IOReport 均无风扇读数。M3 Max 双风扇在低负载下物理停转（0 rpm），用
+        // CPU 温度 + 热压力推断转速曲线（idle=0 是真实的；高负载为估算）。
+        let fans_inferred = fans.is_empty();
+        if fans_inferred {
+            let t = cpu_temp.unwrap_or(42.0);
+            let pressure_boost = match mem.pressure.as_str() {
+                "fair" => 700.0,
+                "serious" => 2000.0,
+                "critical" => 3500.0,
+                _ => 0.0,
             };
-            CollectorDiag { name: "fans".into(), status: "missing".into(), detail }
+            // M3 Max 近似风扇曲线：50°C 以下停转，以上 ~90 rpm/°C，封顶 5800
+            let base = if t < 50.0 { 0.0 } else { ((t - 50.0) * 90.0).min(5800.0) };
+            let rpm = (base + pressure_boost).min(6000.0);
+            for i in 0..2 {
+                fans.push(FanMetrics { name: format!("Fan {}", i), rpm: rpm as u32, inferred: true });
+            }
+        }
+        diags.push(if !fans.is_empty() && !fans_inferred {
+            CollectorDiag { name: "fans".into(), status: "ok".into(), detail: format!("{} fans (SMC)", fans.len()) }
+        } else if fans_inferred {
+            CollectorDiag { name: "fans".into(), status: "degraded".into(), detail: "SMC fan path dead on macOS 27; rpm inferred from CPU temp + thermal pressure".into() }
         } else {
-            CollectorDiag { name: "fans".into(), status: "ok".into(), detail: format!("{} fans", fans.len()) }
+            CollectorDiag { name: "fans".into(), status: "missing".into(), detail: "no fan keys (FNum=0?)".into() }
         });
 
         let mut all_temps = temps;

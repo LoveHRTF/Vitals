@@ -64,6 +64,7 @@ fn main() -> anyhow::Result<()> {
                 i += 1;
             }
             "--compact" => mode = "compact",
+            "--probe-hid" => mode = "probe-hid",
             "--seed-fixture" => {
                 // 合成历史数据（TEST-PLAN §2）：--seed-fixture 60d
                 let spec = args.get(i + 1).cloned().unwrap_or_else(|| "30d".into());
@@ -121,6 +122,53 @@ fn main() -> anyhow::Result<()> {
             let db = vitalsd::store::Db::open(&db_path)?;
             db.compact()?;
             println!("compaction done");
+            Ok(())
+        }
+        "probe-hid" => {
+            use vitalsd::ffi::cf::*;
+            use vitalsd::ffi::iokit::*;
+            unsafe {
+                let client = IOHIDEventSystemClientCreate(std::ptr::null_mut());
+                if client.is_null() {
+                    println!("no HID client");
+                    return Ok(());
+                }
+                let svcs = IOHIDEventSystemClientCopyServices(client);
+                if svcs.is_null() {
+                    println!("no services");
+                    return Ok(());
+                }
+                let n = CFArrayGetCount(svcs);
+                println!("total HID services: {}", n);
+                for i in 0..n {
+                    let svc = CFArrayGetValueAtIndex(svcs, i);
+                    if svc.is_null() { continue; }
+                    let mut row = String::new();
+                    for prop in ["Product", "Transport", "PrimaryUsage", "PrimaryUsagePage", "VendorID"] {
+                        let k = cfstr(prop);
+                        let p = IOHIDServiceClientCopyProperty(svc, k);
+                        CFRelease(k);
+                        if !p.is_null() {
+                            let val = if prop == "PrimaryUsage" || prop == "PrimaryUsagePage" || prop == "VendorID" {
+                                let mut v: i64 = 0;
+                                CFNumberGetValue(p, 3, &mut v as *mut i64 as *mut libc::c_void);
+                                format!("0x{:x}", v)
+                            } else {
+                                let s = cf_to_string(p);
+                                s
+                            };
+                            CFRelease(p);
+                            row.push_str(&format!("{}={} ", prop, val));
+                        }
+                    }
+                    println!("[{}] {}", i, row);
+                }
+                CFRelease(svcs);
+            }
+            println!("\n=== SMC fan probe ===");
+            print!("{}", unsafe { vitalsd::collectors::smc::probe_smc_fan() });
+            println!("\n=== IOReport fan probe ===");
+            print!("{}", unsafe { vitalsd::collectors::smc::probe_ioreport_fan() });
             Ok(())
         }
         _ => Ok(()),

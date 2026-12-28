@@ -11,11 +11,13 @@ interface Props {
   threshold?: number | null
   formatValue?: (v: number) => string
   formatTime?: (t: number) => string
+  /** 历史模式的窗口边界 [from, to]：x 轴按窗口缩放，数据不足时缺失部分留空而非拉伸 */
+  xDomain?: [number, number]
 }
 
 const W = 300
 
-export function Sparkline({ points, color, height = 44, threshold = null, formatValue, formatTime }: Props) {
+export function Sparkline({ points, color, height = 44, threshold = null, formatValue, formatTime, xDomain }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const [hover, setHover] = useState<{ x: number; y: number; p: SparkPoint } | null>(null)
 
@@ -26,7 +28,8 @@ export function Sparkline({ points, color, height = 44, threshold = null, format
     for (const p of pts) { if (p.v < mn) mn = p.v; if (p.v > mx) mx = p.v }
     if (threshold != null) { mn = Math.min(mn, threshold); mx = Math.max(mx, threshold) }
     if (mx - mn < 1e-9) { mn -= 0.5; mx += 0.5 }
-    const t0 = pts[0].t, t1 = pts[pts.length - 1].t
+    const t0 = xDomain ? xDomain[0] : pts[0].t
+    const t1 = xDomain ? xDomain[1] : pts[pts.length - 1].t
     const span = Math.max(1, t1 - t0)
     const H = height
     const X = (t: number) => ((t - t0) / span) * W
@@ -35,7 +38,7 @@ export function Sparkline({ points, color, height = 44, threshold = null, format
     for (let i = 1; i < pts.length; i++) d += ` L ${X(pts[i].t).toFixed(1)} ${Y(pts[i].v).toFixed(1)}`
     const a = `${d} L ${X(t1).toFixed(1)} ${H} L ${X(t0).toFixed(1)} ${H} Z`
     return { path: d, area: a, min: mn, max: mx }
-  }, [points, height, threshold])
+  }, [points, height, threshold, xDomain])
 
   const onMove = (e: React.MouseEvent) => {
     const el = ref.current
@@ -44,7 +47,8 @@ export function Sparkline({ points, color, height = 44, threshold = null, format
     const fx = (e.clientX - rect.left) / rect.width
     const pts = points.filter((p) => p.v != null && isFinite(p.v))
     if (pts.length < 2) return
-    const t0 = pts[0].t, t1 = pts[pts.length - 1].t
+    const t0 = xDomain ? xDomain[0] : pts[0].t
+    const t1 = xDomain ? xDomain[1] : pts[pts.length - 1].t
     const target = t0 + fx * (t1 - t0)
     // 最近点
     let best = pts[0]
@@ -59,8 +63,8 @@ export function Sparkline({ points, color, height = 44, threshold = null, format
   const fmtT = formatTime ?? ((t: number) => new Date(t * 1000).toLocaleTimeString())
 
   const valid = points.filter((p) => p.v != null && isFinite(p.v))
-  const t0 = valid.length ? valid[0].t : 0
-  const t1 = valid.length ? valid[valid.length - 1].t : 1
+  const t0 = xDomain ? xDomain[0] : (valid.length ? valid[0].t : 0)
+  const t1 = xDomain ? xDomain[1] : (valid.length ? valid[valid.length - 1].t : 1)
   const hx = hover ? ((hover.p.t - t0) / Math.max(1, t1 - t0)) * W : 0
 
   return (

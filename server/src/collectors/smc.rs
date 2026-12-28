@@ -267,13 +267,140 @@ impl SmcCollector {
                 if size > 0 {
                     let rpm = decode_value(&dtype, &bytes);
                     if rpm.is_finite() && rpm > 0.0 {
-                        fans.push(FanMetrics { name: format!("Fan {}", i), rpm: rpm as u32 });
+                        fans.push(FanMetrics { name: format!("Fan {}", i), rpm: rpm as u32, inferred: false });
                     }
                 }
             }
         }
         (temps, fans)
     }
+}
+
+/// IOReport 通道枚举：匹配候选 reporter 服务，建订阅，dump 所有通道名/组，挑 fan/rpm/thermal。
+pub unsafe fn probe_ioreport_fan() -> String {
+    use crate::ffi::cf::*;
+    use crate::ffi::iokit::*;
+    let mut report = String::new();
+    // AppleSMCSensorDispatcher / AppleSMCPMU：dump 全部 registry 属性找 fan/rpm
+    for cls in ["AppleSMCSensorDispatcher", "AppleSMCPMU", "AppleHPM", "AppleHPMARMSPMI"] {
+        let svc = IOServiceGetMatchingService(K_IO_MAIN_PORT_DEFAULT, io_service_matching(cls));
+        if svc == 0 {
+            report.push_str(&format!("{}: not found\n", cls));
+            continue;
+        }
+        let mut props: CFTypeRef = std::ptr::null_mut();
+        let kr = IORegistryEntryCreateCFProperties(svc, &mut props, std::ptr::null_mut(), 0);
+        if kr != 0 || props.is_null() {
+            report.push_str(&format!("{}: CreateCFProperties kr=0x{:x}\n", cls, kr as u32));
+            IOObjectRelease(svc);
+            continue;
+        }
+        // CFDictionary 迭代：取 keys
+        let count = CFDictionaryGetCount(props);
+        let mut keys: Vec<CFTypeRef> = vec![std::ptr::null_mut(); count as usize];
+        CFDictionaryGetKeysAndValues(props, keys.as_mut_ptr(), std::ptr::null_mut());
+        let mut fan_keys = Vec::new();
+        let mut all_keys = Vec::new();
+        for i in 0..count {
+            let k = keys[i as usize];
+            if k.is_null() { continue; }
+            let ks = cf_to_string(k);
+            if all_keys.len() < 30 { all_keys.push(ks.clone()); }
+            let low = ks.to_lowercase();
+            if low.contains("fan") || low.contains("rpm") || low.contains("tach") || low.contains("actuat") {
+                // 取值
+                let v = CFDictionaryGetValue(props, k);
+                let vs = if !v.is_null() { cf_to_string(v) } else { "?".into() };
+                fan_keys.push(format!("{}={}", ks, vs));
+            }
+        }
+        report.push_str(&format!("{}: {} props; fan/rpm keys: {:?}; all(sample): {:?}\n", cls, count, fan_keys, all_keys));
+        CFRelease(props);
+        IOObjectRelease(svc);
+    }
+    report
+}
+
+/// 诊断：直接探 AppleSMC / AppleSMCKeysEndpoint / AppleSMCClient 的 selector-2 读，
+/// 试风扇 key 与一个已知温度 key，返回逐项报告。
+pub unsafe fn probe_smc_fan() -> String {
+    use crate::ffi::iokit::*;
+    let mut report = String::new();
+    for svc_name in ["AppleSMC", "AppleSMCKeysEndpoint", "AppleSMCClient", "AppleSMCSensorDispatcher"] {
+        let svc = IOServiceGetMatchingService(K_IO_MAIN_PORT_DEFAULT, io_service_matching(svc_name));
+        if svc == 0 {
+            report.push_str(&format!("{}: NOT FOUND\n", svc_name));
+            continue;
+        }
+        let mut conn: io_connect_t = 0;
+        let kr = IOServiceOpen(svc, mach_task_self(), 0, &mut conn);
+        IOObjectRelease(svc);
+        if kr != 0 {
+            report.push_str(&format!("{}: found, IOServiceOpen kr=0x{:x}\n", svc_name, kr as u32));
+            continue;
+        }
+        report.push_str(&format!("{}: opened conn={}\n", svc_name, conn));
+        // scan selectors with the 84-byte SMCKeyData, reading #KEY, to find a working one
+        {
+            let mut inBuf: SMCKeyData = std::mem::zeroed();
+            inBuf.key = key4("#KEY");
+            inBuf.data8 = OP_READ_KEY_INFO;
+            let mut out: SMCKeyData = std::mem::zeroed();
+            let mut osz = std::mem::size_of::<SMCKeyData>();
+            let mut working: Vec<u32> = Vec::new();
+            for sel in 0..256u32 {
+                out = std::mem::zeroed();
+                let kr = IOConnectCallStructMethod(
+                    conn, sel,
+                    &inBuf as *const SMCKeyData as *const libc::c_void,
+                    std::mem::size_of::<SMCKeyData>(),
+                    &mut out as *mut SMCKeyData as *mut libc::c_void,
+                    &mut osz,
+                );
+                if kr == 0 {
+                    working.push(sel);
+                    if working.len() <= 6 {
+                        report.push_str(&format!("  selector {}: OK result=0x{:02x} dataSize={} dataType={}\n", sel, out.result, out.data_size, key4str(out.data_type)));
+                    }
+                }
+            }
+            report.push_str(&format!("  working selectors: {:?}\n", working));
+        }
+        // selector 2 struct-size scan：BadArgument 常因结构体尺寸不匹配
+        if svc_name == "AppleSMCKeysEndpoint" {
+            let mut inBuf: SMCKeyData = std::mem::zeroed();
+            inBuf.key = key4("#KEY");
+            inBuf.data8 = OP_READ_KEY_INFO;
+            let mut out = [0u8; 256];
+            for isz in (32..=160).step_by(4) {
+                for osz in [isz] {
+                    out = [0u8; 256];
+                    let mut o = osz;
+                    let kr = IOConnectCallStructMethod(
+                        conn, 2,
+                        &inBuf as *const SMCKeyData as *const libc::c_void, isz,
+                        out.as_mut_ptr() as *mut libc::c_void, &mut o,
+                    );
+                    if kr == 0 {
+                        report.push_str(&format!("  sel2 isz={} osz={} OK\n", isz, o));
+                    }
+                }
+            }
+        }
+        // try fan + temp keys via selector 2
+        let collector = SmcCollector { conn, available: true, detail: String::new(), key_count: 0, temp_keys: Vec::new(), fan_count: 0, info_cache: HashMap::new(), initialized: true };
+        for key in ["#KEY", "FNum", "F0Ac", "F0Ar", "F0Ap", "F0Ab", "F1Ac", "F1Ar", "F5Ac", "F0Mn", "F0Mx", "Tp01", "Tp05", "Tf0A", "TPTT"] {
+            match collector.read_key_raw(key) {
+                Ok((size, dtype, bytes)) => {
+                    let v = decode_value(&dtype, &bytes);
+                    report.push_str(&format!("  {}: size={} type={} val={:.2}\n", key, size, key4str(dtype), v));
+                }
+                Err(e) => report.push_str(&format!("  {}: ERR {}\n", key, e)),
+            }
+        }
+        IOServiceClose(conn);
+    }
+    report
 }
 
 /// stats 的 SMC 值解码（smc.swift getValue）
