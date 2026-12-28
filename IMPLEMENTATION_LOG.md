@@ -5,6 +5,28 @@
 
 ---
 
+## 2026-12-28（第五轮）· 菜单栏托盘图标是黑块（build 2026-12-28L）
+
+用户反馈：上面 toolbar 的图标空白、不是真图标。
+
+### 根因
+`app/icons/tray-icon.png` 解码出来是 **44×44 纯黑实心方块**——全部 1936 像素 RGB(0,0,0) alpha 255，没有任何 glyph。当初手写 PNG 的脚本两个毛病：
+1. 根本没画心电波形，渲了个黑块；
+2. IHDR 只写了 10 字节（缺 compression/filter/interlace 三个字节），PNG 规格要求 IHDR data 固定 13 字节 → tauri 的 `image` crate 解析报 `Chunk length wrong: IHDR`，`Image::from_bytes` 直接 panic（上一轮 28K 构建启动即崩，日志实锤）。
+
+template 模式下整块不透明 → 菜单栏里就是个黑/空白块，用户看到"不是真的图标"。
+
+### 修
+重写 `tray-icon.png` 生成：44×44、透明底、黑色 ECG 心电波形 glyph（P-Q-R-S-T：平线→P 波→Q 沉→R 高尖→S 沉→T 波→平线），4× 超采样抗锯齿，stroke 2.6px；IHDR 补全 13 字节（`>IIBBBBB` = w,h,8,6,0,0,0）。`include_bytes!` 编译期重嵌。
+
+### 验证
+- `cargo tauri build` 通过，app 启动无 panic（`Image::from_bytes` 在 setup 跑通 = PNG 解码成功）。
+- 菜单栏状态项在位（1066,4,40×24），build 2026-12-28L。
+- ASCII 逐行 dump 确认波形形状正确（不再是实心块）。
+- gen_icons.py（app 图标 icon.icns）的 IHDR 本来就对（13 字节），不受影响；tray-icon.png 不由它生成，不会被回退。
+
+---
+
 ## 2026-12-28（第四轮）· 白屏真凶抓到并修死（build 2026-12-28J）
 
 用户白屏时 ErrorBoundary 错误屏弹出：`null is not an object (evaluating 'i.toFixed')`。遥测（client-errors.log）也抓到了同一条 + 压缩栈。这次顺着栈挖到底。
