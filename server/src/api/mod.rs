@@ -255,7 +255,15 @@ pub fn build_spa_response(path: &str) -> axum::response::Response {
             };
             let mut headers = axum::http::HeaderMap::new();
             headers.insert(header::CONTENT_TYPE, mime.parse().unwrap());
-            headers.insert(header::CACHE_CONTROL, "public, max-age=3600".parse().unwrap());
+            // index.html 必须 no-store：否则 WKWebView 缓存旧 html → 引用旧哈希 JS →
+            // 重启 app 后 webview 仍跑旧前端（之前磁盘单位固定 MB/s 就是这么来的）。
+            // 带哈希的 js/css 文件名随内容变，可长缓存。
+            let cache = if ext == "html" {
+                "no-store, no-cache, must-revalidate"
+            } else {
+                "public, max-age=3600, immutable"
+            };
+            headers.insert(header::CACHE_CONTROL, cache.parse().unwrap());
             (StatusCode::OK, headers, content.data.into_owned()).into_response()
         }
         None => {
