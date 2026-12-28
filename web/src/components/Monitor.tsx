@@ -217,8 +217,8 @@ export function Monitor() {
         />
         <Card
           id="ane" title="ANE" icon={<IconAne />}
-          value={null} unit="%"
-          sub={anePower != null ? <>{anePower.toFixed(2)} W</> : <span>利用率：无路径 · 功耗靠 powermetrics</span>}
+          value={anePower != null ? anePower.toFixed(2) : null} unit="W"
+          sub={anePower != null ? <> neural engine 功耗 · 利用率 macOS 27 无路径</> : <span>利用率：无路径 · 功耗靠 powermetrics</span>}
           points={points['ane.power_w']} color={GREEN} formatValue={fmtW}
           xDomain={xDomain} onClick={() => open('ane')}
         />

@@ -25,7 +25,7 @@ pub fn device_info() -> DeviceInfo {
         model,
         chip,
         cores: Cores { p: if p > 0 { p } else { ncpu }, e },
-        ram_gb: ram as f64 / 1e9,
+        ram_gb: ram as f64 / 1073741824.0, // GiB，对齐 macOS 64 GB 约定
         os: format!("macOS {}", os_ver),
         uptime_s,
         serial: platform_serial().unwrap_or_default(),

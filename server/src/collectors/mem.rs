@@ -7,6 +7,9 @@ use std::sync::Arc;
 
 use crate::ffi::dispatch::{MemoryPressureSource, DISPATCH_MEMORYPRESSURE_CRITICAL, DISPATCH_MEMORYPRESSURE_WARN};
 use crate::ffi::mach::*;
+
+/// 内存按 GiB（2^30）计，对齐 macOS「关于本机」的 64 GB 约定（hw.memsize=64GiB=68.72e9B）
+const GIB: f64 = 1073741824.0;
 use crate::types::MemMetrics;
 
 pub struct MemCollector {
@@ -43,7 +46,7 @@ impl MemCollector {
             if kr != 0 {
                 return MemMetrics {
                     used_gb: 0.0,
-                    total_gb: self.memsize as f64 / 1e9,
+                    total_gb: self.memsize as f64 / GIB,
                     pressure: "normal".into(),
                     swap_gb: 0.0,
                     compressed_gb: 0.0,
@@ -62,12 +65,12 @@ impl MemCollector {
             let page = self.page as f64;
             let used_pages =
                 vm.internal_page_count as f64 + vm.wire_count as f64 + vm.compressor_page_count as f64;
-            let used_gb = used_pages * page / 1e9;
-            let total_gb = self.memsize as f64 / 1e9;
-            let compressed_gb = vm.compressor_page_count as f64 * page / 1e9;
-            let wired_gb = vm.wire_count as f64 * page / 1e9;
+            let used_gb = used_pages * page / GIB;
+            let total_gb = self.memsize as f64 / GIB;
+            let compressed_gb = vm.compressor_page_count as f64 * page / GIB;
+            let wired_gb = vm.wire_count as f64 * page / GIB;
 
-            let swap_gb = swap_usage().map(|(_, used)| used as f64 / 1e9).unwrap_or(0.0);
+            let swap_gb = swap_usage().map(|(_, used)| used as f64 / GIB).unwrap_or(0.0);
 
             // pressure：dispatch 事件优先；没事件时启发式（compressor 占用 >8% 或 swap 用了 >50% → warn）
             let mask = self.level.load(Ordering::Relaxed);
