@@ -119,22 +119,27 @@ export function Monitor() {
     disk: snap.disk, net: snap.net, battery: snap.battery, fans: snap.fans, temps: snap.temps,
   } : null
 
-  const cpuUtil = isLive ? (latest('cpu.util') ?? 0) : (cur?.cpu.util ?? latest('cpu.util') ?? 0)
-  const cpuTemp = cur?.cpu.temp_c ?? latest('cpu.temp_c')
-  const pkgW = cur?.cpu.package_w ?? latest('cpu.package_w')
-  const pRes = cur?.cpu.p_residency ?? latest('cpu.p_residency') ?? 0
-  const eRes = cur?.cpu.e_residency ?? latest('cpu.e_residency') ?? 0
-  const memUsed = cur?.mem.used_gb ?? latest('mem.used_gb') ?? 0
+  // live：最新帧（WS 1Hz）优先，snapshot（10s 轮询）兜底——否则功耗/温度/磁盘/网络
+  // 只会跟着 10s 的 snapshot 跳，看着像不实时刷新。历史模式：snapshot/历史优先。
+  const lv = <T,>(frameVal: T | null | undefined, curVal: T | null | undefined, dflt: T): T =>
+    isLive ? (frameVal ?? curVal ?? dflt) : (curVal ?? frameVal ?? dflt)
+
+  const cpuUtil = lv(latest('cpu.util'), cur?.cpu.util, 0)
+  const cpuTemp = lv(latest('cpu.temp_c'), cur?.cpu.temp_c, null)
+  const pkgW = lv(latest('cpu.package_w'), cur?.cpu.package_w, null)
+  const pRes = lv(latest('cpu.p_residency'), cur?.cpu.p_residency, 0)
+  const eRes = lv(latest('cpu.e_residency'), cur?.cpu.e_residency, 0)
+  const memUsed = lv(latest('mem.used_gb'), cur?.mem.used_gb, 0)
   const memTotal = cur?.mem.total_gb ?? 0
   const pressure = cur?.mem.pressure ?? 'normal'
-  const swap = cur?.mem.swap_gb ?? latest('mem.swap_gb') ?? 0
-  const gpuPower = cur?.gpu.power_w ?? latest('gpu.power_w')
-  const gpuTemp = cur?.gpu.temp_c ?? latest('gpu.temp_c')
-  const anePower = cur?.ane.power_w ?? latest('ane.power_w')
-  const diskR = cur?.disk.read_mbs ?? latest('disk.read_mbs') ?? 0
-  const diskW = cur?.disk.write_mbs ?? latest('disk.write_mbs') ?? 0
-  const netRx = cur ? Object.values(cur.net).reduce((s, i) => s + i.rx_mbs, 0) : (latest('net.rx_mbs') ?? 0)
-  const netTx = cur ? Object.values(cur.net).reduce((s, i) => s + i.tx_mbs, 0) : (latest('net.tx_mbs') ?? 0)
+  const swap = lv(latest('mem.swap_gb'), cur?.mem.swap_gb, 0)
+  const gpuPower = lv(latest('gpu.power_w'), cur?.gpu.power_w, null)
+  const gpuTemp = lv(latest('gpu.temp_c'), cur?.gpu.temp_c, null)
+  const anePower = lv(latest('ane.power_w'), cur?.ane.power_w, null)
+  const diskR = lv(latest('disk.read_mbs'), cur?.disk.read_mbs, 0)
+  const diskW = lv(latest('disk.write_mbs'), cur?.disk.write_mbs, 0)
+  const netRx = lv(latest('net.rx_mbs'), cur ? Object.values(cur.net).reduce((s, i) => s + i.rx_mbs, 0) : null, 0)
+  const netTx = lv(latest('net.tx_mbs'), cur ? Object.values(cur.net).reduce((s, i) => s + i.tx_mbs, 0) : null, 0)
   const batt = cur?.battery ?? null
   const fan = cur?.fans[0] ?? null
 

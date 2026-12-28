@@ -20,6 +20,8 @@ export function TopBar() {
     <div className="topbar">
       <span className="brand">Vitals<span className="dot">.</span></span>
 
+      {/* 时间控制只在 Monitor 视图有意义（About/Hub 用不到） */}
+      {view === 'monitor' && (<>
       <span
         className={`live-badge ${isLive && wsConnected ? '' : 'off'}`}
         onClick={() => { if (!isLive) goLive() }}
@@ -71,6 +73,7 @@ export function TopBar() {
           />
         </span>
       )}
+      </>)}
 
       <span className="spacer" />
 
