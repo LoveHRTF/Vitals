@@ -5,6 +5,61 @@
 
 ---
 
+## 2026-12-28 · 前端收尾 + Tauri App + hub 实测（M3/M6 完成）
+
+### 前端（web/，17 个源文件全部写完并通过 tsc + vite build）
+- 构建产物：`dist/assets/index-BPDbsB58.js` 323 KB（gzip 108 KB）+ css 9.8 KB，rust-embed 内嵌进 vitalsd，`curl /` 验证 SPA 真身 200。
+- 修复的 TS 错误：
+  - `Timeline.tsx` 上次 Write 截断留下的孤儿 `</div>`（TS1128）。
+  - `ExpandedChart.tsx` 对齐 uPlot 1.6.30 实际类型（与旧版 API 差异大）：
+    - `Plugin` 必须带 `hooks`：阈值线/注释绘制挪进 `hooks.draw`；
+    - zoom 回写顶栏改用 `hooks.setScale`（uPlot 内部 drag zoom 走闭包 `_setScale`，monkey-patch 实例方法拦不到）；
+    - `cursor.drag` 字段是 `{x, y, setScale}` 不是 `{scaleX, scaleY}`；
+    - `setScale(scaleKey, {min, max})` 两参签名：双击重置/shift+drag 平移都改用它；
+    - scale `range` 函数签名 `(self, initMin, initMax, scaleKey) => [min, max]`（y 轴加 8% padding）；
+    - `uPlot.Data` → `uPlot.AlignedData`。
+
+### 服务端补全
+- `POST /api/v1/config` 增加 `autostart` 字段：true→`service::install(lan)`、false→`service::uninstall()`（About 页开机自启开关此前无服务端处理）。
+- **serve→hub 代理**（M6 收尾）：新增 `GET /api/v1/hub/{*path}` 路由，裸 TCP GET 转发到 hub（`--hub-url` 可配，默认 `http://127.0.0.1:8788`），带 Bearer token（读本地 config），loopback 豁免鉴权同其他路由。此前前端 HubView 打 `/api/v1/hub/*` 会 404。
+- 编译小坑：axum 0.8 的 `RawPath` 已改名 `RawPathParams`（且是 tuple-struct 不能模式解构）→ 改用 `axum::http::Uri` 提取器拿原始路径；`http::HeaderMap` 非 tuple struct，提取器写法 `headers: HeaderMap`。
+
+### hub 双进程实测（全通）
+- `vitalsd --hub`（8788）+ `vitalsd --agent http://127.0.0.1:8788 --host-id mbp-m3`：
+  - agent 1Hz POST push 成功；`/api/v1/hub/hosts` 返回 mbp-m3（设备信息 Mac15,9/M3 Max/68.7GB + last_seen 心跳）；
+  - `/api/v1/hub/snapshot?host=mbp-m3` 返回完整 Snapshot（cpu/mem/batt/collectors 诊断齐全）；
+  - `/api/v1/hub/history` 分档查询正常（step=5 聚合）；
+  - 经 serve 8787 代理三个端点全部透传成功。
+
+### Tauri App（M3）
+- `cargo build -p vitals-app` 通过；`cargo tauri build` 产出 `target/release/bundle/macos/Vitals.app`（9.85 MiB，release lto+strip）。
+- App 行为：进程内 spawn `run_serve`（127.0.0.1:8787），600ms 后建托盘菜单（打开 Vitals / 暴露到局域网 / 开机自启 / 退出）；窗口加载内嵌 SPA。
+- 注意：hub-proxy 改动是在第一次 tauri build 期间提交的，已重跑 release build 纳入。
+
+### 文档
+- 新增 `README.md`：构建/运行（serve/hub/agent/自启）、token、macOS 27 指标降级表、目录结构。
+
+### Release 构建重大 bug：rusage_info_v6 栈溢出（已修）
+- 症状：debug 二进制一切正常；**release** 二进制 snapshot 的 mem 变成 `used=0 / total=0 / pressure="" / swap=0`（compressed/wired 却是真值，数学上不可能同源）；关 LTO 后更严重——启动 ~2s 直接 SIGSEGV（exit 139，lldb：tokio worker 跳 `0x0`，栈全毁）。
+- 定位过程：VITALS_TRACE 插桩逐采集器排除（cpu/temp/smc/mem/disk/net/batt/selfmon 全打出 trace 后才崩）→ 锁定 selfmon 之后的 tick 路径 → 对照 clang 实测 `sizeof(struct rusage_info_v6)=464`（uuid@0 16B、user@16、system@24、resident@64），而 Rust `RusageInfoV6` 只有 `rest[32]` = **336 字节**。
+- 根因：`proc_pid_rusage(pid, RUSAGE_INFO_V6, &mut ru, &mut size)` 内核按 464 字节写 → **每 tick 溢出 128 字节栈**。debug 下溢出落在死区相安无事；release 下毁掉相邻栈上的 `Snapshot`/`parts`（mem 前四字段被清零）甚至返回地址/vtable（NULL 跳）。经典 Heisenbug：加一行 eprintln 就"好了"（栈布局变了）。
+- 修复：`rest: [u64; 48]`（补足 464）+ `const _: () = assert!(size_of == 464)` 编译期断言；`Default` derive 对 `[u64;48]` 不可用 → selfmon 改 `mem::zeroed()`。
+- 验证：release（LTO on/off 都测）mem 22.5/68.7GB、pressure normal、连续多 tick 稳定；selfmon CPU 0.003%（R4 <2% 达标）、RSS 9.7MB（<100MB 达标）。
+- 教训写进代码注释：所有 FFI struct 必须和内核头文件 sizeof 对账，加编译期 assert。
+
+### App 端口导航修复 + 最终端到端验证
+- 发现：`tauri.conf.json` 窗口 URL 写死 `http://127.0.0.1:8787`，但 server 端口来自 `config.json`（About 页可改）——端口一改 webview 白屏。修复：setup 里 `port != 8787` 时 `webview_window.navigate(实际端口)`（tauri 2 的 `navigate` 要 `Url` 不是 `String`）。
+- 附带教训：`vitalsd --serve --port N` 会把 N **持久化**进 config.json（run_serve 里 `config.port = opts.port; config.save()`），测试时反复污染默认端口——这是设计行为（About 页改端口同样持久化），但 CLI 测试记得改回。
+- 最终验证（Vitals.app 9.92 MiB，进程内 serve）：
+  - mem 23.2/68.7 GB pressure normal（rusage 修复后 release 正确）；
+  - cpu util 0.175、temp 48.8°C、**selfmon CPU 0.038%**（R4 <2% 达标，RSS ~10MB <100MB 达标）；
+  - SPA `/` 200（内嵌 dist）、hub 代理 `/api/v1/hub/hosts` 200（mbp-m3 在线，agent 持续上报中）。
+
+### Git
+- 本节改动待提交（前端 dist 不入库，.gitignore 已排除）。
+
+---
+
 ## 2026-12-28 · 私有 API 实测（C 原型阶段）
 
 ### 工具链
@@ -56,6 +111,58 @@
 | 风扇 | 无路径 → "—" | ❌ 降级 |
 | 逐核温度热力图 | HID tdie0-10（11 个裸片传感器，非逐核）| ⚠️ 变体 |
 | 自监控 | proc_pid_rusage | ✅ |
+
+## 2026-12-28 · Rust 服务端跑通（M1+M2 核心 + M4 存储 + M5 告警 + M6 hub 代码就位）
+
+### 编译修错记录（41 → 0）
+- axum 0.8：`ConnectInfo<SocketAddr>` 需要 `into_make_service_with_connect_info`；WS `Message::Text(String.into())`；`IntoResponse` 要在作用域内。
+- rust-embed 8：`Asset::get()` 返回 `EmbeddedFile`，要 `.data.into_owned()`。
+- mdns-sd 0.13：`ServiceInfo::new` 6 参（ty_domain 要 `_vitals._tcp.local.` 全名、hostname 要 `.local.` 尾点、properties 传空 HashMap）。
+- tokio：`MutexGuard` 不能跨 await（powermetrics 读循环改块级作用域）。
+- rusqlite：`query_row(...).ok()` 做 optional；`&[u8]` 参数要 `.to_vec()`。
+
+### 实机调试修复（全部本机验证）
+1. **host_statistics64 / host_processor_info 要 host port**：误用 `mach_task_self()` → kr=22 (KERN_INVALID_ARGUMENT)。改 `mach_host_self()` 后逐核 16 核全出。
+2. **rusage_info_v6 开头有 `ri_uuid[16]`**：漏掉导致 ri_user_time 读到 uuid 垃圾 → debug 模式加法溢出 panic（SIGTRAP 133 的真凶）。
+3. **IOPSCopyPowerSourcesList 直接返回 blob 同指针**（实测 blob==list、ps==desc）：双 CFRelease → over-release → `__CF_IS_OBJC` trap。改条件单次 release。
+4. **IOServiceMatching 的 &str 必须 NUL 结尾**：`class.as_ptr()` 不带 NUL → AppleSMC/IOBlockStorageDriver 全部匹配失败（"no AppleSMC service" 假象）。CString 修复后磁盘/SMC 探测正常。
+5. **P/E 核映射实测为 E-first**：M3 Max 上 spinner 钉核法（THREAD_AFFINITY_POLICY tag 梯度 + 12/13/16 spinner 差分）证明 **E 核 = index 0-3，P 核 = index 4-15**，与"P 在前"惯例相反。cpu.rs 改 E_FIRST 映射（其他机型若反转改常量）。
+6. **sysctl 字符串带尾部 NUL**："Mac15,9\0" → 截断修复。
+7. **vm_statistics64 字段对照 vm_stat 全部校准**（free@0 active@1 inactive@2 wire@3 zero_fill@4 reactivations@6 pageins@8 pageouts@10 faults@12 cow@14 hits@18 purges@20 purgeable@22 speculative@23 decompressions@24 compressions@26 swapins@28 swapouts@30 compressor_page_count@32 external@34 internal@35）。used 口径 = internal+wire+compressor（Activity Monitor 近似），实测 21.5GB 与手算吻合。
+8. **LAN 运行期重绑**：listener 生命周期任务（1s 轮询 config，lan/port 变化 → abort 旧 serve + 重新 bind）。实测 127.0.0.1 ↔ 0.0.0.0 切换 ✓。
+9. **token 鉴权实测**：远程无 token → 401，带 ?token= → 200 ✓。loopback 豁免。
+10. **mDNS**：`_vitals._tcp.local.` + hostname 尾点 → "mDNS registered _vitals._tcp port 8787" ✓。
+
+### API 端点全测通过
+- GET /api/v1/snapshot（全量 + device + 5min ring history）✓
+- GET /api/v1/device ✓
+- GET /api/v1/history?series=&from=&to=&step=auto → step_s=1，215 点/序列 ✓
+- GET/POST /api/v1/annotations ✓（POST 返回 id，GET 范围查询）
+- GET/POST /api/v1/config（lan/port/thresholds/token/powermetrics + lan_url/mdns_name/autostart 富化）✓
+- GET /api/v1/collectors ✓
+- WS /api/v1/stream（1Hz 帧推流，curl 挂住=流正常）✓
+- WS /api/v1/alerts/stream ✓
+- GET /metrics（Prometheus 文本）✓
+- GET / SPA（占位 index.html，200）✓
+
+### 采集器实机状态
+| 采集器 | 状态 | 实测值 |
+|--------|------|--------|
+| cpu | ok | util 0.105，16 核 per_core，p_res/e_res 推导 |
+| temp(hid) | ok | 45 传感器，tdie max 46.2°C，tdev max 42.2°C |
+| smc | missing | macOS 27 AppleSMCClient 拒老协议（kr=0xe00002c2），诊断卡注明 |
+| mem | ok | used 21.5/68.7GB，compressed 1.63，wired 4.42，pressure normal |
+| disk | ok | IOBlockStorageDriver 差分 ✓ |
+| net | ok | en0-en6（虚拟接口已滤） |
+| battery | ok | 99% charging（cycle_count/Temperature 键缺失 → None 降级） |
+| power | missing | sudo 需密码 → "run `sudo -v`" 提示（文稿兜底路径） |
+| gpu/ane | degraded | util 无路径，power 靠 powermetrics |
+| self | ok | cpu/rss 自监控 ✓ |
+| fans | missing | SMC 不可用 |
+
+### Git
+- `886c37c` proto + 文档
+- `d76d99f` server 全量跑通
 
 ## 2026-12-28 · 开工
 

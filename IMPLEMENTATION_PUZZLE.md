@@ -49,3 +49,9 @@
 
 ## P10 · hub 模式 agent 上报协议文稿未细化 ❓已决：HTTP POST 推快照
 - 文稿 M6 只说 "vitalsd headless agent 上报 hub"，未定协议。按 Beszel 模式自定：agent 每秒 `POST /api/v1/hub/push`（带 agent token），hub 存 SQLite 并按 host 提供聚合 API；前端 host 下拉 = 模板变量。若想要 WS 长连接推流二期再改。
+## P13 · 收尾阶段已知残留 ❓待你知晓
+- **thermalState timeline 未采集**：`NSProcessInfo.thermalState` 需要 ObjC FFI（objc_msgSend），本期没做；内存压力 timeline 用 dispatch source 等级替代，功能等价。二期可补。
+- **热力图 24h/7d 档位只是标签切换**：顶栏预设点了会换 range，但 Heatmap 内部固定 240 列采样 `span/240` 步长，长区间下每列聚合粒度变粗（数据仍正确，只是视觉密度问题）。
+- **powermetrics 功耗路径无法本机实测**：这台机器 sudo 要密码，`sudo -n` 失败 → 功耗卡全程 "—"。解析逻辑（"CPU/GPU/ANE power: X mW"）按 powermetrics 输出格式写死，有 sudo 的机器上一开开关即生效。
+- **电池循环计数 = null**：IOPS 描述字典里没有文稿预期的 Cycle Count 键（P6），SMC 死路上后无替代。
+- **Vitals.app 未签名**：本地构建无 Developer ID，别人拿到会被 Gatekeeper 拦（右键→打开可过）。文稿 §9 已预设此说明，README 也写了。

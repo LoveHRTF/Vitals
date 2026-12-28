@@ -99,6 +99,14 @@ pub fn run() {
             // 等 server 起来
             std::thread::sleep(std::time::Duration::from_millis(600));
 
+            // conf 里窗口 URL 写死 8787；config.json 端口若被改过，导航到实际端口
+            if port != 8787 {
+                if let Some(w) = app.get_webview_window("main") {
+                    let url: tauri::Url = format!("http://127.0.0.1:{}", port).parse().expect("valid url");
+                    let _ = w.navigate(url);
+                }
+            }
+
             // 托盘
             let open_item = MenuItem::with_id(app, "open", "打开 Vitals", true, None::<&str>)?;
             let lan_item = MenuItem::with_id(app, "lan", "暴露到局域网", true, None::<&str>)?;

@@ -27,6 +27,8 @@ pub struct AppState {
     pub mdns: Mutex<Option<crate::mdns::MdnsHandle>>,
     pub device: crate::types::DeviceInfo,
     pub last_snapshot: Mutex<Snapshot>,
+    /// serve 模式下 /api/v1/hub/* 的代理目标（None → http://127.0.0.1:8788）
+    pub hub_url: Mutex<Option<String>>,
 }
 
 impl AppState {
@@ -73,6 +75,7 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
         mdns: Mutex::new(None),
         device: device.clone(),
         last_snapshot: Mutex::new(Snapshot::default()),
+        hub_url: Mutex::new(opts.hub_url.clone()),
     });
 
     // ---- tick loop：1Hz 采集 → ring/db/broadcast/alerts ----

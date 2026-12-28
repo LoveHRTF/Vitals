@@ -83,6 +83,7 @@ fn frame_value(f: &Frame, name: &str) -> f64 {
         "net.rx_mbs" => f.net.values().map(|i| i.rx_mbs).sum(),
         "net.tx_mbs" => f.net.values().map(|i| i.tx_mbs).sum(),
         "batt.pct" => f.battery.as_ref().and_then(|b| b.pct).unwrap_or(f64::NAN),
+        "batt.charging" => f.battery.as_ref().map(|b| if b.charging { 1.0 } else { 0.0 }).unwrap_or(f64::NAN),
         "fan.rpm" => f.fans.first().map(|x| x.rpm as f64).unwrap_or(f64::NAN),
         "self.cpu_pct" => f.selfmon.cpu_pct,
         "self.rss_mb" => f.selfmon.rss_mb,

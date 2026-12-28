@@ -94,6 +94,7 @@ fn col_for(series: &str) -> Option<&'static str> {
         "net.rx_mbs" => "net_rx_mbs",
         "net.tx_mbs" => "net_tx_mbs",
         "batt.pct" => "batt_pct",
+        "batt.charging" => "batt_charging",
         "fan.rpm" => "fan_rpm",
         "self.cpu_pct" => "self_cpu",
         "self.rss_mb" => "self_rss",

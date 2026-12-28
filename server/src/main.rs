@@ -1,6 +1,6 @@
 //! vitalsd CLI。模式：
 //!   vitalsd                        内嵌服务（127.0.0.1:8787）
-//!   vitalsd --serve [--port P] [--lan] [--bind ADDR] [--token T]
+//!   vitalsd --serve [--port P] [--lan] [--bind ADDR] [--token T] [--hub-url URL]
 //!   vitalsd --hub [--port P]       多 Mac 聚合 hub
 //!   vitalsd --agent <url> [--agent-token T] [--host-id ID]
 //!   vitalsd --install-service [--lan] / --uninstall-service
@@ -22,6 +22,7 @@ fn main() -> anyhow::Result<()> {
     let mut token: Option<String> = None;
     let mut agent_url: Option<String> = None;
     let mut host_id: Option<String> = None;
+    let mut hub_url: Option<String> = None;
 
     let mut i = 0;
     while i < args.len() {
@@ -57,6 +58,10 @@ fn main() -> anyhow::Result<()> {
                 host_id = args.get(i + 1).cloned();
                 i += 1;
             }
+            "--hub-url" => {
+                hub_url = args.get(i + 1).cloned();
+                i += 1;
+            }
             other => {
                 eprintln!("unknown arg: {}", other);
                 std::process::exit(2);
@@ -72,7 +77,7 @@ fn main() -> anyhow::Result<()> {
                 lan,
                 bind,
                 token,
-                hub_url: None,
+                hub_url,
             };
             vitalsd::run_serve(opts)
         }

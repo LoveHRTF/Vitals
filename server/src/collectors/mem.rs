@@ -52,6 +52,13 @@ impl MemCollector {
             }
             let vm = vm.assume_init();
 
+            if std::env::var("VITALS_TRACE").is_ok() {
+                eprintln!(
+                    "[mem2] memsize={} page={} internal={} wire={} compressor={} swapin={} swapout={}",
+                    self.memsize, self.page, vm.internal_page_count, vm.wire_count,
+                    vm.compressor_page_count, vm.swapins, vm.swapouts
+                );
+            }
             let page = self.page as f64;
             let used_pages =
                 vm.internal_page_count as f64 + vm.wire_count as f64 + vm.compressor_page_count as f64;

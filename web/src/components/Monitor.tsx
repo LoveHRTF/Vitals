@@ -1,0 +1,257 @@
+// Monitor 页：Strata 复刻布局（DESIGN §6）——2 大卡 + 4×2 小卡。
+// Live = WS 帧 ring sparkline；历史范围 = /api/v1/history 范围图（所有卡片同步切换）。
+import { useEffect, useMemo, useState } from 'react'
+import { api } from '../api'
+import { currentRange, useStore } from '../store'
+import type { Frame, Snapshot } from '../types'
+import { Card } from './Card'
+import type { SparkPoint } from './Sparkline'
+import {
+  IconAne, IconBattery, IconCpu, IconDisk, IconFan, IconGpu, IconMem, IconNet, IconPower, IconTemp,
+} from './icons'
+
+const GREEN = 'var(--green)'
+const AMBER = 'var(--amber)'
+const BLUE = 'var(--blue)'
+
+// ---- 序列提取 ----
+
+function netSum(f: Frame, key: 'rx_mbs' | 'tx_mbs'): number {
+  let s = 0
+  for (const k in f.net) s += f.net[k][key]
+  return s
+}
+
+const FRAME_SERIES: Record<string, (f: Frame) => number | null> = {
+  'cpu.util': (f) => f.cpu.util,
+  'cpu.temp_c': (f) => f.cpu.temp_c,
+  'cpu.package_w': (f) => f.cpu.package_w,
+  'cpu.p_residency': (f) => f.cpu.p_residency,
+  'cpu.e_residency': (f) => f.cpu.e_residency,
+  'gpu.util': (f) => f.gpu.util,
+  'gpu.power_w': (f) => f.gpu.power_w,
+  'gpu.temp_c': (f) => f.gpu.temp_c,
+  'ane.power_w': (f) => f.ane.power_w,
+  'mem.used_gb': (f) => f.mem.used_gb,
+  'mem.pressure': (f) => (f.mem.pressure === 'critical' ? 2 : f.mem.pressure === 'warn' ? 1 : 0),
+  'mem.swap_gb': (f) => f.mem.swap_gb,
+  'disk.read_mbs': (f) => f.disk.read_mbs,
+  'disk.write_mbs': (f) => f.disk.write_mbs,
+  'net.rx_mbs': (f) => netSum(f, 'rx_mbs'),
+  'net.tx_mbs': (f) => netSum(f, 'tx_mbs'),
+  'batt.pct': (f) => f.battery?.pct ?? null,
+  'fan.rpm': (f) => f.fans[0]?.rpm ?? null,
+}
+
+function framesToPoints(frames: Frame[], name: string): SparkPoint[] {
+  const get = FRAME_SERIES[name]
+  if (!get) return []
+  return frames
+    .map((f, i) => ({ t: f.ts_ms / 1000 - (frames.length - 1 - i), v: get(f) ?? NaN }))
+    .filter((p) => isFinite(p.v))
+}
+
+function histToPoints(rows: [number, number][] | undefined): SparkPoint[] {
+  if (!rows) return []
+  return rows.filter(([, v]) => isFinite(v)).map(([t, v]) => ({ t, v }))
+}
+
+function stats(points: SparkPoint[]): { min: number; max: number; avg: number } | null {
+  if (!points.length) return null
+  let mn = Infinity, mx = -Infinity, sum = 0
+  for (const p of points) { mn = Math.min(mn, p.v); mx = Math.max(mx, p.v); sum += p.v }
+  return { min: mn, max: mx, avg: sum / points.length }
+}
+
+const fmtPct = (v: number) => `${(v * 100).toFixed(0)}%`
+const fmtGb = (v: number) => `${v.toFixed(1)} GB`
+const fmtW = (v: number) => `${v.toFixed(1)} W`
+const fmtC = (v: number) => `${v.toFixed(1)} °C`
+const fmtMbs = (v: number) => `${v.toFixed(1)} MB/s`
+const fmtRpm = (v: number) => `${v.toFixed(0)} rpm`
+
+// ---- 组件 ----
+
+export function Monitor() {
+  const { frames, snapshot, timeMode, config, setExpanded } = useStore()
+  const isLive = timeMode.kind === 'live'
+  const range = currentRange(timeMode)
+
+  // 历史模式：拉全部卡片序列
+  const [hist, setHist] = useState<Record<string, [number, number][]> | null>(null)
+  useEffect(() => {
+    if (isLive || !range) { setHist(null); return }
+    let cancelled = false
+    const load = () => {
+      api.history(Object.keys(FRAME_SERIES), range.from, range.to)
+        .then((r) => { if (!cancelled) setHist(r.series) })
+        .catch(() => { /* 下轮重试 */ })
+    }
+    load()
+    const iv = setInterval(load, isLive ? 0 : 15000)
+    return () => { cancelled = true; clearInterval(iv) }
+  }, [isLive, range?.from, range?.to])
+
+  // live：每帧刷新（frames 变化触发重渲染）；hist 模式 15s 轮询
+  const points = useMemo(() => {
+    const out: Record<string, SparkPoint[]> = {}
+    for (const name of Object.keys(FRAME_SERIES)) {
+      out[name] = isLive ? framesToPoints(frames, name) : histToPoints(hist?.[name])
+    }
+    return out
+  }, [frames, hist, isLive])
+
+  const snap: Snapshot | null = snapshot
+  const th = config?.thresholds
+  const latest = (name: string): number | null => {
+    if (isLive) {
+      const f = frames[frames.length - 1]
+      return f ? FRAME_SERIES[name](f) : null
+    }
+    const rows = hist?.[name]
+    return rows && rows.length ? rows[rows.length - 1][1] : null
+  }
+
+  // 当前值优先用 snapshot（REST 首屏），live 时用最新帧
+  const cur = snap ? {
+    cpu: snap.cpu, gpu: snap.gpu, ane: snap.ane, mem: snap.mem,
+    disk: snap.disk, net: snap.net, battery: snap.battery, fans: snap.fans, temps: snap.temps,
+  } : null
+
+  const cpuUtil = isLive ? (latest('cpu.util') ?? 0) : (cur?.cpu.util ?? latest('cpu.util') ?? 0)
+  const cpuTemp = cur?.cpu.temp_c ?? latest('cpu.temp_c')
+  const pkgW = cur?.cpu.package_w ?? latest('cpu.package_w')
+  const pRes = cur?.cpu.p_residency ?? latest('cpu.p_residency') ?? 0
+  const eRes = cur?.cpu.e_residency ?? latest('cpu.e_residency') ?? 0
+  const memUsed = cur?.mem.used_gb ?? latest('mem.used_gb') ?? 0
+  const memTotal = cur?.mem.total_gb ?? 0
+  const pressure = cur?.mem.pressure ?? 'normal'
+  const swap = cur?.mem.swap_gb ?? latest('mem.swap_gb') ?? 0
+  const gpuPower = cur?.gpu.power_w ?? latest('gpu.power_w')
+  const gpuTemp = cur?.gpu.temp_c ?? latest('gpu.temp_c')
+  const anePower = cur?.ane.power_w ?? latest('ane.power_w')
+  const diskR = cur?.disk.read_mbs ?? latest('disk.read_mbs') ?? 0
+  const diskW = cur?.disk.write_mbs ?? latest('disk.write_mbs') ?? 0
+  const netRx = cur ? Object.values(cur.net).reduce((s, i) => s + i.rx_mbs, 0) : (latest('net.rx_mbs') ?? 0)
+  const netTx = cur ? Object.values(cur.net).reduce((s, i) => s + i.tx_mbs, 0) : (latest('net.tx_mbs') ?? 0)
+  const batt = cur?.battery ?? null
+  const fan = cur?.fans[0] ?? null
+
+  const tempAlert = cpuTemp != null && th != null && cpuTemp >= th.temp_c
+  const pkgTotal = (pkgW ?? 0) + (gpuPower ?? 0) + (anePower ?? 0)
+  const powerAlert = th != null && pkgTotal >= th.package_w
+  const pressAlert = pressure === 'critical'
+
+  const subStats = (name: string, fmt: (v: number) => string) => {
+    const s = stats(points[name] ?? [])
+    if (!s) return null
+    return <span>min {fmt(s.min)} · max {fmt(s.max)} · avg {fmt(s.avg)}</span>
+  }
+
+  const open = (id: string) => setExpanded(id)
+
+  return (
+    <div>
+      <div className="grid-big">
+        <Card
+          id="cpu" big title="CPU" icon={<IconCpu />}
+          value={(cpuUtil * 100).toFixed(0)} unit="%"
+          sub={
+            <>
+              P 集群 {(pRes * 100).toFixed(0)}% · E 集群 {(eRes * 100).toFixed(0)}%
+              {pkgW != null && <> · package {pkgW.toFixed(1)} W</>}
+              {cpuTemp != null && <> · {cpuTemp.toFixed(0)} °C</>}
+            </>
+          }
+          points={points['cpu.util']} color={GREEN} formatValue={fmtPct}
+          onClick={() => open('cpu')}
+        />
+        <Card
+          id="mem" big title="统一内存" icon={<IconMem />}
+          value={memUsed.toFixed(1)} unit={`/ ${memTotal.toFixed(0)} GB`}
+          sub={
+            <>
+              压力 <span className={pressure === 'critical' ? 'crit' : pressure === 'warn' ? 'warn' : ''}>{pressure}</span>
+              {' · '}swap {swap.toFixed(1)} GB
+              {cur?.mem.compressed_gb != null && <> · 压缩 {cur.mem.compressed_gb.toFixed(1)} GB</>}
+            </>
+          }
+          points={points['mem.used_gb']} color={GREEN} formatValue={fmtGb}
+          alert={pressAlert}
+          onClick={() => open('mem')}
+        />
+      </div>
+
+      <div className="grid-small">
+        <Card
+          id="gpu" title="GPU" icon={<IconGpu />}
+          value={cur?.gpu.util != null ? (cur.gpu.util! * 100).toFixed(0) : null} unit="%"
+          sub={
+            gpuPower != null ? <>{gpuPower.toFixed(1)} W{gpuTemp != null && <> · {gpuTemp.toFixed(0)} °C</>}</> : <span className="warn">利用率：macOS 27 无路径</span>
+          }
+          points={points['gpu.power_w']} color={GREEN} formatValue={fmtW}
+          onClick={() => open('gpu')}
+        />
+        <Card
+          id="temp" title="温度" icon={<IconTemp />}
+          value={cpuTemp != null ? cpuTemp.toFixed(1) : null} unit="°C"
+          sub={gpuTemp != null ? <>GPU(tdev) {gpuTemp.toFixed(1)} °C</> : <span>传感器 {cur?.temps.length ?? 0} 个 (HID)</span>}
+          points={points['cpu.temp_c']} color={AMBER} threshold={th?.temp_c ?? null} formatValue={fmtC}
+          alert={tempAlert}
+          onClick={() => open('temp')}
+        />
+        <Card
+          id="power" title="功耗" icon={<IconPower />}
+          value={pkgTotal > 0 ? pkgTotal.toFixed(1) : null} unit="W"
+          sub={
+            pkgTotal > 0
+              ? <>cpu {(pkgW ?? 0).toFixed(1)} · gpu {(gpuPower ?? 0).toFixed(1)}{anePower != null && <> · ane {anePower.toFixed(1)}</>}</>
+              : <span className="warn">需 sudo powermetrics（sudo -v 后自动恢复）</span>
+          }
+          points={points['cpu.package_w']} color={GREEN} threshold={th?.package_w ?? null} formatValue={fmtW}
+          alert={powerAlert}
+          onClick={() => open('power')}
+        />
+        <Card
+          id="ane" title="ANE" icon={<IconAne />}
+          value={null} unit="%"
+          sub={anePower != null ? <>{anePower.toFixed(2)} W</> : <span>利用率：无路径 · 功耗靠 powermetrics</span>}
+          points={points['ane.power_w']} color={GREEN} formatValue={fmtW}
+          onClick={() => open('ane')}
+        />
+        <Card
+          id="disk" title="磁盘" icon={<IconDisk />}
+          value={diskR.toFixed(1)} unit="MB/s"
+          sub={subStats('disk.read_mbs', fmtMbs) ?? <>写 {diskW.toFixed(1)} MB/s</>}
+          points={points['disk.read_mbs']} color={BLUE} formatValue={fmtMbs}
+          onClick={() => open('disk')}
+        />
+        <Card
+          id="net" title="网络" icon={<IconNet />}
+          value={netRx.toFixed(2)} unit="MB/s ↓"
+          sub={<>↑ 发送 {netTx.toFixed(2)} MB/s{isLive ? '' : ' · '}{subStats('net.rx_mbs', fmtMbs) ?? ''}</>}
+          points={points['net.rx_mbs']} color={BLUE} formatValue={fmtMbs}
+          onClick={() => open('net')}
+        />
+        <Card
+          id="battery" title="电池" icon={<IconBattery />}
+          value={batt?.pct != null ? (batt.pct * 100).toFixed(0) : null} unit="%"
+          sub={
+            batt
+              ? <>{batt.charging ? '充电中' : '放电'}{batt.cycle_count != null && <> · {batt.cycle_count} 循环</>}{batt.temperature_c != null && <> · {batt.temperature_c.toFixed(0)} °C</>}</>
+              : <span>无电池（台式机？）</span>
+          }
+          points={points['batt.pct']} color={GREEN} formatValue={(v) => `${(v * 100).toFixed(0)}%`}
+          onClick={() => open('battery')}
+        />
+        <Card
+          id="fan" title="风扇" icon={<IconFan />}
+          value={fan ? fan.rpm.toFixed(0) : null} unit="rpm"
+          sub={fan ? fan.name : <span>SMC 不可用（macOS 27）</span>}
+          points={points['fan.rpm']} color={GREEN} formatValue={fmtRpm}
+          onClick={() => open('fan')}
+        />
+      </div>
+    </div>
+  )
+}

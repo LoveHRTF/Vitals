@@ -1,6 +1,7 @@
 //! 路由：/api/v1/* + WS /api/v1/stream + /metrics + SPA。
 //! 鉴权：loopback 豁免；远程需 token（?token= / Authorization: Bearer / X-Vitals-Token）。
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::extract::{Query, State, WebSocketUpgrade};
@@ -25,6 +26,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v1/collectors", get(collectors))
         .route("/api/v1/stream", get(ws_stream))
         .route("/api/v1/alerts/stream", get(alerts_stream))
+        .route("/api/v1/hub/{*path}", get(hub_proxy))
         .route("/metrics", get(metrics))
         .with_state(state.clone());
 
@@ -186,11 +188,12 @@ struct ConfigPatch {
     powermetrics_enabled: Option<bool>,
     thresholds: Option<Thresholds>,
     token: Option<String>,
+    autostart: Option<bool>,
 }
 
-async fn get_config(State(state): State<Arc<AppState>>) -> axum::response::Response {
+/// config 富化响应（get/post 共用）：About 页 "服务与访问" 卡数据（DESIGN §5）
+fn config_response(state: &Arc<AppState>) -> axum::response::Response {
     let cfg = state.config.read().unwrap().clone();
-    // About 页 "服务与访问" 卡数据：LAN 地址 + mDNS 名（DESIGN §5）
     let lan_ip = local_lan_ip().unwrap_or_else(|| "127.0.0.1".to_string());
     let lan_url = if cfg.lan_enabled {
         format!("http://{}:{}", lan_ip, cfg.port)
@@ -210,6 +213,10 @@ async fn get_config(State(state): State<Arc<AppState>>) -> axum::response::Respo
         "started_ms": state.started_ms,
     });
     axum::Json(body).into_response()
+}
+
+async fn get_config(State(state): State<Arc<AppState>>) -> axum::response::Response {
+    config_response(&state)
 }
 
 fn local_lan_ip() -> Option<String> {
@@ -254,7 +261,15 @@ async fn post_config(
             return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
         }
     }
-    Json(state.config.read().unwrap().clone()).into_response()
+    // LaunchAgent 开关（DESIGN §5 开机自启）
+    if let Some(on) = patch.autostart {
+        let lan = state.config.read().unwrap().lan_enabled;
+        let r = if on { crate::service::install(lan) } else { crate::service::uninstall() };
+        if let Err(e) = r {
+            return (StatusCode::INTERNAL_SERVER_ERROR, format!("autostart: {}", e)).into_response();
+        }
+    }
+    config_response(&state)
 }
 
 async fn collectors(State(state): State<Arc<AppState>>) -> Json<Vec<crate::types::CollectorDiag>> {
@@ -405,4 +420,86 @@ async fn spa(uri: axum::http::Uri, State(state): State<Arc<AppState>>) -> Respon
     }
     let _ = state;
     resp
+}
+// ---- hub 代理（serve 模式 /api/v1/hub/* → hub_url，默认 127.0.0.1:8788；DESIGN M6）----
+
+async fn hub_proxy(
+    State(state): State<Arc<AppState>>,
+    axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+    uri: axum::http::Uri,
+) -> Response {
+    if !addr.ip().is_loopback() && !token_ok(&state, &headers, q.get("token").map(|s| s.as_str())) {
+        return (StatusCode::UNAUTHORIZED, "token required").into_response();
+    }
+    let base = state
+        .hub_url
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap_or_else(|| "http://127.0.0.1:8788".to_string());
+    let path = uri.path().trim_start_matches('/');
+    let query: Vec<String> = q
+        .iter()
+        .filter(|(k, _)| k.as_str() != "token")
+        .map(|(k, v)| format!("{}={}", k, v))
+        .collect();
+    let query = query.join("&");
+    let token = state.config.read().unwrap().token.clone();
+    match hub_fetch(&base, path, &query, &token).await {
+        Ok((status, ctype, body)) => {
+            let mut res = Response::new(axum::body::Body::from(body));
+            *res.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
+            if let Some(ct) = ctype {
+                if let Ok(hv) = ct.parse() {
+                    res.headers_mut().insert(axum::http::header::CONTENT_TYPE, hv);
+                }
+            }
+            res.into_response()
+        }
+        Err(e) => (StatusCode::BAD_GATEWAY, format!("hub unreachable: {}", e)).into_response(),
+    }
+}
+
+/// 裸 TCP GET（hub 响应 Connection: close，读到 EOF 即完整）
+async fn hub_fetch(base: &str, path: &str, query: &str, token: &str) -> anyhow::Result<(u16, Option<String>, String)> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let rest = base.trim_start_matches("http://").trim_end_matches('/');
+    let (host, port) = match rest.rsplit_once(':') {
+        Some((h, p)) => (h.to_string(), p.parse::<u16>().unwrap_or(8788)),
+        None => (rest.to_string(), 8788),
+    };
+    let url = format!(
+        "/{}{}",
+        path,
+        if query.is_empty() { String::new() } else { format!("?{}", query) }
+    );
+    let mut stream = tokio::net::TcpStream::connect((host.as_str(), port)).await?;
+    let req = format!(
+        "GET {} HTTP/1.1\r\nHost: {}:{}\r\nAuthorization: Bearer {}\r\nAccept: */*\r\nConnection: close\r\n\r\n",
+        url, host, port, token
+    );
+    stream.write_all(req.as_bytes()).await?;
+    stream.flush().await?;
+    let mut buf = Vec::new();
+    stream.read_to_end(&mut buf).await?;
+    let hdr_end = buf
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|p| p + 4)
+        .unwrap_or(buf.len());
+    let head = String::from_utf8_lossy(&buf[..hdr_end]).to_string();
+    let body = String::from_utf8_lossy(&buf[hdr_end..]).to_string();
+    let status = head
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(502);
+    let ctype = head
+        .lines()
+        .find(|l| l.to_ascii_lowercase().starts_with("content-type:"))
+        .map(|l| l[13..].trim().to_string());
+    Ok((status, ctype, body))
 }

@@ -15,7 +15,7 @@ impl SelfMon {
     }
 
     pub fn sample(&mut self, dt: f64) -> SelfMetrics {
-        let mut ru = RusageInfoV6::default();
+        let mut ru: RusageInfoV6 = unsafe { std::mem::zeroed() };
         let mut size = std::mem::size_of::<RusageInfoV6>() as u64;
         let pid = unsafe { libc::getpid() };
         let rc = unsafe { proc_pid_rusage(pid, 6 /*RUSAGE_INFO_V6*/, &mut ru as *mut RusageInfoV6 as *mut libc::c_void, &mut size) };

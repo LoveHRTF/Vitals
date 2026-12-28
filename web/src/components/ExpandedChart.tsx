@@ -1,0 +1,451 @@
+// 卡片展开视图（DESIGN §6：uPlot 范围图 — 拖拽 zoom/双击缩小/平移、共享 crosshair tooltip、
+// legend min/max/mean、阈值线、annotations 垂直线/区域、zoom 回写顶栏时间范围、
+// 不同量纲用共享 x 轴的 stacked small multiples，不做双轴）。
+import { useEffect, useMemo, useRef, useState } from 'react'
+import uPlot from 'uplot'
+import 'uplot/dist/uPlot.min.css'
+import { api } from '../api'
+import { currentRange, useStore } from '../store'
+import type { Annotation } from '../types'
+import { Heatmap } from './Heatmap'
+import { Timeline } from './Timeline'
+
+const GREEN = '#10b981'
+const AMBER = '#d97706'
+const BLUE = '#3b82f6'
+const RED = '#ef4444'
+
+interface SeriesDef {
+  name: string       // API series 名
+  label: string
+  color: string
+  unit: string
+  fmt: (v: number) => string
+}
+
+interface ChartBlock {
+  title: string
+  series: SeriesDef[]
+  height: number
+  threshold?: number | null
+}
+
+function fmtPct(v: number) { return `${(v * 100).toFixed(1)}%` }
+function fmtGb(v: number) { return `${v.toFixed(2)} GB` }
+function fmtW(v: number) { return `${v.toFixed(2)} W` }
+function fmtC(v: number) { return `${v.toFixed(1)} °C` }
+function fmtMbs(v: number) { return `${v.toFixed(2)} MB/s` }
+function fmtRpm(v: number) { return `${v.toFixed(0)} rpm` }
+function fmtLvl(v: number) { return ['normal', 'warn', 'critical'][Math.round(v)] ?? String(v) }
+
+const CARD_CHARTS: Record<string, ChartBlock[]> = {
+  cpu: [
+    { title: '利用率', series: [{ name: 'cpu.util', label: 'CPU', color: GREEN, unit: '%', fmt: fmtPct }], height: 180 },
+    { title: '温度 / package 功耗', series: [
+      { name: 'cpu.temp_c', label: '温度', color: AMBER, unit: '°C', fmt: fmtC },
+      { name: 'cpu.package_w', label: 'package', color: GREEN, unit: 'W', fmt: fmtW },
+    ], height: 200, threshold: 95 },
+    { title: 'P/E 集群 residency（推导）', series: [
+      { name: 'cpu.p_residency', label: 'P 集群', color: GREEN, unit: '%', fmt: fmtPct },
+      { name: 'cpu.e_residency', label: 'E 集群', color: BLUE, unit: '%', fmt: fmtPct },
+    ], height: 160 },
+  ],
+  mem: [
+    { title: '内存', series: [
+      { name: 'mem.used_gb', label: 'used', color: GREEN, unit: 'GB', fmt: fmtGb },
+      { name: 'mem.swap_gb', label: 'swap', color: BLUE, unit: 'GB', fmt: fmtGb },
+    ], height: 180 },
+    { title: '内存压力（0 normal / 1 warn / 2 critical）', series: [
+      { name: 'mem.pressure', label: 'pressure', color: AMBER, unit: '', fmt: fmtLvl },
+    ], height: 120 },
+  ],
+  temp: [
+    { title: 'CPU (tdie max) / GPU (tdev max)', series: [
+      { name: 'cpu.temp_c', label: 'CPU', color: AMBER, unit: '°C', fmt: fmtC },
+      { name: 'gpu.temp_c', label: 'GPU', color: BLUE, unit: '°C', fmt: fmtC },
+    ], height: 220, threshold: 95 },
+  ],
+  power: [
+    { title: '功耗（powermetrics，需 sudo）', series: [
+      { name: 'cpu.package_w', label: 'CPU', color: GREEN, unit: 'W', fmt: fmtW },
+      { name: 'gpu.power_w', label: 'GPU', color: BLUE, unit: 'W', fmt: fmtW },
+      { name: 'ane.power_w', label: 'ANE', color: AMBER, unit: 'W', fmt: fmtW },
+    ], height: 220, threshold: 150 },
+  ],
+  gpu: [
+    { title: 'GPU 功耗（利用率 macOS 27 无路径）', series: [
+      { name: 'gpu.power_w', label: 'GPU power', color: GREEN, unit: 'W', fmt: fmtW },
+      { name: 'gpu.temp_c', label: 'GPU temp (tdev)', color: AMBER, unit: '°C', fmt: fmtC },
+    ], height: 220 },
+  ],
+  ane: [
+    { title: 'ANE 功耗（利用率无路径）', series: [
+      { name: 'ane.power_w', label: 'ANE power', color: GREEN, unit: 'W', fmt: fmtW },
+    ], height: 180 },
+  ],
+  disk: [
+    { title: '磁盘 IO', series: [
+      { name: 'disk.read_mbs', label: '读', color: BLUE, unit: 'MB/s', fmt: fmtMbs },
+      { name: 'disk.write_mbs', label: '写', color: GREEN, unit: 'MB/s', fmt: fmtMbs },
+    ], height: 200 },
+  ],
+  net: [
+    { title: '网络（全接口合计）', series: [
+      { name: 'net.rx_mbs', label: '↓ 收', color: BLUE, unit: 'MB/s', fmt: fmtMbs },
+      { name: 'net.tx_mbs', label: '↑ 发', color: GREEN, unit: 'MB/s', fmt: fmtMbs },
+    ], height: 200 },
+  ],
+  battery: [
+    { title: '电池', series: [
+      { name: 'batt.pct', label: '电量', color: GREEN, unit: '%', fmt: (v) => `${(v * 100).toFixed(1)}%` },
+      { name: 'batt.charging', label: '充电 (1/0)', color: BLUE, unit: '', fmt: (v) => (v >= 0.5 ? '充电' : '放电') },
+    ], height: 200 },
+  ],
+  fan: [
+    { title: '风扇（SMC，macOS ≤26）', series: [
+      { name: 'fan.rpm', label: 'RPM', color: GREEN, unit: 'rpm', fmt: fmtRpm },
+    ], height: 180 },
+  ],
+}
+
+const CARD_TITLES: Record<string, string> = {
+  cpu: 'CPU', mem: '统一内存', gpu: 'GPU', temp: '温度', power: '功耗',
+  ane: 'ANE', disk: '磁盘', net: '网络', battery: '电池', fan: '风扇',
+}
+
+// ---- uPlot 阈值线/注释插件 ----
+
+function makePlugins(threshold: number | null, annotations: Annotation[], from: number, to: number, onZoom: (from: number, to: number) => void): uPlot.Plugin[] {
+  return [
+    {
+      hooks: {
+      draw: (u: uPlot) => {
+        const { ctx, bbox, scales } = u
+        // 阈值虚线
+        if (threshold != null && scales.y) {
+          const py = u.valToPos(threshold, 'y', true)
+          if (py >= bbox.top && py <= bbox.top + bbox.height) {
+            ctx.save()
+            ctx.setLineDash([5, 4])
+            ctx.strokeStyle = RED
+            ctx.lineWidth = 1
+            ctx.beginPath()
+            ctx.moveTo(bbox.left, py)
+            ctx.lineTo(bbox.left + bbox.width, py)
+            ctx.stroke()
+            ctx.restore()
+          }
+        }
+        // annotations：垂直线 + 区域阴影
+        if (annotations.length && scales.x) {
+          ctx.save()
+          for (const a of annotations) {
+            if (a.region_from != null && a.region_to != null) {
+              const x1 = u.valToPos(a.region_from, 'x', true)
+              const x2 = u.valToPos(a.region_to, 'x', true)
+              ctx.fillStyle = 'rgba(59,130,246,0.10)'
+              ctx.fillRect(x1, bbox.top, x2 - x1, bbox.height)
+              ctx.strokeStyle = 'rgba(59,130,246,0.5)'
+              ctx.setLineDash([3, 3])
+              ctx.beginPath(); ctx.moveTo(x1, bbox.top); ctx.lineTo(x1, bbox.top + bbox.height); ctx.stroke()
+              ctx.beginPath(); ctx.moveTo(x2, bbox.top); ctx.lineTo(x2, bbox.top + bbox.height); ctx.stroke()
+              ctx.setLineDash([])
+            } else if (a.ts >= from && a.ts <= to) {
+              const px = u.valToPos(a.ts, 'x', true)
+              ctx.strokeStyle = a.kind === 'alert' ? RED : BLUE
+              ctx.lineWidth = 1
+              ctx.setLineDash(a.kind === 'alert' ? [] : [4, 3])
+              ctx.beginPath()
+              ctx.moveTo(px, bbox.top)
+              ctx.lineTo(px, bbox.top + bbox.height)
+              ctx.stroke()
+              ctx.setLineDash([])
+              // 顶部小圆点
+              ctx.fillStyle = a.kind === 'alert' ? RED : BLUE
+              ctx.beginPath()
+              ctx.arc(px, bbox.top + 4, 3, 0, Math.PI * 2)
+              ctx.fill()
+            }
+          }
+          ctx.restore()
+        }
+      },
+      // 任何 scale 变化（含 drag zoom / _setScale）都回写顶栏时间范围
+      setScale: (u: uPlot) => {
+        const s = u.scales.x
+        if (s && s.min != null && s.max != null) onZoom(s.min, s.max)
+      },
+      },
+    },
+  ]
+}
+
+// ---- 单块图 ----
+
+function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAddRegion }: {
+  block: ChartBlock
+  from: number
+  to: number
+  annotations: Annotation[]
+  onZoom: (from: number, to: number) => void
+  onAddPoint: (ts: number) => void
+  onAddRegion: (from: number, to: number) => void
+}) {
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const plotRef = useRef<uPlot | null>(null)
+  const [data, setData] = useState<Record<string, [number, number][]>>({})
+  const [width, setWidth] = useState(800)
+
+  useEffect(() => {
+    const el = wrapRef.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth))
+    ro.observe(el)
+    setWidth(el.clientWidth)
+    return () => ro.disconnect()
+  }, [])
+
+  // 拉数据
+  useEffect(() => {
+    let cancelled = false
+    api.history(block.series.map((s) => s.name), from, to)
+      .then((r) => { if (!cancelled) setData(r.series) })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [from, to, block.series.map((s) => s.name).join(',')])
+
+  // 建图
+  useEffect(() => {
+    const el = wrapRef.current
+    if (!el || block.series.length === 0) return
+    const xs: number[][] = [[]]
+    const ys: number[][] = block.series.map(() => [])
+    // 用第一条序列的时间轴；各序列独立对齐到共享轴（uPlot 要求同长或 null 填充）
+    const allTs = new Set<number>()
+    for (const s of block.series) for (const [t] of data[s.name] ?? []) allTs.add(t)
+    const tsArr = [...allTs].sort((a, b) => a - b)
+    if (tsArr.length === 0) return
+    xs[0] = tsArr
+    for (let si = 0; si < block.series.length; si++) {
+      const m = new Map((data[block.series[si].name] ?? []).map(([t, v]) => [t, v]))
+      ys[si] = tsArr.map((t) => (m.has(t) ? m.get(t)! : NaN))
+    }
+    const uplotData = [xs[0], ...ys]
+
+    const u = new uPlot(
+      {
+        width,
+        height: block.height,
+        plugins: makePlugins(block.threshold ?? null, annotations, from, to, onZoom),
+        cursor: {
+          sync: { key: 'vitals-expand' },
+          drag: { x: true, y: false, setScale: true },
+          points: { size: 5, fill: (self, seriesIdx) => block.series[seriesIdx - 1]?.color ?? GREEN },
+        },
+        scales: {
+          x: { time: true },
+          y: { auto: true, range: (_self, initMin, initMax) => { const pad = (initMax - initMin) * 0.08 || 1; return [initMin - pad, initMax + pad] } },
+        },
+        axes: [
+          {
+            stroke: '#9aa0a6', grid: { stroke: '#232529', width: 1 },
+            values: (u2, values) => values.map((v) => {
+              const d = new Date(v * 1000)
+              return to - from > 86400
+                ? `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:00`
+                : d.toLocaleTimeString()
+            }),
+          },
+          {
+            stroke: '#9aa0a6', grid: { stroke: '#232529', width: 1 },
+            values: (u2, values) => values.map((v) => (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1))),
+          },
+        ],
+        series: [
+          {}, // x
+          ...block.series.map((s, i) => ({
+            label: s.label,
+            stroke: s.color,
+            width: 2,
+            fill: s.color + '1f',
+            spanGaps: true,
+            points: { show: false },
+            value: (u3: uPlot, v: number) => (v == null || isNaN(v) ? '—' : s.fmt(v)),
+          })),
+        ],
+        legend: { show: false },
+      },
+      uplotData as uPlot.AlignedData,
+    )
+    plotRef.current = u
+
+    // 双击缩小：重置到全范围
+    const dbl = () => { u.setScale('x', { min: from, max: to }) }
+    el.addEventListener('dblclick', dbl)
+
+    // Cmd+click 加点注释；Cmd+drag 加区域
+    let regionStart: number | null = null
+    const down = (e: MouseEvent) => {
+      if (!e.metaKey && !e.ctrlKey) return
+      const rect = el.getBoundingClientRect()
+      regionStart = u.posToVal(e.clientX - rect.left, 'x')
+    }
+    const up = (e: MouseEvent) => {
+      if (regionStart == null) return
+      const rect = el.getBoundingClientRect()
+      const end = u.posToVal(e.clientX - rect.left, 'x')
+      const [a, b] = regionStart < end ? [regionStart, end] : [end, regionStart]
+      regionStart = null
+      if (b - a < 2) onAddPoint(a)
+      else onAddRegion(a, b)
+    }
+    el.addEventListener('mousedown', down)
+    el.addEventListener('mouseup', up)
+
+    // zoom 回写顶栏：由插件 hooks.setScale 承担（drag zoom 走内部 _setScale，monkey-patch 拦不到）
+
+    // shift+drag 平移
+    let panStart: number | null = null
+    let panMin = 0, panMax = 0
+    const pdown = (e: MouseEvent) => {
+      if (!e.shiftKey || e.metaKey || e.ctrlKey) return
+      panStart = e.clientX
+      panMin = u.scales.x.min ?? from
+      panMax = u.scales.x.max ?? to
+    }
+    const pmove = (e: MouseEvent) => {
+      if (panStart == null) return
+      const rect = el.getBoundingClientRect()
+      const dx = e.clientX - panStart
+      const span = panMax - panMin
+      const shift = -(dx / rect.width) * span
+      u.setScale('x', { min: panMin + shift, max: panMax + shift })
+    }
+    const pup = () => { panStart = null }
+    el.addEventListener('mousedown', pdown)
+    el.addEventListener('mousemove', pmove)
+    el.addEventListener('mouseup', pup)
+    el.addEventListener('mouseleave', pup)
+
+    return () => {
+      el.removeEventListener('dblclick', dbl)
+      el.removeEventListener('mousedown', down)
+      el.removeEventListener('mouseup', up)
+      el.removeEventListener('mousedown', pdown)
+      el.removeEventListener('mousemove', pmove)
+      el.removeEventListener('mouseup', pup)
+      el.removeEventListener('mouseleave', pup)
+      u.destroy()
+      plotRef.current = null
+    }
+  }, [data, width, block, from, to, annotations])
+
+  // legend min/max/mean（Grafana legend calculations）
+  const legends = block.series.map((s) => {
+    const rows = data[s.name] ?? []
+    const vals = rows.map(([, v]) => v).filter((v) => isFinite(v))
+    if (!vals.length) return { s, min: null, max: null, avg: null }
+    const min = Math.min(...vals), max = Math.max(...vals)
+    const avg = vals.reduce((a, b) => a + b, 0) / vals.length
+    return { s, min, max, avg }
+  })
+
+  return (
+    <div className="chart-block">
+      <div className="chart-label">
+        <span>{block.title}</span>
+        <span className="stat" style={{ color: 'var(--text2)' }}>拖拽 zoom · 双击缩小 · Shift+拖拽平移 · Cmd+点击加注释</span>
+      </div>
+      <div className="uplot-wrap" ref={wrapRef} />
+      <div className="legend-row">
+        {legends.map(({ s, min, max, avg }) => (
+          <span key={s.name}>
+            <b style={{ color: s.color }}>{s.label}</b>{' '}
+            {min != null ? <>min <b>{s.fmt(min)}</b> · max <b>{s.fmt(max)}</b> · avg <b>{s.fmt(avg)}</b></> : '—'}
+          </span>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+// ---- 展开模态 ----
+
+export function ExpandedView() {
+  const { expanded, setExpanded, timeMode, setTimeMode, annotations, setAnnotations } = useStore()
+  if (!expanded) return null
+  const blocks = CARD_CHARTS[expanded] ?? []
+  const range = currentRange(timeMode)
+  const now = Math.floor(Date.now() / 1000)
+  const from = range?.from ?? now - 3600
+  const to = range?.to ?? now
+
+  // annotations 拉取
+  useEffect(() => {
+    api.annotations(from - 86400, to + 86400).then(setAnnotations).catch(() => {})
+  }, [from, to, setAnnotations])
+
+  const onZoom = (f: number, t: number) => {
+    setTimeMode({ kind: 'custom', from: Math.floor(f), to: Math.floor(t) })
+  }
+  const onAddPoint = async (ts: number) => {
+    const text = window.prompt('注释内容：', '')
+    if (text == null) return
+    await api.addAnnotation(Math.floor(ts), text, ['manual'])
+    setAnnotations(await api.annotations(from - 86400, to + 86400))
+  }
+  const onAddRegion = async (f: number, t: number) => {
+    const text = window.prompt('区域注释内容（如：一次编译会话）：', '')
+    if (text == null) return
+    await api.addAnnotation(Math.floor(f), text, ['manual', 'region'], Math.floor(f), Math.floor(t))
+    setAnnotations(await api.annotations(from - 86400, to + 86400))
+  }
+
+  const inRange = annotations.filter((a) => a.ts >= from - 1 && a.ts <= to + 1)
+
+  return (
+    <div className="modal-backdrop" onClick={() => setExpanded(null)}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div className="close-row">
+          <button className="icon-btn" onClick={() => setExpanded(null)}>✕</button>
+        </div>
+        <h2>{CARD_TITLES[expanded] ?? expanded}</h2>
+        <div className="modal-sub">
+          {new Date(from * 1000).toLocaleString()} → {new Date(to * 1000).toLocaleString()}
+          {timeMode.kind === 'live' && '（默认 1h，选顶栏预设可切换）'}
+        </div>
+        <div className="chart-stack">
+          {blocks.map((b, i) => (
+            <ChartBlockView
+              key={`${expanded}-${i}-${b.title}`}
+              block={b} from={from} to={to} annotations={inRange}
+              onZoom={onZoom} onAddPoint={onAddPoint} onAddRegion={onAddRegion}
+            />
+          ))}
+        </div>
+
+        {expanded === 'cpu' && <Heatmap from={from} to={to} />}
+        {expanded === 'mem' && <Timeline kind="pressure" from={from} to={to} />}
+        {expanded === 'battery' && <Timeline kind="battery" from={from} to={to} />}
+
+        {inRange.length > 0 && (
+          <div className="annot-list">
+            <div className="section-title">注释（{inRange.length}）</div>
+            {inRange.map((a) => (
+              <div className="annot" key={a.id}>
+                <span className="ts">{new Date(a.ts * 1000).toLocaleString()}</span>
+                <span className={a.kind === 'alert' ? 'kind-alert' : ''}>{a.kind === 'alert' ? '⚠ ' : ''}{a.text}</span>
+                {a.region_from != null && a.region_to != null && (
+                  <span style={{ color: 'var(--text2)' }}>
+                    [{new Date(a.region_from * 1000).toLocaleTimeString()}–{new Date(a.region_to * 1000).toLocaleTimeString()}]
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="hint">告警触发/恢复会自动写入注释（垂直线标记）。Cmd+点击图表加点，Cmd+拖拽加区域。</div>
+      </div>
+    </div>
+  )
+}

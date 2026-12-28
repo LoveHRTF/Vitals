@@ -1,0 +1,93 @@
+import { useState } from 'react'
+import { currentRange, useStore } from '../store'
+import { PRESETS } from '../types'
+import { IconGear, IconHub } from './icons'
+
+function toLocalInput(ts: number): string {
+  const d = new Date(ts * 1000)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+export function TopBar() {
+  const { view, setView, timeMode, setTimeMode, goLive, wsConnected, hosts, host, setHost } = useStore()
+  const [showCustom, setShowCustom] = useState(false)
+
+  const isLive = timeMode.kind === 'live'
+  const range = currentRange(timeMode)
+
+  return (
+    <div className="topbar">
+      <span className="brand">Vitals<span className="dot">.</span></span>
+
+      <span
+        className={`live-badge ${isLive && wsConnected ? '' : 'off'}`}
+        onClick={() => { if (!isLive) goLive() }}
+        title={isLive ? (wsConnected ? 'WS 实时推流中' : 'WS 断开，重连中…') : '点击进入 Live'}
+      >
+        <span className="pulse" />
+        {isLive ? (wsConnected ? 'Live' : 'Live…') : '历史'}
+      </span>
+
+      <div className="time-presets">
+        <button className={isLive ? 'active live' : ''} onClick={goLive}>Live</button>
+        {PRESETS.map((p) => (
+          <button
+            key={p.seconds}
+            className={timeMode.kind === 'preset' && timeMode.seconds === p.seconds ? 'active' : ''}
+            onClick={() => setTimeMode({ kind: 'preset', seconds: p.seconds, label: p.label })}
+          >
+            {p.label}
+          </button>
+        ))}
+        <button
+          className={timeMode.kind === 'custom' ? 'active' : ''}
+          onClick={() => setShowCustom((v) => !v)}
+        >
+          自定义
+        </button>
+      </div>
+
+      {showCustom && (
+        <span className="custom-range">
+          <input
+            type="datetime-local"
+            value={range ? toLocalInput(range.from) : ''}
+            onChange={(e) => {
+              const from = Math.floor(new Date(e.target.value).getTime() / 1000)
+              const to = range ? range.to : from + 3600
+              if (!isNaN(from)) setTimeMode({ kind: 'custom', from, to })
+            }}
+          />
+          <span style={{ color: 'var(--text2)' }}>→</span>
+          <input
+            type="datetime-local"
+            value={range ? toLocalInput(range.to) : ''}
+            onChange={(e) => {
+              const to = Math.floor(new Date(e.target.value).getTime() / 1000)
+              const from = range ? range.from : to - 3600
+              if (!isNaN(to)) setTimeMode({ kind: 'custom', from, to })
+            }}
+          />
+        </span>
+      )}
+
+      <span className="spacer" />
+
+      {hosts.length > 1 && (
+        <select className="host-select" value={host ?? ''} onChange={(e) => setHost(e.target.value || null)}>
+          <option value="">本机</option>
+          {hosts.map((h) => (
+            <option key={h.host_id} value={h.host_id}>{h.name}</option>
+          ))}
+        </select>
+      )}
+      <button className={`icon-btn ${view === 'hub' ? 'active' : ''}`} title="多 Mac 总览" onClick={() => setView(view === 'hub' ? 'monitor' : 'hub')}>
+        <IconHub />
+      </button>
+      <button className={`icon-btn ${view === 'about' ? 'active' : ''}`} title="About" onClick={() => setView(view === 'about' ? 'monitor' : 'about')}>
+        <IconGear />
+      </button>
+    </div>
+  )
+}

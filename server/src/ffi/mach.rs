@@ -96,8 +96,10 @@ pub struct ProcessorCpuLoadInfo {
 }
 
 /// sys/resource.h rusage_info_v6（注意开头 ri_uuid[16]！只用前几个字段）
+/// sizeof 实测 464（clang offsetof: user@16 system@24 resident@64）——rest 必须补足到 464，
+/// 否则 proc_pid_rusage 写穿栈（release 下曾致 mem 字段被毁 + SIGSEGV 跳 0x0）。
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct RusageInfoV6 {
     pub ri_uuid: [u8; 16],
     pub ri_user_time: u64,
@@ -108,8 +110,10 @@ pub struct RusageInfoV6 {
     pub ri_wired_size: u64,
     pub ri_resident_size: u64,
     pub ri_phys_footprint: u64,
-    pub rest: [u64; 32],
+    pub rest: [u64; 48],
 }
+
+const _: () = assert!(std::mem::size_of::<RusageInfoV6>() == 464);
 
 extern "C" {
     pub fn mach_task_self() -> mach_port_t;
