@@ -5,6 +5,40 @@
 
 ---
 
+## 2026-12-28（第三轮）· 托盘死区真根因：双状态项（build 2026-12-28H）
+
+用户实测第二轮补丁后托盘依旧死区。这次不猜了，直接在 fork 里打 eprintln 日志 + CGEvent 真实点击 + AX 取证的运行时排查，抓到实锤。
+
+### 取证过程
+1. CGEvent 点击机制本身验证有效（点 Terminal "Shell" 菜单 → AXSelected=true 菜单开）。
+2. 直接跑二进制（stderr 落 /tmp/vitals-tray.log），点托盘图标中心 → 日志：
+   `on_tray_click: button=Left menu_on_left=true has_menu=false has_items=false`
+   —— 点击**到了**处理器（tray_target 覆盖没问题，fork 的 frame 同步补丁生效），但 **has_menu=false**：这个状态项根本没挂菜单。
+3. 启动日志暴露真相——**创建了两个状态项**：
+   - `id=main`，`attrs.menu.is_some=false`，38pt 宽 —— **用户看见并点击的那个**，无菜单 → 点了只 highlight 啥也不发生。
+   - `id=<pid>-1`，`attrs.menu.is_some=true`，16pt 宽 —— 带菜单的隐藏副本。
+
+### 根因
+tauri `app.rs:2823`：只要 `tauri.conf.json` 里有 `app.trayIcon` 配置，tauri 运行时就用默认 id `"main"` **自动创建一个托盘**（带图标、无菜单）。而 app 代码里又 `TrayIconBuilder::new().menu(&menu)` 建了**第二个**托盘（带菜单、默认图标）。两个状态项并存：用户点的是无菜单的 "main"，带菜单的那个藏在旁边（16pt 窄图标，用户没注意/被遮住）。
+
+之前两轮修的都是错的地方：换图标（几何无效）、tray_target frame 同步（真因不是它，是菜单根本没挂上）。
+
+### 修
+- `tauri.conf.json` 删掉 `trayIcon` 块 → tauri 不再自动建 "main"。
+- app 代码建**唯一**托盘：`TrayIconBuilder::new().icon_templated(Image::from_bytes(TRAY_ICON_PNG)).menu(&menu).tooltip("Vitals")…`，图标 + 菜单二合一。
+- app/Cargo.toml tauri 加 `image-png` feature（`Image::from_bytes` 需要）。
+- fork 的 tray_target frame 同步补丁保留（点击覆盖仍需要它）。
+
+### 验证（CGEvent + AX 实测）
+- 启动日志只剩一个 `TrayIcon::new id=<pid>-1 attrs.menu.is_some=true`；菜单栏只剩 1 个 40pt 状态项。
+- 点图标中心 → `on_tray_click has_menu=true has_items=true` → NSMenu 弹出（260×267 窗口），AXSelected=true。
+- 菜单项 AX 读取：打开 Vitals / 暴露到局域网 / 开机自启 / （分隔线） / 退出 ✓。
+
+### 白屏
+遥测链路（client-errors.log + WS watchdog + BUILD_ID）已在 build 2026-12-28D 就位且冒烟通过。等用户下次白屏后读 `~/Library/Application Support/Vitals/client-errors.log` 抓真凶。
+
+---
+
 ## 2026-12-28（第二轮）· 白屏 + 托盘复发修复（build 2026-12-28D）
 
 用户反馈：功耗已通，但白屏和托盘死区依旧——且确认跑的就是上一轮的新 bundle（进程启动时间晚于二进制构建时间），排除"旧包"解释。
