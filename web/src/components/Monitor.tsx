@@ -107,7 +107,11 @@ export function Monitor() {
   const latest = (name: string): number | null => {
     if (isLive) {
       const f = frames[frames.length - 1]
-      return f ? FRAME_SERIES[name](f) : null
+      if (!f) return null
+      // 帧停更（tick 卡住/WS 假死）>3s → 视为无效，让 lv 回退到 1s snapshot 兜底，
+      // 否则 latest 会一直返回那帧的旧值、卡片冻住。
+      if (Date.now() - f.ts_ms > 3000) return null
+      return FRAME_SERIES[name](f)
     }
     const rows = hist?.[name]
     return rows && rows.length ? rows[rows.length - 1][1] : null

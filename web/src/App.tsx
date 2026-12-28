@@ -81,12 +81,13 @@ export default function App() {
     api.snapshot().then(setSnapshot).catch(() => {})
     api.config().then(setConfig).catch(() => {})
     startWs()
-    // live 模式下 snapshot 轮询兜底（WS 断连时数据仍更新）
+    // live 模式下 snapshot 1s 轮询：WS 帧是主路径（1Hz），但若 WS 断连/帧停，
+    // 这条 REST 兜底保证卡片仍按秒刷新（之前 10s 兜底 → WS 一断就显得非常慢）。
     const iv = setInterval(() => {
       if (useStore.getState().timeMode.kind === 'live') {
         api.snapshot().then(setSnapshot).catch(() => {})
       }
-    }, 10000)
+    }, 1000)
     return () => { clearInterval(iv); stopWs() }
   }, [setSnapshot, setConfig])
 
