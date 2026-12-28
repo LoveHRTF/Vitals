@@ -5,6 +5,29 @@
 
 ---
 
+## 2026-12-28（第十三轮）· "只有 CPU 每秒刷新"根因 = WKWebView 持久缓存喂旧前端（build 2026-12-28V）
+
+用户精确描述：**Live 模式下只有 CPU 每秒更新，其他卡/其他模式都不每秒刷新。**
+
+### 这正是 pre-28P bundle 的行为
+28P 之前：只有 `cpuUtil` 走 `latest(frame)`（1Hz WS 帧），功耗/温度/内存/磁盘/网络都是 `cur?.field ?? latest(...)`（优先 10s snapshot）。所以旧 bundle 里**只有 CPU 每秒动，其余卡 10s 才跳一次**——和用户症状一字不差。
+
+### 为什么 28T 的 no-store 没救回来
+Tauri 用的是**持久 WKWebsiteDataStore**（非 ephemeral），跨重启保留缓存。旧 index.html 当初是以 `max-age=3600` 缓存的——WKWebView 视其为 fresh，**一小时内直接从缓存喂、根本不回源验证**，且跨 app 重启存活。28T 把响应头改成 no-store 只对**新响应**生效，用户缓存里那份"fresh"的旧 index.html 继续赢。所以用户重启 app 拿到的还是旧前端。
+
+### 修：缓存粉碎导航
+app 启动时把 webview 导航到 `http://127.0.0.1:{port}/?v={vitalsd::BUILD_ID}`。BUILD_ID 每构建变 → URL 变 → WKWebView 缓存未命中 → 回源拉新 index.html（no-store）→ 新哈希 JS bundle。
+实测 28V：`?v=` URL 返回 no-store index.html、引用新 bundle；Live 下 cpu/power/temp/disk/net **全部逐秒刷新**（cpu 7→10→6%、power 1.2→1.3→1.5W、temp 50.6→50.7→50.4°C、disk 975KB/s→16→1.0MB/s、net 25→30→23KB/s）。
+
+### 累积修复链（实时刷新）
+- 28P：卡片 live 模式帧优先（1Hz）而非 snapshot。
+- 28Q：snapshot 轮询 10s→1s 兜底 + 帧 >3s 旧则回退 snapshot（防 tick 卡住冻屏）。
+- 28T：index.html no-store。
+- 28U：顶栏徽标 "Live · 时:分:秒" 可见活性信号。
+- 28V：`?v=BUILD_ID` 缓存粉碎导航（根治 WKWebView 持久缓存喂旧前端）。
+
+---
+
 ## 2026-12-28（第十二轮）· "完全不动"排查 + 可见活性信号（build 2026-12-28U）
 
 用户：实时刷新"完全不动"。逐层实测排除了服务端/WS/默认模式：
