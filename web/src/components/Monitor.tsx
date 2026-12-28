@@ -53,7 +53,8 @@ function framesToPoints(frames: Frame[], name: string): SparkPoint[] {
 
 function histToPoints(rows: [number, number][] | undefined): SparkPoint[] {
   if (!rows) return []
-  return rows.filter(([, v]) => isFinite(v)).map(([t, v]) => ({ t, v }))
+  // isFinite(null)===true，必须显式排 null：fan.rpm 全 null、功耗启用前的 null 都会漏进来
+  return rows.filter(([, v]) => v != null && isFinite(v)).map(([t, v]) => ({ t, v }))
 }
 
 function stats(points: SparkPoint[]): { min: number; max: number; avg: number } | null {

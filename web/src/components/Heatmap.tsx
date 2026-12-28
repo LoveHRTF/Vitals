@@ -71,7 +71,7 @@ export function Heatmap({ from, to }: { from: number; to: number }) {
       for (let col = 0; col < COLS; col++) {
         const v = data[c][col]
         const x = labelW + col * cellW
-        if (!isFinite(v)) {
+        if (v == null || !isFinite(v)) {
           ctx.fillStyle = isDark ? '#1c1e22' : '#eef0f2'
         } else {
           ctx.fillStyle = ramp(Math.min(1, Math.max(0, v)))
@@ -103,7 +103,7 @@ export function Heatmap({ from, to }: { from: number; to: number }) {
     if (col < 0 || col >= COLS || row < 0 || row >= nCores) { setHoverInfo(null); return }
     const v = data[row][col]
     const label = row < 4 ? `E${row}` : `P${row - 4}`
-    setHoverInfo(`${label} · ${isFinite(v) ? `${(v * 100).toFixed(1)}%` : '—'}`)
+    setHoverInfo(`${label} · ${v != null && isFinite(v) ? `${(v * 100).toFixed(1)}%` : '—'}`)
   }
 
   return (

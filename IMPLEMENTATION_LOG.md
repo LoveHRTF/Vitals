@@ -5,6 +5,35 @@
 
 ---
 
+## 2026-12-28（第四轮）· 白屏真凶抓到并修死（build 2026-12-28J）
+
+用户白屏时 ErrorBoundary 错误屏弹出：`null is not an object (evaluating 'i.toFixed')`。遥测（client-errors.log）也抓到了同一条 + 压缩栈。这次顺着栈挖到底。
+
+### 取证
+- 解压缩栈（bundle index-CtYRHzQy.js）：`Yb`=Sparkline、`re`=Card、`t3`=Monitor、`u3`=ErrorBoundary、`i3`=App。崩溃链 = Monitor 网格某张卡的 Sparkline。
+- 关键 JS 事实：**`isFinite(null) === true`**（null 被 coerce 成 0）。
+- `Monitor.tsx histToPoints` 用 `rows.filter(([, v]) => isFinite(v))` 过滤历史点 → **null 全漏进来**。
+- 数据实况：`fan.rpm` 24h 内 595 行**全 null**（macOS 27 SMC 不可用）；`cpu/gpu/ane.power_w` 各有 ~50 个 null（powermetrics 启用前的空档）。
+- `framesToPoints`（live）用 `get(f) ?? NaN` 把 null 变 NaN 再滤掉，所以 live 模式安全；**hist 模式（点时间预设后）才漏 null**。
+- 复现路径：切到 24h 预设 → 悬停风扇 sparkline → `formatValue(null)` = `fmtRpm(null)` = `null.toFixed(0)` → 抛 → ErrorBoundary 白屏。Playwright 实测复现（Chrome 文案 "Cannot read properties of null (reading 'toFixed')"，与用户 Safari 文案同一 bug）。
+
+### 修（null 显式过滤 + 防御）
+- `Monitor.tsx histToPoints`：`isFinite(v)` → `v != null && isFinite(v)`（主修）。
+- `Sparkline.tsx`：3 处 `points.filter(isFinite)` 全改 `p.v != null && isFinite(p.v)`；默认 `fmtV` 加 null → '—' 兜底。
+- `Heatmap.tsx`：null 格渲染为空（而非 coerce 成 0）+ hoverInfo null 兜底。
+- `ExpandedChart.tsx`：legend min/max/avg 的 vals 过滤加 null 检查。
+- `HubView.tsx` 本来就是 `v == null || !isFinite(v)`，无需改。
+
+### 验证
+- 6 时间档（Live/5m/1h/24h/7d/30d）× 10 卡 × 每卡 3 位置悬停 + 全卡展开：零崩溃零白屏（error-screen=false, pageerrors=0）。
+- 风扇 sparkline 现在正确显示空（真没数据），不再悬停即崩。
+- minify 恢复，正式包 build 2026-12-28J（bundle index-BItjrN1o.js）重打重启，复测通过。
+
+### 顺带
+- 排查中发现 rust-embed 把 web/dist **编译期**嵌进 vitalsd 二进制 → 改前端必须重打 app 二进制才生效（之前 served 一直是旧 bundle 的坑）。
+
+---
+
 ## 2026-12-28（第三轮）· 托盘死区真根因：双状态项（build 2026-12-28H）
 
 用户实测第二轮补丁后托盘依旧死区。这次不猜了，直接在 fork 里打 eprintln 日志 + CGEvent 真实点击 + AX 取证的运行时排查，抓到实锤。

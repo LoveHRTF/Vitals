@@ -20,7 +20,7 @@ export function Sparkline({ points, color, height = 44, threshold = null, format
   const [hover, setHover] = useState<{ x: number; y: number; p: SparkPoint } | null>(null)
 
   const { path, area, min, max } = useMemo(() => {
-    const pts = points.filter((p) => isFinite(p.v))
+    const pts = points.filter((p) => p.v != null && isFinite(p.v))
     if (pts.length < 2) return { path: '', area: '', min: 0, max: 0 }
     let mn = Infinity, mx = -Infinity
     for (const p of pts) { if (p.v < mn) mn = p.v; if (p.v > mx) mx = p.v }
@@ -42,7 +42,7 @@ export function Sparkline({ points, color, height = 44, threshold = null, format
     if (!el || points.length < 2) return
     const rect = el.getBoundingClientRect()
     const fx = (e.clientX - rect.left) / rect.width
-    const pts = points.filter((p) => isFinite(p.v))
+    const pts = points.filter((p) => p.v != null && isFinite(p.v))
     if (pts.length < 2) return
     const t0 = pts[0].t, t1 = pts[pts.length - 1].t
     const target = t0 + fx * (t1 - t0)
@@ -55,10 +55,10 @@ export function Sparkline({ points, color, height = 44, threshold = null, format
     setHover({ x: fx * rect.width, y: Y(best.v) * (rect.height / H), p: best })
   }
 
-  const fmtV = formatValue ?? ((v: number) => v.toFixed(1))
+  const fmtV = formatValue ?? ((v: number) => (v == null ? '—' : v.toFixed(1)))
   const fmtT = formatTime ?? ((t: number) => new Date(t * 1000).toLocaleTimeString())
 
-  const valid = points.filter((p) => isFinite(p.v))
+  const valid = points.filter((p) => p.v != null && isFinite(p.v))
   const t0 = valid.length ? valid[0].t : 0
   const t1 = valid.length ? valid[valid.length - 1].t : 1
   const hx = hover ? ((hover.p.t - t0) / Math.max(1, t1 - t0)) * W : 0

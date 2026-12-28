@@ -343,7 +343,7 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
   // legend min/max/mean（Grafana legend calculations）
   const legends = block.series.map((s) => {
     const rows = data[s.name] ?? []
-    const vals = rows.map(([, v]) => v).filter((v) => isFinite(v))
+    const vals = rows.map(([, v]) => v).filter((v) => v != null && isFinite(v))
     if (!vals.length) return { s, min: null, max: null, avg: null }
     const min = Math.min(...vals), max = Math.max(...vals)
     const avg = vals.reduce((a, b) => a + b, 0) / vals.length
