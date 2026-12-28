@@ -23,6 +23,7 @@ fn main() -> anyhow::Result<()> {
     let mut agent_url: Option<String> = None;
     let mut host_id: Option<String> = None;
     let mut hub_url: Option<String> = None;
+    let mut seed_days: i64 = 30;
 
     let mut i = 0;
     while i < args.len() {
@@ -62,6 +63,15 @@ fn main() -> anyhow::Result<()> {
                 hub_url = args.get(i + 1).cloned();
                 i += 1;
             }
+            "--compact" => mode = "compact",
+            "--seed-fixture" => {
+                // 合成历史数据（TEST-PLAN §2）：--seed-fixture 60d
+                let spec = args.get(i + 1).cloned().unwrap_or_else(|| "30d".into());
+                let days: i64 = spec.trim_end_matches('d').parse().unwrap_or(30);
+                mode = "seed";
+                seed_days = days.max(1);
+                i += 1;
+            }
             other => {
                 eprintln!("unknown arg: {}", other);
                 std::process::exit(2);
@@ -99,6 +109,18 @@ fn main() -> anyhow::Result<()> {
         "print-token" => {
             let c = vitalsd::Config::load();
             println!("{}", c.token);
+            Ok(())
+        }
+        "seed" => {
+            vitalsd::seed::run_seed(seed_days)?;
+            println!("seeded {}d fixture into vitals.db", seed_days);
+            Ok(())
+        }
+        "compact" => {
+            let db_path = vitalsd::app_support_dir()?.join("vitals.db");
+            let db = vitalsd::store::Db::open(&db_path)?;
+            db.compact()?;
+            println!("compaction done");
             Ok(())
         }
         _ => Ok(()),

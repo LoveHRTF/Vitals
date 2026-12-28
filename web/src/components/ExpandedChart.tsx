@@ -231,7 +231,6 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
       ys[si] = tsArr.map((t) => (m.has(t) ? m.get(t)! : NaN))
     }
     const uplotData = [xs[0], ...ys]
-
     const u = new uPlot(
       {
         width,
@@ -276,6 +275,7 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
         legend: { show: false },
       },
       uplotData as uPlot.AlignedData,
+      el, // parent：不传 uPlot 会把 DOM 建在游离 div 里（wrap 永远空）
     )
     plotRef.current = u
 
@@ -373,20 +373,27 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
 
 export function ExpandedView() {
   const { expanded, setExpanded, timeMode, setTimeMode, annotations, setAnnotations } = useStore()
-  if (!expanded) return null
-  const blocks = CARD_CHARTS[expanded] ?? []
   const range = currentRange(timeMode)
   const now = Math.floor(Date.now() / 1000)
   const from = range?.from ?? now - 3600
   const to = range?.to ?? now
 
-  // annotations 拉取
+  // annotations 拉取（hooks 必须在任何 early return 之前——React #310）
   useEffect(() => {
+    if (!expanded) return
     api.annotations(from - 86400, to + 86400).then(setAnnotations).catch(() => {})
-  }, [from, to, setAnnotations])
+  }, [expanded, from, to, setAnnotations])
+
+  // useMemo 稳定 identity：否则每次渲染新数组 → ChartBlockView 创建 effect（deps 含 annotations）重跑 → uPlot 重建
+  const inRange = useMemo(() => annotations.filter((a) => a.ts >= from - 1 && a.ts <= to + 1), [annotations, from, to])
+  if (!expanded) return null
+  const blocks = CARD_CHARTS[expanded] ?? []
 
   const onZoom = (f: number, t: number) => {
-    setTimeMode({ kind: 'custom', from: Math.floor(f), to: Math.floor(t) })
+    const nf = Math.floor(f), nt = Math.floor(t)
+    // 值未变就不再 set：uPlot 每次 init 都 fire setScale hook，无条件 set 会引发渲染死循环（renderer 饿死）
+    if (timeMode.kind === 'custom' && timeMode.from === nf && timeMode.to === nt) return
+    setTimeMode({ kind: 'custom', from: nf, to: nt })
   }
   const onAddPoint = async (ts: number) => {
     const text = window.prompt('注释内容：', '')
@@ -401,7 +408,6 @@ export function ExpandedView() {
     setAnnotations(await api.annotations(from - 86400, to + 86400))
   }
 
-  const inRange = annotations.filter((a) => a.ts >= from - 1 && a.ts <= to + 1)
 
   return (
     <div className="modal-backdrop" onClick={() => setExpanded(null)}>

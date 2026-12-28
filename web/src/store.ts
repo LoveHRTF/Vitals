@@ -46,7 +46,8 @@ export const useStore = create<VitalsStore>((set) => ({
 
   setView: (view) => set({ view }),
   setTimeMode: (timeMode) => set({ timeMode }),
-  goLive: () => set({ timeMode: { kind: 'live' } }),
+  // 回 Live 时关掉展开 modal：否则 live 的 from/to 每秒重算 → uPlot 重建 → setScale 把模式抢回 custom
+  goLive: () => set({ timeMode: { kind: 'live' }, expanded: null }),
   pushFrame: (f) =>
     set((s) => {
       const frames = s.frames.length >= RING_CAP ? [...s.frames.slice(1), f] : [...s.frames, f]

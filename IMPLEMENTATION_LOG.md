@@ -5,6 +5,47 @@
 
 ---
 
+## 2026-12-28 · TEST-PLAN 集成测试全轮（报告见 TEST-REPORT.md）
+
+### 新建测试资产
+- `vitalsd --seed-fixture Nd`（server/src/seed.rs）：合成 N 天分级历史——昼夜曲线、热节流事件（102.9°C 尖峰+P 核降频 p_res 0.08）、pressure warn→critical、2h 睡眠缺口、服务启停/重启注释、手动点+区域注释。跑了 60d 和 120d（120d 覆盖 2026-11-01 DST 结束周）。
+- `vitalsd --compact`：手动触发 compaction（此前只有每小时内部触发，没法测）。
+- `tests/load/`：cpu_spin.sh / mem_fill.py（mmap 真实落页）/ disk_io.sh / net_pull.sh / thermal_sox.sh。
+- `tests/ui_test.mjs`：Playwright 主套件（17 断言）+ 若干调试探针（crash_loop/ws_seq/modal_close_probe 等）。
+- 裸 Python WS 客户端（/tmp/ws_probe.py、ws_fleet.py）：帧率/间隔/10 并发。
+
+### 测试驱动的前端修复（4 个真 bug）
+1. **React #310 白屏 ×2**：ExpandedView 的 early return 卡在 hooks 中间（useEffect、后来加的 useMemo 各踩一次）→ 点卡片全应用白屏。全部 hooks 挪到 return 前。
+2. **展开图渲染死循环**：uPlot init fire setScale → onZoom 无条件 setTimeMode（新对象）→ 重渲染 → inRange filter 新数组 identity → 创建 effect 重跑 → uPlot 重建 → 无限循环，renderer 静默饿死（chromium 0% CPU 假象）。修：useMemo 稳定 inRange + onZoom 值同不 set。
+3. **uPlot 图表全空**：`new uPlot(opts, data)` 缺第三参 parent——DOM 建在游离 div，wrap 永远 0 children（legend 却有数据）。补 el。
+4. **goLive 被抢回 custom**：modal 开着时点 Live，live 的 from/to 每秒重算 → uPlot 每秒重建 → setScale 抢回 custom。修：goLive 同时 setExpanded(null)。
+
+### 测试驱动的服务端修复（4 个）
+1. **history 档位**：只按 range 选档 → "一天前的 6h 窗"打 1s 档空数据。改为兼顾窗口新旧。
+2. **bind 失败永不重试**：失败也置 last → 端口被占永久变僵尸。改失败睡 1s 重试（实测服务死后第二实例 1s 接管）。
+3. **mDNS target**：注册机器 hostname 而非 About 宣称的 vitals.local；改端口 SRV 不更新。修：固定 vitals.local. + (lan,port) 变化重注册。
+4. **rusage_info_v6 464B**（前轮修复本轮 release 复验通过）。
+
+### 关键实测数据
+- WS：1Hz 帧间隔 avg 1082ms（16 帧/15s）；10 并发客户端 54 帧/55s 零断流；帧延迟 p50=1ms p99=42ms；kill -9 重连续流无重复。
+- 负载：16×yes → util 1.000/单核 1.000/温度 49.5→52.5；taskpolicy 偏置 → e_res 0.92 vs p_res 0.02；45GB memfill → pressure warn 真实触发+恢复注释；64GB 超卖内核仍 normal（零 swap，忠实反映）；dd 2GB 写 → 设备 1662MB/s。
+- compaction：120d 种子后 1s 只留 24h、1m 裁到 90d 整（129600=90×1440）、5m 留 1y。
+- 告警：阈值 50°C → warn 48.9/critical 50.3，WS 事件+annotation 同步；**无冷却**：3 轮抖动 50s 内 6 事件 6 通知（风暴实锤）。
+- 自占用：headless RSS avg 10.2MB / CPU avg 0.31%；**App shell 含 webview RSS 108MB 超 100MB 红线**。
+- LaunchAgent：kill -9 → 8s KeepAlive 拉起；**~/Documents（iCloud 区）里 launchd 直启 dyld open() 永久挂死**，copy /tmp 即好（环境坑，plist 应指向非同步目录）。
+- hub：双 agent（mbp-m3/studio-x）并存、错 token 401、serve 代理透传；**HubView 无 stale 标记**；GET /snapshot body 直推 hub push 422（history 块类型不匹配）。
+- mDNS：修复后 `dns-sd -L vitals` → vitals.local.:8787。
+- Playwright UI：**17/17**（含 zoom 回写"自定义"、回 Live、Cmd+click 注释落库、复制→剪贴板 http://10.0.0.119:8787、Hub mbp-m3）。
+- chromium headless-shell 本机 flaky：渲染进程 ~1/6 概率 SIGTRAP（V8 内部，3 份 crash report），非应用 bug，套件带 retry。
+
+### 结果
+TEST-REPORT.md：T1-T14 全表。P0 未全过（Keychain ❌、告警冷却 ❌、24h soak 缩版、App shell RSS 超标 8%）。前端 4 bug + 服务端 4 bug 全部测试驱动修复并复验。
+
+### Git
+- 本节改动待提交。
+
+---
+
 ## 2026-12-28 · 前端收尾 + Tauri App + hub 实测（M3/M6 完成）
 
 ### 前端（web/，17 个源文件全部写完并通过 tsc + vite build）

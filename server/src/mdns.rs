@@ -17,11 +17,11 @@ pub fn register(port: u16) -> anyhow::Result<MdnsHandle> {
     let daemon = ServiceDaemon::new()?;
     // 本机 LAN IPv4（en0 优先）
     let ip = std::net::IpAddr::V4(std::net::Ipv4Addr::from(local_ip().unwrap_or([127, 0, 0, 1])));
-    let hostname = hostname_lower();
+    // target 固定 vitals.local（About 页对外承诺的就是这个名；机器 hostname 可能千奇百怪）
     let info = ServiceInfo::new(
         "_vitals._tcp.local.",
         "vitals",
-        &format!("{}.local.", hostname),
+        "vitals.local.",
         ip,
         port,
         std::collections::HashMap::<String, String>::new(),

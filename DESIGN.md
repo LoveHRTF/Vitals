@@ -3,6 +3,7 @@
 
 > 版本 v0.4 · 2026-12-28 · 开放问题已全部定稿；v0.4 增补历史数据查看功能集（参考 Grafana/Beszel），待批准开工
 > 命名：App `Vitals.app` · 服务二进制 `vitalsd` · mDNS `_vitals._tcp` · LaunchAgent `dev.vitals.server.plist`
+> 配套文档：`TEST-PLAN.md`（集成测试计划，用户视角，T1–T14）
 > 参考对象：LM Studio / Strata 的 Monitor 页（大数字卡片 + sparkline 网格）与 About 页（设备信息 + 可复制的访问地址）。
 
 ---

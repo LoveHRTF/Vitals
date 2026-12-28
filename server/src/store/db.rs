@@ -157,10 +157,12 @@ impl Db {
     /// 返回 series → [(ts, value)]。
     pub fn query_history(&self, series: &[String], from: i64, to: i64, step_req: Option<u32>) -> anyhow::Result<(u32, BTreeMap<String, Vec<(i64, f64)>>)> {
         let range = (to - from).max(1);
-        // 档位选择
-        let (tier, tier_step): (&str, i64) = if range <= 86400 {
+        // 档位选择：既看范围长度也看窗口新旧——
+        // 旧 bug：只按 range 选档，查"一天前的 6h 窗"会打只有最近 24h 的 1s 档 → 空。
+        let now = chrono::Utc::now().timestamp();
+        let (tier, tier_step): (&str, i64) = if range <= 86400 && to > now - 86400 {
             ("samples_1s", 1)
-        } else if range <= 90 * 86400 {
+        } else if to > now - 90 * 86400 {
             ("samples_1m", 60)
         } else {
             ("samples_5m", 300)

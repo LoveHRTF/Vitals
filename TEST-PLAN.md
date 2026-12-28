@@ -1,0 +1,218 @@
+# Vitals 集成测试计划（用户视角）
+
+> 版本 v0.1 · 2026-12-28 · 配套 DESIGN.md v0.4
+> 原则：每个用例都从**用户动作**出发（"我打开 App / 我在另一台电脑上 / 我跑了个 dd"），断言用户能观察到的结果；不测内部函数，测 journeys。
+
+---
+
+## 0. 方法与工具
+
+| 层 | 工具 | 说明 |
+|----|------|------|
+| Web E2E | Playwright | 打 `vitalsd` 的 SPA：卡片渲染、WS 帧、zoom/tooltip/展开、历史切换、注释 |
+| API / 协议 | `curl` + rust 集成测试（起真 server + WS client） | snapshot / history / annotations / metrics / 鉴权 / schema golden |
+| 跨设备 | 第二台 Mac 或同机 UTM 虚拟机作 LAN 客户端 | LAN 暴露、mDNS、防火墙、手机浏览器 |
+| 数据 fixture | `vitalsd --seed-fixture 30d` 种子生成器 | 合成 30 天分级数据（含缺口、告警事件、DST 边界），驱动历史/compaction/告警用例 |
+| 负载脚本 | `tests/load/`：`cpu_spin.sh`、`mem_fill.py`、`disk_io.sh`、`net_pull.sh`、`thermal_sox.sh` | 见 §3 cookbook |
+| 平台观测 | `top` / `vm_stat` / `powermetrics`(sudo 对照) / `system_profiler` / `lsof` / `nettop` / `pbpaste` | 交叉验证采集值与用户可见值 |
+| 自动化标记 | **A**=脚本自动 · **M**=手动 · **H**=混合（脚本触发+人工观察） | 每个用例标注 |
+
+**环境矩阵**
+
+| 环境 | 用途 |
+|------|------|
+| 主开发机：Apple Silicon（当前 SoC），macOS 当前版 | 全量用例 |
+| UTM 虚拟机（虚拟 Apple Silicon） | 降级路径：IOReport/SMC 通道缺失集合 |
+| 第二台物理 Mac（或笔记本作 LAN 客户端） | LAN/mDNS/hub/跨设备 |
+| 借测老 SoC（M1/M2 任一）可选 | SMC key 代表际差异 |
+
+---
+
+## T1 首装与启动
+
+| ID | 用户动作 / 场景 | 期望结果 | 自动化 |
+|----|-----------------|----------|--------|
+| T1-01 | 双击本地构建的 `Vitals.app`（Gatekeeper 右键打开） | ≤3s 出窗口，Monitor 网格完整渲染，无空白/报错 | M |
+| T1-02 | 看菜单栏托盘；macOS 26 上按指引允许菜单栏项 | 托盘图标+菜单（打开/退出/LAN 开关）出现 | M |
+| T1-03 | 首次启动后打开 About | token 已生成且**脱敏**显示；Keychain 里有对应条目，明文配置文件里没有 | A |
+| T1-04 | 另一台机器 `nmap` 扫主开发机端口 | 默认仅 127.0.0.1：LAN 扫不到 8787 | A |
+| T1-05 | 终端 `vitalsd --serve` | 无 GUI 正常起服务，打印可访问 URL；行为与 App 内嵌一致 | A |
+| T1-06 | 检查磁盘落点 | 数据只在 `~/Library/Application Support/Vitals/`（sqlite、日志），无散落文件 | A |
+
+## T2 实时面板正确性
+
+| ID | 用户动作 / 场景 | 期望结果 | 自动化 |
+|----|-----------------|----------|--------|
+| T2-01 | 盯 Monitor 页 30s | 所有卡片在合理区间：CPU 0–100%、mem used≤total、温度 20–110 °C、无 NaN/负值 | A |
+| T2-02 | 观察 sparkline 推进 | ~1Hz 更新；WS 帧间隔 900–1100ms | A |
+| T2-03 | 稳态负载下对比 `top` / `vm_stat` | CPU 卡与 `top` 采样 ±5% 内；内存卡与 `vm_stat` 推算一致 | H |
+| T2-04 | hover 卡片 / 点卡片 | tooltip 出时间+值；点击进展开视图 | A |
+| T2-05 | 流式观看时 `kill -9` server 再拉起 | 客户端出重连横幅，server 回来后自动续流，无重复帧/空洞误填 | A |
+| T2-06 | 系统切换 light/dark；About 里切 Appearance | 主题跟随/覆盖生效且重启后保持 | M |
+| T2-07 | 窄窗口 / 200% 缩放 / Retina | 网格重排不溢出、不裁字 | M |
+
+## T3 降级与平台差异
+
+| ID | 用户动作 / 场景 | 期望结果 | 自动化 |
+|----|-----------------|----------|--------|
+| T3-01 | 注入 fixture：SMC 温度 key 缺失 | 温度卡显示 "—"，其余卡正常；诊断卡列出 missing 项 | A |
+| T3-02 | 无风扇机型（Mac mini 类 fixture/真机） | 风扇卡**隐藏**而非报错 | H |
+| T3-03 | 台式无电池 | 电池卡隐藏 | H |
+| T3-04 | UTM 虚拟机里跑 | IOReport 部分通道缺失 → 降级集合渲染，不崩、诊断卡可见差异 | A |
+| T3-05 | ANE 空闲 | ANE 卡显示 0% 而非 missing | A |
+| T3-06 | 旧 build 跑在新 macOS 上（如有条件） | 走降级路径，不崩 | M |
+
+## T4 负载响应（用户"弄脏"机器）
+
+| ID | 用户动作 / 场景 | 期望结果 | 自动化 |
+|----|-----------------|----------|--------|
+| T4-01 | `cpu_spin.sh` 打满 N 核 | 2s 内 CPU 卡 ≈100%±5；逐核热力图对应格点亮；package_w 上升；温度趋势上行 | A |
+| T4-02 | 重线程集中跑（P 核偏置负载） | P/E residency 比例明显偏移（P 升 E 降） | H |
+| T4-03 | `mem_fill.py` 逐级吃到 warn→critical 再释放 | 压力卡/state timeline 变色随级；释放后回落 normal | A |
+| T4-04 | `dd` 写 2GB / 读 2GB | 磁盘卡读/写 MB/s 与实测 ±30% 内，方向不反 | A |
+| T4-05 | 从 LAN 对端拉 500MB | 网络卡 rx 与实测 ±30% 内 | A |
+| T4-06 | 拔电源 / 插回 | 电池卡 charging 状态与电量方向正确 | M |
+| T4-07 | 笔记本持续满载 15min（薄机身优先） | thermalState 变化在 UI 可见；若越阈值触发 T9 告警链 | M |
+
+## T5 生命周期
+
+| ID | 用户动作 / 场景 | 期望结果 | 自动化 |
+|----|-----------------|----------|--------|
+| T5-01 | 合盖睡 10min 再唤醒 | 不崩；sparkline 是**缺口**而非伪造数据；ts 单调 | M |
+| T5-02 | 锁屏 / 快速用户切换后回来 | 采集持续（用户会话内 LaunchAgent），数值连续合理 | M |
+| T5-03 | 托盘退出 App | 窗口与内嵌 server 停；不影响独立 headless 实例 | M |
+| T5-04 | 开机自启开 → 重启登录 | 不打开 App，服务 ≤30s 内已在跑、LAN 可达 | M |
+| T5-05 | headless 下 `kill -9` vitalsd | KeepAlive ≤10s 拉起 | A |
+| T5-06 | 同机起第二个实例占同端口 | 明确报错（UI/日志），第一实例不受影响 | A |
+| T5-07 | 替换二进制升级版本 | SQLite schema 迁移、历史不丢、About 版本号更新 | A |
+
+## T6 LAN 暴露与远程访问
+
+| ID | 用户动作 / 场景 | 期望结果 | 自动化 |
+|----|-----------------|----------|--------|
+| T6-01 | App 里开 "暴露到 LAN"，第二台机器访问 `http://<ip>:8787` | 带 token 出 SPA；无 token 401 | A |
+| T6-02 | 关掉开关 | LAN 重新关闭；localhost 仍活 | A |
+| T6-03 | 局域网内访问 `vitals.local` | mDNS 解析成功；About 显示该地址 | M |
+| T6-04 | 10 个浏览器客户端同时连 WS | 全部稳定 1Hz，无断流（与 T13-02 共用） | A |
+| T6-05 | 开着 LAN 改端口 | 监听迁移，旧端口关闭 | A |
+| T6-06 | 开 macOS 应用防火墙 + 未签名 app | 行为与文档一致（提示/放行后 LAN 通） | M |
+| T6-07 | 换网络 / DHCP 换 IP | About 地址更新或明确标 stale 可重复制；mDNS 跟随 | M |
+
+## T7 headless 服务形态
+
+| ID | 用户动作 / 场景 | 期望结果 | 自动化 |
+|----|-----------------|----------|--------|
+| T7-01 | 第二台 Mac 上 `vitalsd --install-service` | plist 写入、KeepAlive 生效、重启后自启 | M |
+| T7-02 | 纯 SSH 无 GUI 机器全流程 | 安装/启停/看日志全命令行可完成 | M |
+| T7-03 | 同机 App(127.0.0.1) + headless(0.0.0.0:别端口) 并存 | 双形态互不干扰，数据各自独立库 | A |
+
+## T8 历史查看
+
+| ID | 用户动作 / 场景 | 期望结果 | 自动化 |
+|----|-----------------|----------|--------|
+| T8-01 | 种子 30d 后切 24h / 7d 预设 | 范围图渲染；step 自动 ≈1min / ≈5min；每序列 ~600 点 | A |
+| T8-02 | 展开图拖拽选区 zoom | 全局时间栏同步收窄，全卡片跟随；双击回退；拖 x 轴平移 | A |
+| T8-03 | 从历史范围点回 Live | WS 恢复推流，sparkline 从当下续接 | A |
+| T8-04 | 看逐核热力图 24h | 渲染正确；种子缺口显示空白带而非假数据 | A |
+| T8-05 | 看压力/热状态 timeline | 色带与种子值一致 | A |
+| T8-06 | 跑 compaction 后查旧数据 | >24h 只剩 1min 档、>90d 被裁；查询无感 | A |
+| T8-07 | LAN 无 token 打 history API | 401；带 token 200 | A |
+| T8-08 | 选未来时间范围 | 空序列 + "no data"，不崩 | A |
+| T8-09 | 跨 DST 的一周范围 | x 轴标签/刻度正确 | A |
+| T8-10 | （stretch）负载下看 processes top 表 | 顺序与 `top` 一致 | H |
+
+## T9 注释与告警
+
+| ID | 用户动作 / 场景 | 期望结果 | 自动化 |
+|----|-----------------|----------|--------|
+| T9-01 | 负载把温度推过阈值 | ≤5s 出 macOS 原生通知；图上出告警垂直线+图标 | A+M |
+| T9-02 | 负载在阈值附近抖动 | 冷却机制生效：通知 ≤1 条/冷却窗口，不风暴 | A |
+| T9-03 | 负载撤除 | 恢复注释出现，状态回落 | A |
+| T9-04 | Cmd+click 加手动注释 | 刷新后、换设备后仍在 | A |
+| T9-05 | Cmd+drag 加区域注释 | 阴影区域渲染，hover 出描述 | M |
+| T9-06 | 托盘态（无窗口）时触发告警 | 通知仍送达 | M |
+| T9-07 | 服务启停 / 重启 | 对应自动注释（启停线、重启标记）出现 | A |
+
+## T10 About 与设置
+
+| ID | 用户动作 / 场景 | 期望结果 | 自动化 |
+|----|-----------------|----------|--------|
+| T10-01 | 对照 `system_profiler` / `sysctl` | 芯片型号、P/E 核数、RAM、macOS 版本全对 | A |
+| T10-02 | 点 LAN 地址 / token 复制按钮 | `pbpaste` 取到的内容与屏幕一致 | H |
+| T10-03 | 对照注入的降级 fixture | 诊断卡 missing/degraded 列表与实际一致 | A |
+| T10-04 | 改自定义阈值 → 重启 | 持久化生效 | A |
+| T10-05 | hide/show 卡片 → 重启 | 持久化，网格不裂 | A |
+
+## T11 多 Mac hub
+
+| ID | 用户动作 / 场景 | 期望结果 | 自动化 |
+|----|-----------------|----------|--------|
+| T11-01 | 两台 agent 上报 hub | hub 页按 host repeat 卡片网格；host 下拉切换 | A |
+| T11-02 | 关掉一台 agent 5min | 该 host 标 stale，其余正常 | A |
+| T11-03 | 错误 agent token 上报 | 被拒，hub 不脏数据 | A |
+| T11-04 | 手机浏览器经 mDNS 打开 hub | 渲染可用（响应式底线） | M |
+
+## T12 API 消费者
+
+| ID | 用户动作 / 场景 | 期望结果 | 自动化 |
+|----|-----------------|----------|--------|
+| T12-01 | `curl /metrics`（或真 Prometheus 抓） | 格式合法；值与 snapshot 一致 | A |
+| T12-02 | snapshot/WS 帧 schema golden 测试 | 字段稳定，只允许增量 | A |
+| T12-03 | history `series=` 传未知名/注入串 | 400 白名单拒绝，非 500；无注入面 | A |
+| T12-04 | 无 token 的 LAN snapshot | 401 | A |
+
+## T13 并发、soak、自占用
+
+| ID | 用户动作 / 场景 | 期望结果 | 自动化 |
+|----|-----------------|----------|--------|
+| T13-01 | 24h soak（含客户端连断 churn） | RSS 平稳 ±10%、fd 数平稳、无 WS 僵尸连接 | A |
+| T13-02 | 10 WS 客户端 + compaction + history 查询并发 | 无 SQLite busy（WAL）；帧延迟 p99 <200ms | A |
+| T13-03 | 空闲 10min 量自占用 | vitalsd CPU <2% 单核当量、RSS <100MB（含 App shell） | A |
+
+## T14 安全姿态
+
+| ID | 用户动作 / 场景 | 期望结果 | 自动化 |
+|----|-----------------|----------|--------|
+| T14-01 | `nettop`/pf 观察空闲 10min | 零外联（mDNS 仅本地组播）；本地优先成立 | A |
+| T14-02 | 翻配置目录 | token 只在 Keychain，无明文 | A |
+| T14-03 | `lsof -i` 看绑定 | 默认仅 127.0.0.1；开关后 0.0.0.0 | A |
+| T14-04 | 看 SPA 响应头 |  sane CSP，无 inline-eval | A |
+
+---
+
+## 1. 负载 cookbook（`tests/load/`）
+
+```bash
+# cpu_spin.sh — 打满 N 核（默认=核数）
+for i in $(seq $(sysctl -n hw.ncpu)); do yes >/dev/null & done
+
+# mem_fill.py — 逐级吃 X GB（默认吃到 80% 总内存触发 warn/critical）
+#   python3 mem_fill.py --gb 24 --hold 120
+
+# disk_io.sh — 2GB 写 + 读回
+dd if=/dev/zero of=/tmp/vitals-test bs=1m count=2048
+dd if=/tmp/vitals-test of=/dev/null bs=1m
+
+# net_pull.sh — 从 LAN 对端拉 500MB
+curl -o /dev/null http://<peer>:8000/big.bin
+
+# thermal_sox.sh — 持续满载 15min 逼热节流（笔记本）
+caffeinate -i sh -c 'for i in $(seq $(sysctl -n hw.ncpu)); do yes >/dev/null & done; sleep 900'
+```
+
+## 2. fixture 种子生成器
+
+`vitalsd --seed-fixture 30d` 生成合成 30 天数据，必须包含：正常昼夜曲线、一次热节流事件（温度尖峰+降频）、一次 pressure warn/critical、缺口 2h（睡眠）、DST 切换周、服务启停与重启事件、手动+区域注释各一条。T8/T9 全部依赖它，不依赖真机等 30 天。
+
+## 3. 准出标准（v1）
+
+- P0 用例（T1 全部、T2-01/02/05、T4-01、T5-01/04/05、T6-01/02、T8-01/02/03、T9-01、T12-01、T13-01/03、T14-01/03）**全过**；
+- 24h soak 通过；
+- 降级矩阵（T3）在 UTM VM 上零崩溃；
+- 手动用例（M）全部有签核记录。
+
+## 4. 已知限制
+
+- UTM VM 无真实 SMC/热传感器：降级路径可测，**数值真实性**只能在真机测；
+- 热节流/风扇行为受机身与室温影响，T4-07/T5-01 类用例以"UI 可见变化"为准，不卡绝对数值；
+- 老 SoC key 表代表际覆盖依赖借测机器，无机器时以 key 表数据文件的单测兜底。

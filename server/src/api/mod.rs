@@ -141,11 +141,15 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
     {
         let st = state.clone();
         tokio::spawn(async move {
-            let mut last_lan = None;
+            let mut last: Option<(bool, u16)> = None;
             loop {
-                let lan = st.config.read().unwrap().lan_enabled;
-                if last_lan != Some(lan) {
-                    last_lan = Some(lan);
+                let cur = {
+                    let cfg = st.config.read().unwrap();
+                    (cfg.lan_enabled, cfg.port)
+                };
+                if last != Some(cur) {
+                    let (lan, port) = cur;
+                    last = Some(cur);
                     let mut h = st.mdns.lock().unwrap();
                     *h = if lan {
                         let port = st.config.read().unwrap().port;
@@ -210,6 +214,9 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
                     }
                     Err(e) => {
                         tracing::error!("bind {} failed: {}", bind_addr, e);
+                        // 不更新 last / serve_handle 保持 None → 睡 1s 重试（端口被占时等待而非永久放弃）
+                        tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
+                        continue;
                     }
                 }
                 last = Some((lan, port));

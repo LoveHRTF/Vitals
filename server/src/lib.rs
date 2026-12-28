@@ -12,6 +12,7 @@ pub mod config;
 pub mod ffi;
 pub mod hub;
 pub mod mdns;
+pub mod seed;
 pub mod service;
 pub mod store;
 pub mod types;
