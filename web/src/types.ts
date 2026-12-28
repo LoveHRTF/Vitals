@@ -80,6 +80,7 @@ export interface AlertEvent {
 }
 
 export interface ConfigResponse {
+  build?: string
   port: number
   lan_enabled: boolean
   token: string

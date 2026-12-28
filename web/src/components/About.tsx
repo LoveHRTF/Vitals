@@ -133,7 +133,7 @@ export function About() {
         </div>
         <div className="kv">
           <span className="k">版本</span>
-          <span className="v">Vitals 0.4.0 · vitalsd (macOS 27 降级模式：SMC/IOReport 值 API 缺失，见 IMPLEMENTATION_PUZZLE)</span>
+          <span className="v">Vitals 0.4.0 · build {config?.build ?? 'dev'} · vitalsd (macOS 27 降级模式：SMC/IOReport 值 API 缺失，见 IMPLEMENTATION_PUZZLE)</span>
         </div>
       </div>
     </div>

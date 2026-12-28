@@ -5,6 +5,35 @@
 
 ---
 
+## 2026-12-28（第二轮）· 白屏 + 托盘复发修复（build 2026-12-28D）
+
+用户反馈：功耗已通，但白屏和托盘死区依旧——且确认跑的就是上一轮的新 bundle（进程启动时间晚于二进制构建时间），排除"旧包"解释。
+
+### 托盘死区真根因（源码级）
+- 读 tray-icon 0.27.0 源码：`NSStatusBar::statusItemWithLength(NSVariableStatusItemLength)`；`to_nsimage()` 把任何尺寸图标统一缩到 **22pt**（MAX_ICON_HEIGHT=22.0）——所以上一轮 512px→44px 换图标在几何上毫无作用，方向修错了。
+- 真凶：`tray_target` 子视图在 `create()` 时抓 `button.frame()`，而 variable-length status item 此刻**还没 layout**，frame 陈旧/零宽 → tray_target 只盖住菜单按钮左侧一小条 → 点图标本体落在裸 NSButton（无 menu 无 action）= 无事发生；点左缘落在 tray_target = `on_tray_click` 弹菜单。与用户描述"必须点图标左边才有菜单"完全吻合。
+- 修（fork `third_party/tray-icon`，根 Cargo.toml `[patch.crates-io]` 接管）：
+  1. create() 里 frame <4pt 时兜底 28×22；
+  2. tray_target 加 `setAutoresizingMask(ViewWidthSizable | ViewHeightSizable)`；
+  3. 新增 `sync_tray_frame()`：每次 `on_tray_click` / `update_tracking_areas` 进来先把 tray_target 同步到 superview 当前 frame（status item 延迟 layout 后也能跟上）。
+- `cargo build -p vitals-app` 通过，Cargo.lock 确认 path 依赖生效。
+
+### 白屏：从"猜根因"转为"抓现场"
+- ErrorBoundary 上轮已加但用户仍白屏 → 说明不是（或不仅是）React 渲染错误。候选：WKWebView 内容进程崩溃（白窗无 JS）、serve 死/端口被抢、旧 bundle。
+- 加客户端遥测链路（这次白屏必能抓到证据）：
+  - server 新路由 `POST /api/v1/client-log`（鉴权同其他路由）→ 追加 `~/Library/Application Support/Vitals/client-errors.log`，>512KB 轮转 .log.1；
+  - web `api.clientLog()`（raw fetch、keepalive、静默失败）；
+  - App.tsx：window `error`/`unhandledrejection` 监听（2s 限速）+ ErrorBoundary componentDidCatch 同步上报（message+stack+UA+href）；
+  - **WS watchdog**：`wsConnected=false` 持续 >15s → fetch snapshot 探活；服务活着但 WS 死 → `location.reload()`（sessionStorage 计数，10 分钟最多 3 次防循环）；服务真死则不刷。
+- **BUILD_ID 注入**：`VITALS_BUILD_ID` 环境变量编译进 server（`lib.rs const BUILD_ID`），config API 返回 `build` 字段，About 版本行显示 → 用户/我可一眼确认跑的包版本。本轮 = `2026-12-28D`。
+- 冒烟全通：snapshot ✓、config build=2026-12-28D ✓、POST client-log → 日志落盘 ✓、webview 4 条 established 连接（内容进程活着）✓。
+
+### 重建与验证
+- web `npm run build` → `VITALS_BUILD_ID=2026-12-28D cargo build --release -p vitals-app` → `cargo tauri build`（bundle 8.94 MiB，strings 确认 build ID 进二进制）→ 重启 app。
+- 待用户实测：① 点托盘图标本体应直接出菜单；② 再白屏后读 client-errors.log 拿真凶；③ About 版本行应显示 build 2026-12-28D。
+
+---
+
 ## 2026-12-28 · 用户反馈修复轮（白屏 / 托盘 / 权限弹窗）
 
 ### 1. 白屏（"点击了几个东西后变成空白"）

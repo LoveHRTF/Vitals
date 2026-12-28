@@ -19,6 +19,7 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { 
   }
   componentDidCatch(error: Error, info: React.ErrorInfo) {
     console.error('Vitals UI crash:', error, info.componentStack)
+    api.clientLog({ kind: 'react-boundary', message: String(error?.message ?? error), stack: String(info.componentStack ?? '').slice(0, 2000) })
   }
   render() {
     if (this.state.error) {
@@ -36,6 +37,44 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { 
 
 export default function App() {
   const { view, setSnapshot, setConfig, alerts } = useStore()
+
+  // JS 错误遥测（白屏排查）+ WS 断连 watchdog
+  useEffect(() => {
+    let lastLog = 0
+    const logErr = (kind: string, msg: string, stack?: string) => {
+      const now = Date.now()
+      if (now - lastLog < 2000) return
+      lastLog = now
+      api.clientLog({ kind, message: String(msg).slice(0, 500), stack: String(stack ?? '').slice(0, 2000), ua: navigator.userAgent.slice(0, 120), href: location.href })
+    }
+    const onErr = (e: ErrorEvent) => logErr('window.error', e.message, e.error?.stack)
+    const onRej = (e: PromiseRejectionEvent) => logErr('unhandledrejection', e.reason?.message ?? e.reason, e.reason?.stack)
+    window.addEventListener('error', onErr)
+    window.addEventListener('unhandledrejection', onRej)
+    // watchdog：WS 断 >15s → 探活；服务活着但 WS 死 → 自动刷新（10 分钟内最多 3 次）
+    let discSince: number | null = null
+    const wd = setInterval(async () => {
+      const st = useStore.getState()
+      if (st.wsConnected) { discSince = null; return }
+      if (discSince == null) { discSince = Date.now(); return }
+      if (Date.now() - discSince < 15000) return
+      try {
+        const r = await fetch('/api/v1/snapshot')
+        if (r.ok) {
+          const key = 'vitals.reloads'
+          let rec: { n: number; t: number } = { n: 0, t: Date.now() }
+          try { rec = JSON.parse(sessionStorage.getItem(key) || '{}') } catch { /* ignore */ }
+          if (Date.now() - rec.t > 600000) rec = { n: 0, t: Date.now() }
+          if (rec.n < 3) {
+            sessionStorage.setItem(key, JSON.stringify({ n: rec.n + 1, t: rec.t }))
+            api.clientLog({ kind: 'watchdog-reload', message: 'ws disconnected >15s but server alive' })
+            location.reload()
+          }
+        }
+      } catch { /* 服务真死了，刷了也没用 */ }
+    }, 5000)
+    return () => { clearInterval(wd); window.removeEventListener('error', onErr); window.removeEventListener('unhandledrejection', onRej); }
+  }, [])
 
   // 首屏：snapshot + config；WS 启动
   useEffect(() => {

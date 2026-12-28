@@ -28,6 +28,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v1/alerts/stream", get(alerts_stream))
         .route("/api/v1/hub/{*path}", get(hub_proxy))
         .route("/api/v1/power/sudo", post(power_sudo))
+        .route("/api/v1/client-log", post(client_log))
         .route("/metrics", get(metrics))
         .with_state(state.clone());
 
@@ -212,6 +213,7 @@ fn config_response(state: &Arc<AppState>) -> axum::response::Response {
         "mdns_name": if cfg.lan_enabled { "vitals.local" } else { "" },
         "running": true,
         "started_ms": state.started_ms,
+        "build": crate::BUILD_ID,
     });
     axum::Json(body).into_response()
 }
@@ -543,4 +545,38 @@ async fn power_sudo(
         Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("task: {}", e)).into_response(),
     }
+}
+
+
+// ---- 前端 JS 错误遥测（白屏排查：window.onerror/ErrorBoundary 都打到这里）----
+
+async fn client_log(
+    State(state): State<Arc<AppState>>,
+    axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Query(q): Query<TokenQuery>,
+    body: String,
+) -> Response {
+    if !addr.ip().is_loopback() && !token_ok(&state, &headers, q.token.as_deref()) {
+        return (StatusCode::UNAUTHORIZED, "token required").into_response();
+    }
+    // 追加到 client-errors.log（限长 512KB，超了截断重写）
+    let path = match crate::app_support_dir() {
+        Ok(d) => d.join("client-errors.log"),
+        Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, "no support dir").into_response(),
+    };
+    let line = format!("{} {}\n", chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true), body.replace('\n', " "));
+    let p2 = path.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        use std::io::Write;
+        if let Ok(meta) = std::fs::metadata(&p2) {
+            if meta.len() > 512 * 1024 {
+                let _ = std::fs::rename(&p2, p2.with_extension("log.1"));
+            }
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p2) {
+            let _ = f.write_all(line.as_bytes());
+        }
+    }).await;
+    Json(serde_json::json!({ "ok": true })).into_response()
 }

@@ -5,6 +5,12 @@
 //!   - `vitalsd --agent <url>`：headless agent，向 hub 推快照
 //!   - `vitalsd --install-service` / `--uninstall-service`：LaunchAgent 管理
 
+/// 构建标识（编译时 VITALS_BUILD_ID 注入；About 页显示，用于确认跑的是哪个 bundle）
+pub const BUILD_ID: &str = match option_env!("VITALS_BUILD_ID") {
+    Some(v) => v,
+    None => "dev",
+};
+
 pub mod alerts;
 pub mod api;
 pub mod collectors;

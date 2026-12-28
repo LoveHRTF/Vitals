@@ -48,6 +48,16 @@ export const api = {
   config: () => jget<ConfigResponse>('/api/v1/config'),
   setConfig: (patch: Record<string, unknown>) => jpost<ConfigResponse>('/api/v1/config', patch),
   powerSudo: (enable: boolean) => jpost<{ ok: boolean; detail: string }>('/api/v1/power/sudo', { enable }),
+  clientLog: (obj: unknown) => {
+    try {
+      fetch(authUrl('/api/v1/client-log'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain', ...(token() ? { Authorization: `Bearer ${token()}` } : {}) },
+        body: JSON.stringify(obj),
+        keepalive: true,
+      }).catch(() => {})
+    } catch { /* ignore */ }
+  },
   history: (series: string[], from: number, to: number, step?: number) =>
     jget<HistoryResponse>(`/api/v1/history?series=${encodeURIComponent(series.join(','))}&from=${from}&to=${to}${step ? `&step=${step}` : '&step=auto'}`),
   annotations: (from: number, to: number) => jget<Annotation[]>(`/api/v1/annotations?from=${from}&to=${to}`),
