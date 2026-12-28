@@ -277,14 +277,14 @@
 
 | 阶段 | 内容 | 产出 |
 |------|------|------|
-| **M1**（~1 周） | Rust 采集核心：CPU/内存/磁盘/网络/电池 + axum + snapshot/stream API + 手写 SVG sparkline 复刻 Strata Monitor 页 | `cargo run` 即得完整 web 面板（127.0.0.1） |
-| **M2**（~1 周） | IOReport 全通道（功耗/GPU/ANE/P-E residency）+ AppleSMC 温度/风扇 + memory pressure；About 页三卡 | 指标深度对齐 Stats |
-| **M3**（~1 周） | Tauri 托盘 App + LAN 暴露开关 + token + mDNS + LaunchAgent 开机自启 | 可分发的 `.app`（本地构建） |
-| **M4**（~2 周） | 历史查看全套：分级保留 + compaction（1s×24h/1min×90d/5min×1y）+ `/api/v1/history` + 全局时间栏（Live/预设/自定义、zoom 回写联动）+ 卡片展开图（uPlot：拖拽 zoom/双击缩小/平移、共享 crosshair tooltip、legend min/max/mean、阈值线）+ 逐核热力图 + 压力/热状态 timeline；stretch：processes 采集 + top 表 | Grafana 级历史体验 |
-| **M5**（~0.5 周） | 阈值告警（温度/功耗/内存压力）→ macOS 原生通知 + 告警状态写入 annotations（垂直线/图标）+ `/metrics` Prometheus 端点 | 告警 + 注释打通 |
-| **M6**（~1 周） | 多 Mac：`vitalsd --serve` headless agent 上报 hub + host 模板变量下拉 + 按 host repeat 卡片网格（Grafana template variables / repeat rows 同款）；hub 模式同二进制 `vitalsd --hub` | 多机监控形态 |
+| **M1** | Rust 采集核心：CPU/内存/磁盘/网络/电池 + axum + snapshot/stream API + 手写 SVG sparkline 复刻 Strata Monitor 页 | `cargo run` 即得完整 web 面板（127.0.0.1） |
+| **M2** | IOReport 全通道（功耗/GPU/ANE/P-E residency）+ AppleSMC 温度/风扇 + memory pressure；About 页三卡 | 指标深度对齐 Stats |
+| **M3** | Tauri 托盘 App + LAN 暴露开关 + token + mDNS + LaunchAgent 开机自启 | 可分发的 `.app`（本地构建） |
+| **M4** | 历史查看全套：分级保留 + compaction（1s×24h/1min×90d/5min×1y）+ `/api/v1/history` + 全局时间栏（Live/预设/自定义、zoom 回写联动）+ 卡片展开图（uPlot：拖拽 zoom/双击缩小/平移、共享 crosshair tooltip、legend min/max/mean、阈值线）+ 逐核热力图 + 压力/热状态 timeline；stretch：processes 采集 + top 表 | Grafana 级历史体验 |
+| **M5** | 阈值告警（温度/功耗/内存压力）→ macOS 原生通知 + 告警状态写入 annotations（垂直线/图标）+ `/metrics` Prometheus 端点 | 告警 + 注释打通 |
+| **M6** | 多 Mac：`vitalsd --serve` headless agent 上报 hub + host 模板变量下拉 + 按 host repeat 卡片网格（Grafana template variables / repeat rows 同款）；hub 模式同二进制 `vitalsd --hub` | 多机监控形态 |
 
-v1 总周期约 6 周。M4–M6 依赖 M1–M3 的采集与 API 定型，严格串行收益低——M4/M5 可在 M2 后并行启动。
+M4–M6 依赖 M1–M3 的采集与 API 定型，严格串行收益低——M4/M5 可在 M2 后并行启动。
 
 ---
 
@@ -305,7 +305,7 @@ v1 总周期约 6 周。M4–M6 依赖 M1–M3 的采集与 API 定型，严格�
 
 1. ~~**名字**~~ ✅ 已定：**Vitals**（App `Vitals.app`、二进制 `vitalsd`、mDNS `_vitals._tcp`、LaunchAgent `dev.vitals.server.plist`）。
 2. ~~**Intel Mac**~~ ✅ 已定：v1 完全不管 Intel，二期补齐。
-3. ~~**M4**~~ ✅ 已定：历史持久化 + 告警 + `/metrics` + 多 Mac 聚合**全部进 v1**（M4–M6），v1 总周期约 5 周。
+3. ~~**M4**~~ ✅ 已定：历史持久化 + 告警 + `/metrics` + 多 Mac 聚合**全部进 v1**（M4–M6）。
 4. ~~**分发**~~ ✅ 已定：仅本地构建（`cargo tauri build` 出自用 .app，不签名不公证；Gatekeeper 右键打开即可）。
 5. ~~**前端**~~ ✅ 已定：**React**（19 + Vite + TS + zustand；sparkline 手写 SVG，范围图 uPlot）。
 

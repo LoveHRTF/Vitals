@@ -40,15 +40,16 @@
 | 11 | **电池健康**（最大容量/设计容量 %） | IORegistry `AppleSmartBattery`：`DesignCapacity` / `AppleRawMaxCapacity`（循环计数同键族，第一轮缺的那个键顺带再试） | 健康 <80% 可进告警规则 |
 | 12 | **每块 SSD 温度 + 健康** | 实测零 sudo 可行，详见下方专节 | `smartctl -j` 全量 SMART；无 smartctl 降级 system_profiler 档 |
 | 13 | **Swap 独立可见** | 并入 #2 分解条 | — |
+| 14 | **内存带宽（DRAM 读/写 GB/s）** | powermetrics `--samplers bandwidth`（"Bandwidth Counters" 段）；**macOS 27 实测**：IOReport DMC/EMF 组与值 API 全死，此为唯一路径；sudo 同功耗卡模式，无 sudo 显示 "—"。注意 `IOMobileFramebufferShim` 的 `GPBandwidth` 是 framebuffer 带宽，别混 | 内存卡副行加 `带宽 读 X / 写 Y GB/s` + sparkline；进 history |
 
 ### P2 —— 有价值但非刚需
 
 | # | 面板 | 数据路径 | 备注 |
 |---|------|---------|------|
-| 14 | **Wi-Fi 链路**（SSID/RSSI/TX rate/信道） | CoreWLAN `CWWiFiClient`（objc FFI）或 SystemConfiguration `CNCopyCurrentNetworkInfo` | iStat 招牌卡；有线时代可隐藏 |
-| 15 | **逐核热力图常驻行** | 数据已有（Heatmap 组件现在只在 CPU 展开里） | Monitor 网格下加一条常驻 mini 热力图，负载分布一眼可见；可选开关 |
-| 16 | **Bluetooth 设备列表** | IORegistry AppleBluetooth 族 | Stats 同款；小众 |
-| 17 | **登录项 / LaunchAgents 列表** | `sfltool`/`launchctl list` + `~/Library/LaunchAgents` 枚举 | 排"开机变慢"时有用 |
+| 15 | **Wi-Fi 链路**（SSID/RSSI/TX rate/信道） | CoreWLAN `CWWiFiClient`（objc FFI）或 SystemConfiguration `CNCopyCurrentNetworkInfo` | iStat 招牌卡；有线时代可隐藏 |
+| 16 | **逐核热力图常驻行** | 数据已有（Heatmap 组件现在只在 CPU 展开里） | Monitor 网格下加一条常驻 mini 热力图，负载分布一眼可见；可选开关 |
+| 17 | **Bluetooth 设备列表** | IORegistry AppleBluetooth 族 | Stats 同款；小众 |
+| 18 | **登录项 / LaunchAgents 列表** | `sfltool`/`launchctl list` + `~/Library/LaunchAgents` 枚举 | 排"开机变慢"时有用 |
 
 ### 专节：每块 SSD 温度与健康面板（本机实测，macOS 27.3 / smartctl 7.5）
 
@@ -151,11 +152,11 @@
 
 ## 5. 第二轮批次建议
 
-| 批次 | 内容 | 预估 |
-|------|------|------|
-| **R2.1**（纯 UI/薄采集，1 周内） | P0 全部：#1–#7 面板 + 功能 #1–#3 + 进程/线程总数 | ~1 周 |
-| **R2.2**（新采集器，1 周） | #8 进程表、#9/#10 powermetrics 频率+GPU 利用率、#11 电池健康、**每块 SSD 温度+健康面板**（smartctl -j，含逐盘 IO join）+ 标杆 P1：接口 errors/drops、cache 分解并入 #2、充放电速率 W、节流指示 | ~1 周 |
-| **R2.3**（体验，1 周） | 功能 #4–#7 + P2 面板挑做（#14 Wi-Fi、#15 常驻热力图）+ 标杆 P2：连接数、page-in/out、FileVault/TM、USB 设备树、刷新率、自定义卡片 | ~1 周 |
+| 批次 | 内容 |
+|------|------|
+| **R2.1**（纯 UI/薄采集） | P0 全部：#1–#7 面板 + 功能 #1–#3 + 进程/线程总数 |
+| **R2.2**（新采集器） | #8 进程表、#9/#10 powermetrics 频率+GPU 利用率、#11 电池健康、#14 内存带宽、**每块 SSD 温度+健康面板**（smartctl -j，含逐盘 IO join）+ 标杆 P1：接口 errors/drops、cache 分解并入 #2、充放电速率 W、节流指示 |
+| **R2.3**（体验） | 功能 #4–#7 + P2 面板挑做（#15 Wi-Fi、#16 常驻热力图）+ 标杆 P2：连接数、page-in/out、FileVault/TM、USB 设备树、刷新率、自定义卡片 |
 
 每批配套 TEST-PLAN 增补：R2.1 补 T2/T10 用例（per-iface 断言、分解条求和=used、阈值 UI 持久化、托盘读数与 snapshot 一致）；R2.2 补进程表与 `top`/`powermetrics` 交叉验证（T4 系）、sudo 降级矩阵；R2.3 补导出/事件页/Hub 对比用例。
 

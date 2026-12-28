@@ -102,12 +102,13 @@ pub fn run() {
             // 等 server 起来
             std::thread::sleep(std::time::Duration::from_millis(600));
 
-            // conf 里窗口 URL 写死 8787；config.json 端口若被改过，导航到实际端口
-            if port != 8787 {
-                if let Some(w) = app.get_webview_window("main") {
-                    let url: tauri::Url = format!("http://127.0.0.1:{}", port).parse().expect("valid url");
-                    let _ = w.navigate(url);
-                }
+            // 导航到实际端口 + 缓存粉碎查询串。WKWebView 用持久 data store，旧 index.html
+            // 曾被缓存为 max-age=3600（fresh），重启 app 仍从缓存喂旧前端——这就是"只有 CPU
+            // 每秒刷新、其余卡停在旧 snapshot"的根因（旧 bundle 里只有 CPU 走 1Hz WS 帧）。
+            // 每次构建 BUILD_ID 变 → URL 变 → 缓存未命中 → 拉新 index.html（no-store）→ 新哈希 JS。
+            if let Some(w) = app.get_webview_window("main") {
+                let url: tauri::Url = format!("http://127.0.0.1:{}/?v={}", port, vitalsd::BUILD_ID).parse().expect("valid url");
+                let _ = w.navigate(url);
             }
 
             // 托盘
