@@ -5,6 +5,26 @@
 
 ---
 
+## 2026-12-28（第十二轮）· "完全不动"排查 + 可见活性信号（build 2026-12-28U）
+
+用户：实时刷新"完全不动"。逐层实测排除了服务端/WS/默认模式：
+- 服务端 tick 1Hz：snapshot ts_ms 逐秒推进，cpu/pkgW/diskR 都在变。
+- WS 端到端（fresh browser client 连 /api/v1/stream）：6 帧、间隔 ~1050ms = 1Hz。
+- webview 有 3 条持久 ESTABLISHED 连接（stream WS + alerts WS + keep-alive）。
+- timeMode 默认 live、不持久化（每次启动都是 live）。
+- Chromium 下卡片 1Hz 刷新、功耗随负载跳（前几轮已验）。
+
+结论：数据链路全通，1Hz 没问题。"完全不动"最可能是 WKWebView 在窗口被遮挡/失焦时限流（用户当时 frontmost 是 Terminal，Vitals 虽 visible+AXMain 但被遮/非激活，WKWebView 会节流 WS 与定时器）。
+
+### 加了可见活性信号
+顶栏左上徽标改成 "Live · HH:MM:SS"，时间取最新 WS 帧的 ts_ms——逐秒跳动即证明数据在实时流入。实测徽标时钟 18:40:14→:15→:16 逐秒跳。
+
+诊断路径给用户：盯着徽标时钟——
+- 时钟在跳 → 数据是活的；某张卡不动 = 那个值 idle 本来就平（磁盘 idle ~0）或窗口被遮导致 WKWebView 节流（把 Vitals 窗口点到前台看）。
+- 时钟冻住 → webview 真没收到帧（WS 死/缓存旧前端）。
+
+---
+
 ## 2026-12-28（第十一轮）· webview 缓存旧前端 → 磁盘单位"修了还显示 MB"（build 2026-12-28T）
 
 用户：动态单位修了（28S），但主界面磁盘还是固定 MB/s、数字大得笑死人。
