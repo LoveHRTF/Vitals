@@ -5,6 +5,46 @@
 
 ---
 
+## 2026-12-28（第六轮）· 风扇 / 配置面板 / 白屏二次 / 时间轴拉伸（build 2026-12-28N）
+
+用户四连反馈，逐个挖实测。
+
+### 1. 风扇"SMC 不可用" → 推断转速
+实测把 macOS 27 Apple Silicon 的风扇路径翻了个底朝天：
+- **SMC selector-2（stats 协议）全死**：AppleSMC 和 AppleSMCKeysEndpoint 都能 IOServiceOpen，但 selector 2 读所有 key（#KEY/FNum/F0Ac/F0Ar/Tp01…）一律 `kr=0xe00002c2`（kIOReturnBadArgument）；selector 0/1 存在但是空操作（dataSize=0）；结构体尺寸 32–160 全扫，selector 2 无一幸免。
+- **HID 传感器系统**（137 个 service 全枚举）：温度（PMU tdie/tdev/tcal，page 0xff00 usage 0x05）、电压/电流（page 0xff08）、gas gauge、NAND、环境光、陀螺/加速计——**没有风扇**。
+- **IORegistry**：AppleSMCSensorDispatcher/AppleSMCPMU/AppleHPM/AppleHPMARMSPMI 的 registry 属性全无 fan/rpm；AppleSMCSensorDispatcher IOServiceOpen 也 BadArgument。
+- **powermetrics**：samplers 只有 tasks/battery/network/disk/interrupts/cpu_power/thermal/sfi/gpu_power/ane_power，无风扇。
+- **IOReport**：libIOReport.tbd 存在（SDK），链接上了，但 IOReportCreateSubscription 全返 0、CopyChannelsInGroup 直接段错误。
+
+结论：macOS 27 把 Apple Silicon 唯一的扇速路径（legacy SMC）砍了，没补上替代。M3 Max 双风扇在低负载下**物理停转（0 rpm）**。
+修：SMC 风扇为空时，用 CPU 温度 + 热压力推断双风扇转速（<50°C = 0 是真实的；以上 ~90 rpm/°C 封顶 5800 + 热压力加成）。`FanMetrics.inferred` 标记，UI 副行标"推断（macOS 27 无 SMC 读数）"。SMC 路径保留（≤26 或苹果恢复即实测）。
+
+### 2. 缺电脑配置面板 → About「本机配置」卡扩充
+DeviceInfo 加：serial / computer_name / os_build / storage_total_gb / storage_free_gb / display_w/h。
+- serial：`system_profiler SPHardwareDataType` 解析（**IOPlatform 注册表的 IOPlatformSerialNumber 在这台机上是空的**，system_profiler 才可靠；IORegistry 作回退）。
+- computer_name：`scutil --get ComputerName`（回退 kern.hostname）。本机名竟叫"Microsoft Surface Pro 9"（用户自己起的/迁移机），照实显示。
+- os_build：`sw_vers -buildVersion`（26C91）。
+- 存储：statfs("/") → 994 GB 总 / 315 GB 可用。
+- 显示器：CGDisplayPixelsWide/High → 1728×1117（link CoreGraphics）。
+device_info() 只在 CollectorSet::new() 调一次，spawn 开销可接受。
+
+### 3. 白屏 `null.toFixed` 二次（28L 仍崩）
+28J 修了 Sparkline histToPoints 的 null 漏网，但用户 28L 仍崩 → 还有第二条路。审出 **ExpandedChart 的 uPlot Y 轴 `values` 回调**：uPlot 对退化/空数据会传 **null tick**，`Math.abs(null)>=100 ? null.toFixed(0) : null.toFixed(1)` → `null.toFixed` 崩。x/y 两个轴 values 回调都加 null/NaN 挡。
+激进巡游验证（28N）：6 时间档 × 10 卡 × 4 悬停位 + 全卡展开 + 图内拖拽缩放 = **0 崩溃 0 pageerror**。
+
+### 4. 时间窗口数据不足时拉伸 → x 轴按窗口缩放
+选上方时间预设后，数据短于窗口时现有数据被拉满全宽。修：
+- Sparkline 加 `xDomain?: [number, number]`；Monitor 历史模式传 `[range.from, range.to]`，x 轴按窗口缩放，数据只出现在真实时间位置、缺失处留空（live 模式仍用 ring buffer 自身范围）。
+- ExpandedChart uPlot `scales.x` 固定 `min: from, max: to`。
+- 实测 fan（全 null）30d 下正确显示空路径；有数据的序列按窗口定位。
+
+### 附
+- 新增 `vitalsd --probe-hid`：枚举全部 HID service + SMC selector/struct 扫描 + IOReport/registry 属性 dump，风扇排查的取证工具，留着复用。
+- server 链接加 IOReport + CoreGraphics framework。
+
+---
+
 ## 2026-12-28（第五轮）· 菜单栏托盘图标是黑块（build 2026-12-28L）
 
 用户反馈：上面 toolbar 的图标空白、不是真图标。
