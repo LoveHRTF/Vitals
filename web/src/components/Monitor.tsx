@@ -179,7 +179,7 @@ export function Monitor() {
   // 补18 四模式：total 单图；type 双图（P/E 类型均值各一张）；core-type 双图（同类型逐核重合一张）；
   // core-all 单图全核重合。'core' 为旧值，按 core-all 处理。
   const mode = cpuMode === 'core' ? 'core-all' : cpuMode
-  const { cpuCharts, cpuMulti } = useMemo(() => {
+  const { cpuCharts } = useMemo(() => {
     if (mode === 'total' || coreN === 0) return { cpuCharts: undefined as undefined, cpuMulti: undefined as undefined }
     // 逐核点序列（live = WS 帧；hist = cpu.core.<i> blob）
     const perCorePts: SparkPoint[][] = []
@@ -237,10 +237,14 @@ export function Monitor() {
         cpuMulti: undefined,
       }
     }
-    // core-all：单图全核重合
+    // core-all（补18b）：每核一张细图，上下排不重叠，各自 0–100%
     return {
-      cpuCharts: undefined,
-      cpuMulti: perCorePts.map((pts, i) => ({ points: pts, color: coreColor(i), label: i < eCount ? `E${i}` : `P${i - eCount}` })),
+      cpuCharts: perCorePts.map((pts, i) => ({
+        label: i < eCount ? `E${i}` : `P${i - eCount}`,
+        color: coreColor(i),
+        series: [{ points: pts, color: coreColor(i) }],
+      })),
+      cpuMulti: undefined,
     }
   }, [mode, frames, hist, isLive, coreN, eCount, pCount]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -602,7 +606,7 @@ export function Monitor() {
           </>
         }
         points={points['cpu.util'].map((p) => ({ t: p.t, v: p.v * 100 }))} color={GREEN} formatValue={(v) => `${v.toFixed(0)}%`}
-        multi={cpuMulti} charts={cpuCharts} yDomain={[0, 100]}
+        charts={cpuCharts} chartsCompact={mode === 'core-all'} yDomain={[0, 100]}
         xDomain={xDomain} onClick={() => open('cpu')} onMenu={menuFor('cpu')} onResizeStart={resizeFor('cpu')}
       />
     ),

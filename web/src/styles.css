@@ -139,11 +139,14 @@ body {
   border-right: 2px solid var(--text2); border-bottom: 2px solid var(--text2);
   border-radius: 0 0 3px 0;
 }
-/* 补18：双图模式（分类型 / 逐核心·分类型）——卡内左右两张独立 sparkline */
-.card-charts { flex: 1 1 auto; min-height: 0; display: flex; gap: 12px; }
-.card-chart { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.card-chart-label { font-size: 10px; font-weight: 600; letter-spacing: 0.2px; }
-.card-chart .spark { flex: 1 1 auto; min-height: 0; height: auto !important; }
+/* 补18/18b：多图模式——卡内上下排独立 sparkline（标签左、图右）；
+   逐核心·全部 16 行细图无纵坐标列；多图卡高度自适应（不随档位定高） */
+.card-charts { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 3px; }
+.card-chart { display: flex; flex-direction: row; align-items: center; gap: 6px; min-width: 0; }
+.card-chart-label { flex: none; width: 30px; text-align: right; font-size: 10px; font-weight: 600; letter-spacing: 0.2px; }
+.card-chart .spark { flex: 1 1 auto; min-width: 0; height: 34px !important; }
+.card-charts.compact .card-chart .spark { height: 16px !important; }
+.grid-item > .card.has-charts { height: auto; }
 
 /* 补16：缩放占位指导——虚线框=松手落档尺寸，角标=当前档位名 */
 .resize-guide {

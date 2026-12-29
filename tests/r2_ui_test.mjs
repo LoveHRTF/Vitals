@@ -385,24 +385,32 @@ ok('menu frosted glass', await page.evaluate(() => {
   const cs = getComputedStyle(el)
   return cs.backdropFilter !== 'none' || cs.webkitBackdropFilter !== 'none'
 }))
-// type：两张独立图，各 1 条线（P/E 均值）
+const chartTops = () => page.evaluate(() => [...document.querySelectorAll('[data-card="cpu"] .card-charts .card-chart')].map((c) => Math.round(c.getBoundingClientRect().top)))
+// type：两张独立图上下排，各 1 条线（P/E 均值）
 await setMode('分核心类型')
-ok('type mode: two charts', await page.evaluate(() => document.querySelectorAll('[data-card="cpu"] .card-charts .card-chart').length === 2))
+ok('type mode: two charts stacked vertically', await page.evaluate(() => {
+  const charts = [...document.querySelectorAll('[data-card="cpu"] .card-charts .card-chart')]
+  return charts.length === 2 && charts[1].getBoundingClientRect().top > charts[0].getBoundingClientRect().top
+}))
 ok('type mode: 1 line per chart', (await cpuLinesIn('[data-card="cpu"] .card-charts .card-chart:nth-child(1)')) === 1 && (await cpuLinesIn('[data-card="cpu"] .card-charts .card-chart:nth-child(2)')) === 1)
 ok('cpu y-axis fixed 0-100 (type)', /100/.test(await cpuYAxis()) && /0/.test(await cpuYAxis()), await cpuYAxis())
-// core-type：两张图，P 图 12 线 + E 图 4 线
+// core-type：两张图上下排，P 图 12 线 + E 图 4 线
 await setMode('逐核心·分类型')
-ok('core-type: two charts', await page.evaluate(() => document.querySelectorAll('[data-card="cpu"] .card-charts .card-chart').length === 2))
+const ctTops = await chartTops()
+ok('core-type: two charts stacked', ctTops.length === 2 && ctTops[1] > ctTops[0], ctTops.join(','))
 ok('core-type: P chart 12 lines', (await cpuLinesIn('[data-card="cpu"] .card-charts .card-chart:nth-child(1)')) === 12, `lines=${await cpuLinesIn('[data-card="cpu"] .card-charts .card-chart:nth-child(1)')}`)
 ok('core-type: E chart 4 lines', (await cpuLinesIn('[data-card="cpu"] .card-charts .card-chart:nth-child(2)')) === 4, `lines=${await cpuLinesIn('[data-card="cpu"] .card-charts .card-chart:nth-child(2)')}`)
-// core-all：单图 16 线
+// core-all：16 张细图上下排不重叠，每图 1 线，无纵坐标列，卡高自适应
 await setMode('逐核心·全部')
-ok('core-all: single chart 16 lines', (await page.evaluate(() => document.querySelectorAll('[data-card="cpu"] .card-charts').length)) === 0 && (await cpuLinesIn('[data-card="cpu"] .spark')) === 16, `lines=${await cpuLinesIn('[data-card="cpu"] .spark')}`)
-ok('cpu y-axis fixed 0-100 (core-all)', /100/.test(await cpuYAxis()), await cpuYAxis())
+const caTops = await chartTops()
+ok('core-all: 16 charts stacked vertically', caTops.length === 16 && caTops.every((t, i) => i === 0 || t > caTops[i - 1]), `n=${caTops.length}`)
+ok('core-all: 1 line per chart', (await cpuLinesIn('[data-card="cpu"] .card-charts .card-chart:nth-child(1)')) === 1 && (await cpuLinesIn('[data-card="cpu"] .card-charts .card-chart:nth-child(16)')) === 1)
+ok('core-all: no per-row y-axis', await page.evaluate(() => document.querySelectorAll('[data-card="cpu"] .card-charts .spark-yaxis').length === 0))
+ok('core-all: card height auto (>300px)', await page.evaluate(() => document.querySelector('[data-card="cpu"]')?.getBoundingClientRect().height > 300))
 // 持久化：reload 后仍逐核心·全部
 await page.reload({ waitUntil: 'domcontentloaded' })
 await page.waitForTimeout(2500)
-ok('core-all persists after reload', (await cpuLinesIn('[data-card="cpu"] .spark')) === 16, `lines=${await cpuLinesIn('[data-card="cpu"] .spark')}`)
+ok('core-all persists after reload', (await chartTops()).length === 16, `n=${(await chartTops()).length}`)
 // 回 total（确定性）
 await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cpu_display_mode: 'total' }) }))
 await page.reload({ waitUntil: 'domcontentloaded' })

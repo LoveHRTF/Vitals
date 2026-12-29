@@ -27,16 +27,19 @@ export interface CardProps {
   /// 补17：多序列 sparkline（CPU 分类型/逐核心模式）+ 固定纵轴
   multi?: SparkSeries[]
   yDomain?: [number, number]
-  /// 补18：双图模式——卡内左右两张独立 sparkline（各带类型标签），>1 项时替代单图
+  /// 补18：多图模式——卡内上下排多张独立 sparkline（各带标签），>1 项时替代单图
   charts?: { label: string; color: string; series: SparkSeries[] }[]
+  /// 补18b：逐核心·全部——16 行细图（无纵坐标列），卡高自适应内容
+  chartsCompact?: boolean
 }
 
 type MenuCb = { hide: () => void; items?: { label: string; active?: boolean; onClick: () => void }[] }
 
-export function Card({ id, title, icon, value, unit, sub, extra, points = [], color, threshold, alert, big, formatValue, xDomain, onClick, onMenu, onResizeStart, multi, yDomain, charts }: CardProps) {
+export function Card({ id, title, icon, value, unit, sub, extra, points = [], color, threshold, alert, big, formatValue, xDomain, onClick, onMenu, onResizeStart, multi, yDomain, charts, chartsCompact }: CardProps) {
   const [menuOpen, setMenuOpen] = useState(false)
+  const hasCharts = !!charts && charts.length > 1
   return (
-    <div className={`card ${big ? 'big' : 'small'} ${alert ? 'alert' : ''}`} onClick={onClick} data-card={id}>
+    <div className={`card ${big ? 'big' : 'small'} ${alert ? 'alert' : ''} ${hasCharts ? 'has-charts' : ''}`} onClick={onClick} data-card={id}>
       <div className="card-head">
         <span className="card-icon" style={{ color: alert ? 'var(--red)' : color }}>{icon}</span>
         <span className="card-title">{title}</span>
@@ -63,12 +66,12 @@ export function Card({ id, title, icon, value, unit, sub, extra, points = [], co
       </div>
       <div className="card-sub">{sub}</div>
       {extra && <div className="card-extra">{extra}</div>}
-      {charts && charts.length > 1 ? (
-        <div className="card-charts">
-          {charts.map((c, i) => (
+      {hasCharts ? (
+        <div className={`card-charts${chartsCompact ? ' compact' : ''}`}>
+          {charts!.map((c, i) => (
             <div className="card-chart" key={i}>
-              <span className="card-chart-label" style={{ color: c.color }}>● {c.label}</span>
-              <Sparkline points={[]} color={c.color} height={big ? 64 : 44} formatValue={formatValue} xDomain={xDomain} multi={c.series} yDomain={yDomain} />
+              <span className="card-chart-label" style={{ color: c.color }}>{c.label}</span>
+              <Sparkline points={[]} color={c.color} height={chartsCompact ? 16 : 34} formatValue={formatValue} xDomain={xDomain} multi={c.series} yDomain={yDomain} hideYAxis={chartsCompact} />
             </div>
           ))}
         </div>

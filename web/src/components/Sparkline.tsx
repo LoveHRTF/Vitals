@@ -19,11 +19,13 @@ interface Props {
   yDomain?: [number, number]
   /** 多序列（补17）：提供时按线渲染（无面积填充），单序列走 points/color */
   multi?: SparkSeries[]
+  /** 补18b：隐藏纵坐标列（逐核心·全部 的 16 行细图，轴固定 0–100 不逐行标） */
+  hideYAxis?: boolean
 }
 
 const W = 300
 
-export function Sparkline({ points, color, height = 44, threshold = null, formatValue, formatTime, xDomain, yDomain, multi }: Props) {
+export function Sparkline({ points, color, height = 44, threshold = null, formatValue, formatTime, xDomain, yDomain, multi, hideYAxis }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const plotRef = useRef<HTMLDivElement>(null)
   const [hover, setHover] = useState<{ x: number; y: number; t: number } | null>(null)
@@ -125,10 +127,12 @@ export function Sparkline({ points, color, height = 44, threshold = null, format
       {hasData ? (
         <>
           {/* 简单纵坐标（用户反馈 2026-12-29）：上=窗口最大值，下=最小值 */}
-          <div className="spark-yaxis">
-            <span>{fmtV(max)}</span>
-            <span>{fmtV(min)}</span>
-          </div>
+          {!hideYAxis && (
+            <div className="spark-yaxis">
+              <span>{fmtV(max)}</span>
+              <span>{fmtV(min)}</span>
+            </div>
+          )}
           <div ref={plotRef} className="spark-plot" onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
             <svg viewBox={`0 0 ${W} ${height}`} preserveAspectRatio="none">
               {paths.map((p, i) => (
