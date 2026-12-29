@@ -18,6 +18,10 @@ page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()) })
 
 await page.goto(BASE, { waitUntil: 'domcontentloaded' })
 await page.waitForTimeout(3000)
+// 确定性起点：重置卡序/隐藏/大小档位（用户实机 config 可能有自定义值，如 cpu=特大）
+await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ card_order: [], hidden_cards: [], card_sizes: {}, toolbar_time_controls: true }) }))
+await page.reload({ waitUntil: 'domcontentloaded' })
+await page.waitForTimeout(2500)
 
 console.log('== T-R2-01 卡片渲染（逐盘卡）==')
 const cards = await page.evaluate(() => [...document.querySelectorAll('[data-card]')].map((c) => c.dataset.card))
@@ -280,26 +284,39 @@ await page.mouse.move(tHandle.x + tHandle.width / 2, tHandle.y + tHandle.height 
 await page.mouse.down()
 await page.mouse.move(tHandle.x + 150, tHandle.y + 150, { steps: 8 })
 await page.waitForTimeout(150)
-ok('resize live preview (span set during drag)', await page.evaluate(() => {
-  const it = document.querySelector('[data-card="temp"]')?.closest('.grid-item')
-  return it?.style.gridColumn === 'span 2' && it?.style.gridRow === 'span 2'
-}))
+// 补15：拖动中卡片宽高 1:1 跟手（内联 px），不再只改 span
+ok('resize live preview (card follows cursor)', await page.evaluate(() => {
+  const c = document.querySelector('[data-card="temp"]')
+  const h = parseFloat(c?.style.height ?? '0')
+  return h > 210 && h < 420
+}), await page.evaluate(() => document.querySelector('[data-card="temp"]')?.getAttribute('style')))
 await page.mouse.up()
 await page.waitForTimeout(800)
 ok('temp → tall tier', await page.evaluate(() => document.querySelector('[data-card="temp"]')?.closest('.grid-item')?.className.includes('size-tall')))
+// 补15：定高——同档卡片高度一致，不随内容变
+ok('fixed heights within tier', await page.evaluate(() => {
+  const hs = ['power', 'fan', 'proc'].map((id) => Math.round(document.querySelector(`[data-card="${id}"]`)?.getBoundingClientRect().height ?? 0))
+  return hs.every((h) => h === hs[0]) && hs[0] > 0
+}), await page.evaluate(() => ['power', 'fan', 'proc'].map((id) => Math.round(document.querySelector(`[data-card="${id}"]`)?.getBoundingClientRect().height ?? 0)).join(',')))
+ok('sub is single clipped line', await page.evaluate(() => [...document.querySelectorAll('.card-sub')].every((s) => getComputedStyle(s).whiteSpace === 'nowrap')))
+// 松手后 FLIP 缩放动画：落档卡片带 transform transition
+ok('flip scale transition after resize', await page.evaluate(() => {
+  const it = document.querySelector('[data-card="temp"]')?.closest('.grid-item')
+  return (it?.style.transition ?? '').includes('transform')
+}))
 const tallH = await page.evaluate(() => document.querySelector('[data-card="temp"]')?.getBoundingClientRect().height ?? 0)
 const smallH = await page.evaluate(() => document.querySelector('[data-card="power"]')?.getBoundingClientRect().height ?? 0)
 ok('tall ≈ 2× small height', tallH > smallH * 1.7, `${tallH} vs ${smallH}`)
 await page.reload({ waitUntil: 'domcontentloaded' })
 await page.waitForTimeout(2500)
 ok('size persists after reload', await page.evaluate(() => document.querySelector('[data-card="temp"]')?.closest('.grid-item')?.className.includes('size-tall')))
-// 拖回 -120px → 小档（tall 卡手柄可能在视口外，先滚进来）
+// 拖回左上 -220/-200 → 小档（tall 卡手柄可能在视口外，先滚进来）
 await page.locator('[data-card="temp"] .card-resize').scrollIntoViewIfNeeded()
 await page.waitForTimeout(200)
 const h2 = await page.locator('[data-card="temp"] .card-resize').boundingBox()
 await page.mouse.move(h2.x + h2.width / 2, h2.y + h2.height / 2)
 await page.mouse.down()
-await page.mouse.move(h2.x - 120, h2.y - 120, { steps: 8 })
+await page.mouse.move(h2.x - 220, h2.y - 200, { steps: 10 })
 await page.mouse.up()
 await page.waitForTimeout(800)
 ok('temp → small again', await page.evaluate(() => document.querySelector('[data-card="temp"]')?.closest('.grid-item')?.className.includes('size-small')))
@@ -307,6 +324,28 @@ ok('temp → small again', await page.evaluate(() => document.querySelector('[da
 await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ card_sizes: {} }) }))
 await page.reload({ waitUntil: 'domcontentloaded' })
 await page.waitForTimeout(1500)
+
+console.log('== T-R2-18 日志保留天数设置（补15）==')
+await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
+await page.waitForTimeout(800)
+ok('retention input present', await page.evaluate(() => [...document.querySelectorAll('.kv')].some((k) => k.textContent.includes('日志保留时长'))))
+ok('retention default 7', await page.evaluate(() => fetch('/api/v1/config').then((r) => r.json()).then((c) => c.log_retention_days === 7)))
+// 改成 3 天 → 持久化
+await page.evaluate(() => {
+  const row = [...document.querySelectorAll('.kv')].find((k) => k.textContent.includes('日志保留时长'))
+  const input = row?.querySelector('input')
+  if (!input) return
+  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
+  setter.call(input, '3')
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+})
+await page.waitForTimeout(900)
+ok('retention persisted = 3', await page.evaluate(() => fetch('/api/v1/config').then((r) => r.json()).then((c) => c.log_retention_days === 3)))
+// 回 monitor + 恢复默认
+await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
+await page.waitForTimeout(600)
+await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ log_retention_days: 7 }) }))
 
 console.log('== T-R2-15 无 JS 错误 ==')
 const realErrors = errors.filter((e) => !e.includes('favicon') && !e.includes('net::ERR'))

@@ -146,6 +146,8 @@ export interface ConfigResponse {
   custom_series?: string[]
   toolbar_time_controls?: boolean
   tray_readout?: boolean
+  /** 日志最大保留天数（默认 7；更早采样删除） */
+  log_retention_days?: number
 }
 
 export interface HubHost {

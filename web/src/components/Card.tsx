@@ -10,6 +10,8 @@ export interface CardProps {
   value: string | null        // null → 显示 "—"
   unit?: string
   sub?: ReactNode
+  /// sub 与 sparkline 之间的固定高度附加行（内存分解条用；补15 固定卡高）
+  extra?: ReactNode
   points?: SparkPoint[]
   color: string               // green | amber | blue 语义色
   threshold?: number | null
@@ -24,7 +26,7 @@ export interface CardProps {
   onResizeStart?: (e: React.MouseEvent) => void
 }
 
-export function Card({ id, title, icon, value, unit, sub, points = [], color, threshold, alert, big, formatValue, xDomain, onClick, onMenu, onResizeStart }: CardProps) {
+export function Card({ id, title, icon, value, unit, sub, extra, points = [], color, threshold, alert, big, formatValue, xDomain, onClick, onMenu, onResizeStart }: CardProps) {
   const [menuOpen, setMenuOpen] = useState(false)
   return (
     <div className={`card ${big ? 'big' : 'small'} ${alert ? 'alert' : ''}`} onClick={onClick} data-card={id}>
@@ -47,6 +49,7 @@ export function Card({ id, title, icon, value, unit, sub, points = [], color, th
         {value != null && unit && <span className="card-unit">{unit}</span>}
       </div>
       <div className="card-sub">{sub}</div>
+      {extra && <div className="card-extra">{extra}</div>}
       <Sparkline points={points} color={alert ? 'var(--red)' : color} height={big ? 64 : 44} threshold={threshold} formatValue={formatValue} xDomain={xDomain} />
       {onResizeStart && (
         <span

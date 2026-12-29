@@ -66,6 +66,13 @@ pub struct Config {
     /// 菜单栏托盘读数（"CPU 42% · MEM 18G" 文字）默认关，设置里开（用户反馈 2026-12-29）
     #[serde(default)]
     pub tray_readout: bool,
+    /// 日志最大保留天数（用户反馈 2026-12-29 补15）：默认 7 天，更早的采样删掉
+    #[serde(default = "default_retention_days")]
+    pub log_retention_days: u32,
+}
+
+fn default_retention_days() -> u32 {
+    7
 }
 
 impl Default for Config {
@@ -85,6 +92,7 @@ impl Default for Config {
             custom_series: Vec::new(),
             toolbar_time_controls: true,
             tray_readout: false,
+            log_retention_days: default_retention_days(),
         }
     }
 }

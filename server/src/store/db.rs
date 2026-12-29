@@ -419,13 +419,13 @@ impl Db {
         Ok((step as u32, out))
     }
 
-    /// compaction：1s→1m（>24h）、1m→5m（>90d）、清理 >1y。幂等。
-    pub fn compact(&self) -> anyhow::Result<()> {
+    /// compaction：1s→1m（>24h）降采样；然后按配置保留天数（补15，默认 7d）删掉
+    /// 三张采样表的过期数据。幂等。
+    pub fn compact(&self, retention_days: i64) -> anyhow::Result<()> {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().timestamp();
         let cut_1s = now - 86400;
-        let cut_1m = now - 90 * 86400;
-        let cut_5m = now - 365 * 86400;
+        let cut_all = now - retention_days.max(1) * 86400;
 
         // 1s → 1m
         conn.execute(&format!(
@@ -435,16 +435,17 @@ impl Db {
         ), params![cut_1s])?;
         conn.execute("DELETE FROM samples_1s WHERE ts < ?1", params![cut_1s])?;
 
-        // 1m → 5m
+        // 1m → 5m（保留期内也降采样，省空间）
         conn.execute(&format!(
             "INSERT OR REPLACE INTO samples_5m (ts, {}) SELECT ts/300*300, {} FROM samples_1m WHERE ts < ?1 GROUP BY ts/300*300",
             SAMPLE_COLS.join(", "),
             SAMPLE_COLS.iter().map(|c| format!("AVG({})", c)).collect::<Vec<_>>().join(", ")
-        ), params![cut_1m])?;
-        conn.execute("DELETE FROM samples_1m WHERE ts < ?1", params![cut_1m])?;
+        ), params![cut_all])?;
+        conn.execute("DELETE FROM samples_1m WHERE ts < ?1", params![cut_all])?;
 
-        // 1y 清理
-        conn.execute("DELETE FROM samples_5m WHERE ts < ?1", params![cut_5m])?;
+        // 超过保留天数全删（用户反馈 2026-12-29：设置里可配，默认 7 天）
+        conn.execute("DELETE FROM samples_1s WHERE ts < ?1", params![cut_all])?;
+        conn.execute("DELETE FROM samples_5m WHERE ts < ?1", params![cut_all])?;
         Ok(())
     }
 

@@ -120,8 +120,9 @@ fn main() -> anyhow::Result<()> {
         "compact" => {
             let db_path = vitalsd::app_support_dir()?.join("vitals.db");
             let db = vitalsd::store::Db::open(&db_path)?;
-            db.compact()?;
-            println!("compaction done");
+            let retention = vitalsd::config::Config::load().log_retention_days as i64;
+            db.compact(retention)?;
+            println!("compaction done (retention {}d)", retention);
             Ok(())
         }
         "probe-hid" => {

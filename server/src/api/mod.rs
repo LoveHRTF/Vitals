@@ -147,8 +147,9 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
                 if compaction_at.elapsed().as_secs() >= 3600 {
                     compaction_at = Instant::now();
                     let db2 = st.db.clone();
+                    let retention = st.config.read().unwrap().log_retention_days as i64;
                     tokio::task::spawn_blocking(move || {
-                        if let Err(e) = db2.compact() {
+                        if let Err(e) = db2.compact(retention) {
                             tracing::warn!("compaction failed: {}", e);
                         }
                     });

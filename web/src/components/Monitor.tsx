@@ -290,9 +290,10 @@ export function Monitor() {
     return next
   }
   const flipKeyRef = useRef<string | null>(null)
+  // 补15：key 加入大小档位签名 → 缩放落档也触发 FLIP（scale 反演 + 换位滑动）
   useLayoutEffect(() => {
     const next = measureRects()
-    const key = visible.join('|')
+    const key = visible.join('|') + '#' + visible.map((id) => sizeOf(id)).join('')
     const keyChanged = flipKeyRef.current !== key
     flipKeyRef.current = key
     if (keyChanged) {
@@ -302,10 +303,15 @@ export function Monitor() {
         if (!prev || !now) return
         const dx = prev.left - now.left
         const dy = prev.top - now.top
-        if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return
+        const sx = prev.width / Math.max(1, now.width)
+        const sy = prev.height / Math.max(1, now.height)
+        const moved = Math.abs(dx) >= 1 || Math.abs(dy) >= 1
+        const scaled = Math.abs(sx - 1) > 0.01 || Math.abs(sy - 1) > 0.01
+        if (!moved && !scaled) return
         el.style.transition = 'none'
-        el.style.transform = `translate(${dx}px, ${dy}px)`
-        void el.offsetHeight // reflow：先应用反向位移
+        el.style.transformOrigin = '0 0'
+        el.style.transform = `translate(${dx}px, ${dy}px) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`
+        void el.offsetHeight // reflow：先应用反变换
         el.style.transition = 'transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1)'
         el.style.transform = ''
       })
@@ -321,15 +327,29 @@ export function Monitor() {
   patchCardsRef.current = patchCards
   const setOrderOptRef = useRef(setOrderOpt)
   setOrderOptRef.current = setOrderOpt
-  // 大小调整（补14）：右下角手柄拖拽，档位 0/1/2 按拖距吸附；拖动中直接改 span 做实时预览
-  const resizeState = useRef<{ id: string; el: HTMLDivElement; startX: number; startY: number; tier: number } | null>(null)
+  // 大小调整（补14）：右下角手柄拖拽。补15：拖动中卡片宽高 1:1 跟手（内联 px，
+  // 夹在档位边界内），松手按最终尺寸定档 → FLIP 从跟手尺寸平滑动画到档位尺寸。
+  const resizeState = useRef<{
+    id: string; el: HTMLDivElement; card: HTMLElement
+    startX: number; startY: number; tier: number
+    w0: number; h0: number; w1: number; w2: number; h1: number; h2: number; h3: number
+  } | null>(null)
   const configSizesRef = useRef<Record<string, number>>({})
   configSizesRef.current = config?.card_sizes ?? {}
   const resizeFor = (id: string) => (e: React.MouseEvent) => {
     e.stopPropagation()
     const item = itemRefs.current.get(id)
     if (!item) return
-    resizeState.current = { id, el: item, startX: e.clientX, startY: e.clientY, tier: sizeOf(id) }
+    const card = (item.querySelector('.card') as HTMLElement | null) ?? item
+    const r = card.getBoundingClientRect()
+    const grid = item.parentElement
+    const gridW = grid ? grid.getBoundingClientRect().width : r.width
+    const colW = (gridW - 3 * 14) / 4
+    resizeState.current = {
+      id, el: item, card, startX: e.clientX, startY: e.clientY, tier: sizeOf(id),
+      w0: r.width, h0: r.height, w1: colW, w2: colW * 2 + 14,
+      h1: 172, h2: 202, h3: 202 * 2 + 14,
+    }
   }
   useEffect(() => {
     // 全局 mousemove：起拖判定不能只靠源卡上的事件——快速拖拽时 mousedown 后
@@ -337,11 +357,16 @@ export function Monitor() {
     const move = (e: MouseEvent) => {
       const rs = resizeState.current
       if (rs) {
-        const d = Math.max(e.clientX - rs.startX, e.clientY - rs.startY)
-        const tier = d < 25 ? 0 : d < 100 ? 1 : 2
-        rs.tier = tier
-        rs.el.style.gridColumn = tier >= 1 ? 'span 2' : ''
-        rs.el.style.gridRow = tier >= 2 ? 'span 2' : ''
+        // 跟手缩放：宽高夹在档位边界（小宽→大宽；小高→特大高）
+        const w = Math.min(rs.w2, Math.max(rs.w1, rs.w0 + (e.clientX - rs.startX)))
+        const h = Math.min(rs.h3, Math.max(rs.h1, rs.h0 + (e.clientY - rs.startY)))
+        rs.card.style.flex = 'none'
+        rs.card.style.width = `${w.toFixed(0)}px`
+        rs.card.style.height = `${h.toFixed(0)}px`
+        rs.card.style.transition = 'none'
+        const wide = w >= (rs.w1 + rs.w2) / 2
+        const tallH = h >= rs.h2 + 60
+        rs.tier = wide ? (tallH ? 2 : 1) : (tallH ? 2 : 0)
         return
       }
       if (dragSrc.current) {
@@ -366,15 +391,22 @@ export function Monitor() {
       }
     }
     const up = (e: MouseEvent) => {
-      // 大小调整落定：清预览内联样式 → 持久化档位
+      // 大小调整落定：清跟手内联样式 → FLIP prev 记为松手时的跟手尺寸（动画从它出发）→ 持久化档位
       const rs = resizeState.current
       if (rs) {
         resizeState.current = null
-        rs.el.style.gridColumn = ''
-        rs.el.style.gridRow = ''
+        const liveRect = rs.card.getBoundingClientRect()
+        rs.card.style.flex = ''
+        rs.card.style.width = ''
+        rs.card.style.height = ''
+        rs.card.style.transition = ''
+        prevRects.current.set(rs.id, liveRect)
         lastDragEnd.current = Date.now()
         if (rs.tier !== (configSizesRef.current[rs.id] ?? DEFAULT_SIZES[rs.id] ?? 0)) {
           patchCardsRef.current({ card_sizes: { ...configSizesRef.current, [rs.id]: rs.tier } })
+        } else {
+          // 档位没变也刷一次 rect 记录，避免下次 FLIP 拿 stale prev
+          prevRects.current.set(rs.id, liveRect)
         }
         return
       }
@@ -459,18 +491,15 @@ export function Monitor() {
             {' · '}swap {swap.toFixed(1)} GB
             {cur?.mem.compressed_gb != null && <> · 压缩 {cur.mem.compressed_gb.toFixed(1)} GB</>}
             {(cur?.mem.pagein_ps ?? 0) > 0 && <> · page-in {cur!.mem.pagein_ps!.toFixed(0)}/s</>}
-            {cur && (
-              <>
-                {' '}
-                <MemBreakdownBar
-                  app={cur.mem.app_gb ?? 0} wired={cur.mem.wired_gb ?? 0}
-                  compressed={cur.mem.compressed_gb ?? 0} cache={cur.mem.cache_gb ?? 0}
-                  total={memTotal}
-                />
-              </>
-            )}
           </>
         }
+        extra={cur ? (
+          <MemBreakdownBar
+            app={cur.mem.app_gb ?? 0} wired={cur.mem.wired_gb ?? 0}
+            compressed={cur.mem.compressed_gb ?? 0} cache={cur.mem.cache_gb ?? 0}
+            total={memTotal}
+          />
+        ) : undefined}
         points={points['mem.used_gb']} color={GREEN} formatValue={fmtGb}
         alert={pressAlert}
         xDomain={xDomain} onClick={() => open('mem')} onMenu={menuFor('mem')} onResizeStart={resizeFor('mem')}

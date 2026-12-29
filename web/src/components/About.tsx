@@ -48,6 +48,11 @@ export function About() {
   const [webhook, setWebhook] = useState('')
   const [bark, setBark] = useState('')
   const [ntfy, setNtfy] = useState('')
+  // 日志保留天数（补15：默认 7 天，过期采样删除）
+  const [retDays, setRetDays] = useState<number | null>(null)
+  useEffect(() => {
+    if (config) setRetDays(config.log_retention_days ?? 7)
+  }, [config?.log_retention_days])
   useEffect(() => {
     if (config) {
       setTempTh(config.thresholds.temp_c)
@@ -167,6 +172,17 @@ export function About() {
         <div className="kv">
           <span className="k">状态</span>
           <span className="v"><span className="status-dot ok" />运行中{busy && ' …'}</span>
+        </div>
+        <div className="kv">
+          <span className="k">日志保留时长</span>
+          <span className="v">
+            {/* 补15：最大记录天数，过期采样删除；默认 7 天 */}
+            <input
+              type="number" min={1} value={retDays ?? ''} style={inputStyle}
+              onChange={(e) => setRetDays(e.target.value === '' ? null : parseInt(e.target.value, 10))}
+              onBlur={() => { if (retDays != null && retDays >= 1 && retDays !== (cfg?.log_retention_days ?? 7)) patch({ log_retention_days: retDays }) }}
+            /> 天（更久的采样自动删除）
+          </span>
         </div>
         <div className="switch-row">
           <span>开机自启（LaunchAgent）</span>

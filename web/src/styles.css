@@ -96,10 +96,16 @@ body {
    指针事件自实现（补11：WKWebView HTML5 DnD 不可靠），user-select:none 防拖时选中文字 */
 .grid-item { min-width: 0; display: flex; user-select: none; -webkit-user-select: none; }
 .grid-item > .card { flex: 1; }
-/* 大小档位（补14）：小=1列；大=2列；特大=2列×2行（高≈普通卡两倍，sparkline 占满多出高度） */
-.grid-item.size-big { grid-column: span 2; }
+/* 大小档位（补14）：小=1列；大=2列；特大=2列×2行。
+   补15：卡高固定（不随内容变高变矮）——小/大/特大三档定高，sub 单行截断，
+   sparkline flex 填充剩余高度，行高一致不再跳动 */
+:root { --card-h-sm: 172px; --card-h-big: 202px; --grid-gap: 14px; }
+.grid { gap: var(--grid-gap); }
+.grid-item.size-small > .card { height: var(--card-h-sm); }
+.grid-item.size-big > .card { height: var(--card-h-big); }
 .grid-item.size-tall { grid-column: span 2; grid-row: span 2; }
-.grid-item.size-tall .card .spark { flex: 1; height: auto !important; min-height: 150px; }
+.grid-item.size-tall > .card { height: calc(var(--card-h-big) * 2 + var(--grid-gap)); }
+.grid-item.size-big { grid-column: span 2; }
 /* 补12：被拖卡浮起跟随光标（内联 transform/zIndex 由 JS 控制），原槽位留空 */
 .grid-item.dragging > .card { box-shadow: 0 12px 28px rgba(0,0,0,0.5); cursor: grabbing; }
 .grid-item.drag-over > .card { border-color: var(--green); box-shadow: 0 0 0 1px var(--green); }
@@ -140,12 +146,15 @@ body {
 }
 .card.small .card-value { font-size: 30px; }
 .card .card-unit { font-size: 15px; color: var(--text2); font-weight: 500; }
-.card .card-sub { font-size: 12px; color: var(--text2); line-height: 1.45; min-height: 17px; }
+/* 补15：副行固定单行（超出截断省略号），卡高不随内容变 */
+.card .card-sub { font-size: 12px; color: var(--text2); line-height: 17px; height: 17px; flex: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .card-extra { flex: none; height: 8px; display: flex; }
+.card .card-extra .mem-bar { margin-top: 1px; height: 6px; width: 100%; }
 .card .card-sub .warn { color: var(--amber); }
 .card .card-sub .crit { color: var(--red); font-weight: 600; }
 .card.alert .card-value { color: var(--red); }
-.card .spark { margin-top: auto; height: 44px; display: flex; gap: 5px; }
-.card.big .spark { height: 64px; }
+/* 补15：sparkline 填充卡片剩余高度（定高卡内 flex），不再固定 44/64 */
+.card .spark { margin-top: auto; flex: 1 1 auto; min-height: 0; height: auto !important; display: flex; gap: 5px; }
 
 .value-dash { color: var(--text2); font-weight: 500; }
 
