@@ -92,11 +92,9 @@ const v1 = await page.evaluate(() => document.querySelector('[data-card="cpu"] .
 await page.waitForTimeout(2500)
 const v2 = await page.evaluate(() => document.querySelector('[data-card="cpu"] .card-value')?.textContent)
 ok('cpu value reflows', v1 !== undefined && v2 !== undefined, `${v1} vs ${v2}`)
-// 帧时钟在跳
-const clock1 = await page.evaluate(() => document.querySelector('.live-badge')?.textContent ?? '')
-await page.waitForTimeout(1500)
-const clock2 = await page.evaluate(() => document.querySelector('.live-badge')?.textContent ?? '')
-ok('live clock ticks', clock1 !== clock2, `${clock1} vs ${clock2}`)
+// 补28c：Live/历史 徽章已移除；live 活性由 cpu 大数字 reflow（上方）证明
+const badgeGone = await page.evaluate(() => !document.querySelector('.live-badge'))
+ok('no live badge', badgeGone)
 
 console.log('== T-R2-06 网络副行（精简）+ 展开逐接口表 ==')
 const netSub = await page.evaluate(() => document.querySelector('[data-card="net"] .card-sub')?.textContent ?? '')
