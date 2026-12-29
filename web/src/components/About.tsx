@@ -1,5 +1,5 @@
 // About 页（DESIGN §6 三卡）：This Mac / 服务与访问 / 采集器诊断。
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
 import { api } from '../api'
 import { useStore } from '../store'
 
@@ -25,9 +25,38 @@ function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void 
   )
 }
 
+const inputStyle: CSSProperties = {
+  width: 90, background: 'var(--bg)', border: '1px solid var(--border)',
+  color: 'var(--text)', borderRadius: 6, padding: '3px 6px',
+}
+
+// 自定义序列卡可选序列（R2.3 元功能 series picker）
+const CUSTOM_SERIES_OPTIONS = [
+  'cpu.util', 'cpu.load1', 'cpu.load5', 'cpu.load15', 'cpu.freq_p_mhz', 'cpu.freq_e_mhz',
+  'cpu.temp_c', 'cpu.package_w', 'gpu.util', 'gpu.power_w', 'ane.power_w',
+  'mem.used_gb', 'mem.app_gb', 'mem.wired_gb', 'mem.compressed_gb', 'mem.cache_gb', 'mem.swap_gb',
+  'mem.pagein_ps', 'mem.pageout_ps', 'disk.read_mbs', 'disk.write_mbs',
+  'net.rx_mbs', 'net.tx_mbs', 'batt.pct', 'batt.health_pct', 'fan.rpm', 'ssd.temp_c', 'thermal',
+]
+
 export function About() {
-  const { snapshot, config, setConfig } = useStore()
+  const { snapshot, config, setConfig, setView } = useStore()
   const [busy, setBusy] = useState(false)
+  // 阈值/通知渠道本地编辑态（onBlur/保存才 patch）
+  const [tempTh, setTempTh] = useState<number | null>(null)
+  const [pkgTh, setPkgTh] = useState<number | null>(null)
+  const [webhook, setWebhook] = useState('')
+  const [bark, setBark] = useState('')
+  const [ntfy, setNtfy] = useState('')
+  useEffect(() => {
+    if (config) {
+      setTempTh(config.thresholds.temp_c)
+      setPkgTh(config.thresholds.package_w)
+      setWebhook(config.notify?.webhook ?? '')
+      setBark(config.notify?.bark ?? '')
+      setNtfy(config.notify?.ntfy ?? '')
+    }
+  }, [config?.thresholds.temp_c, config?.thresholds.package_w, config?.notify?.webhook, config?.notify?.bark, config?.notify?.ntfy])
 
   // config 轮询（LAN 状态等）
   useEffect(() => {
@@ -76,6 +105,60 @@ export function About() {
         <div className="kv"><span className="k">系统</span><span className="v">{d ? `${d.os}${d.os_build ? `（${d.os_build}）` : ''}` : '—'}</span></div>
         <div className="kv"><span className="k">序列号</span><span className="v">{d?.serial || '—'}</span></div>
         <div className="kv"><span className="k">运行时间</span><span className="v">{uptime}</span></div>
+        <div className="kv"><span className="k">刷新率</span><span className="v">{d?.refresh_hz ? `${d.refresh_hz.toFixed(0)} Hz` : '—'}</span></div>
+        <div className="kv"><span className="k">FileVault</span><span className="v">{d?.filevault || '—'}</span></div>
+        <div className="kv"><span className="k">Time Machine</span><span className="v" title={d?.tm_latest ?? '需要 Full Disk Access'}>{d?.tm_latest ? d.tm_latest.split('/').slice(-2).join('/') : '—（需 Full Disk Access）'}</span></div>
+        <div className="kv"><span className="k">USB 设备</span><span className="v">{d?.usb_devices?.length ? d.usb_devices.join('、') : '—'}</span></div>
+      </div>
+
+      {/* 告警与通知（R2.1 功能 #1 阈值编辑 / R2.3 功能 #6 渠道 / 追加 C 静默） */}
+      <div className="about-card">
+        <h3>告警与通知</h3>
+        <div className="kv">
+          <span className="k">CPU 温度阈值</span>
+          <span className="v">
+            <input
+              type="number" value={tempTh ?? ''} style={inputStyle}
+              onChange={(e) => setTempTh(e.target.value === '' ? null : parseFloat(e.target.value))}
+              onBlur={() => { if (tempTh != null && tempTh !== cfg?.thresholds.temp_c) patch({ thresholds: { ...(cfg?.thresholds ?? { temp_c: 95, package_w: 150 }), temp_c: tempTh } }) }}
+            /> °C（warn = 阈值 − 10）
+          </span>
+        </div>
+        <div className="kv">
+          <span className="k">package 功耗阈值</span>
+          <span className="v">
+            <input
+              type="number" value={pkgTh ?? ''} style={inputStyle}
+              onChange={(e) => setPkgTh(e.target.value === '' ? null : parseFloat(e.target.value))}
+              onBlur={() => { if (pkgTh != null && pkgTh !== cfg?.thresholds.package_w) patch({ thresholds: { ...(cfg?.thresholds ?? { temp_c: 95, package_w: 150 }), package_w: pkgTh } }) }}
+            /> W（warn = 0.8×）
+          </span>
+        </div>
+        <div className="kv">
+          <span className="k">Webhook</span>
+          <span className="v"><input value={webhook} placeholder="https://…" style={{ ...inputStyle, width: 220 }} onChange={(e) => setWebhook(e.target.value)} onBlur={() => webhook !== (cfg?.notify?.webhook ?? '') && patch({ notify: { webhook, bark: bark || '', ntfy: ntfy || '' } })} /></span>
+        </div>
+        <div className="kv">
+          <span className="k">Bark</span>
+          <span className="v"><input value={bark} placeholder="https://api.day.app/<key>" style={{ ...inputStyle, width: 220 }} onChange={(e) => setBark(e.target.value)} onBlur={() => bark !== (cfg?.notify?.bark ?? '') && patch({ notify: { webhook: webhook || '', bark, ntfy: ntfy || '' } })} /></span>
+        </div>
+        <div className="kv">
+          <span className="k">ntfy topic</span>
+          <span className="v"><input value={ntfy} placeholder="ntfy.sh/<topic>" style={{ ...inputStyle, width: 220 }} onChange={(e) => setNtfy(e.target.value)} onBlur={() => ntfy !== (cfg?.notify?.ntfy ?? '') && patch({ notify: { webhook: webhook || '', bark: bark || '', ntfy } })} /></span>
+        </div>
+        <div className="switch-row">
+          <span>告警静默{cfg?.alert_silence_until && cfg.alert_silence_until * 1000 > Date.now() ? `（至 ${new Date(cfg.alert_silence_until * 1000).toLocaleTimeString()}）` : ''}</span>
+          <button
+            className="link-btn"
+            onClick={() => {
+              const silenced = (cfg?.alert_silence_until ?? 0) * 1000 > Date.now()
+              patch({ alert_silence_until: silenced ? 0 : Math.floor(Date.now() / 1000) + 3600 })
+            }}
+          >
+            {(cfg?.alert_silence_until ?? 0) * 1000 > Date.now() ? '取消静默' : '静默 1 小时'}
+          </button>
+        </div>
+        <div className="hint">渠道留空 = 只用 macOS 原生通知。静默期间仍写注释/广播，只是不弹通知。</div>
       </div>
 
       {/* 服务与访问 */}
@@ -140,7 +223,34 @@ export function About() {
         </div>
         <div className="kv">
           <span className="k">版本</span>
-          <span className="v">Vitals 0.4.0 · build {config?.build ?? 'dev'} · vitalsd</span>
+          <span className="v">Vitals 0.5.0 · build {config?.build ?? 'dev'} · vitalsd</span>
+        </div>
+      </div>
+
+      {/* 自定义序列卡（R2.3 元功能） */}
+      <div className="about-card" style={{ gridColumn: '1 / -1' }}>
+        <h3>自定义序列卡</h3>
+        <div className="hint" style={{ marginBottom: 8 }}>勾选后在主界面网格追加迷你卡（实时值 + sparkline）。</div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          {CUSTOM_SERIES_OPTIONS.map((s) => {
+            const on = (config?.custom_series ?? []).includes(s)
+            return (
+              <button
+                key={s}
+                className={`chip ${on ? 'on' : ''}`}
+                onClick={() => {
+                  const cur = config?.custom_series ?? []
+                  const next = on ? cur.filter((x) => x !== s) : [...cur, s]
+                  patch({ custom_series: next })
+                }}
+              >
+                {s}
+              </button>
+            )
+          })}
+        </div>
+        <div style={{ marginTop: 10 }}>
+          <button className="link-btn" onClick={() => setView('events')}>事件列表（注释 + 告警）→</button>
         </div>
       </div>
     </div>

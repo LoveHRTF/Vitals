@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { currentRange, useStore } from '../store'
 import { PRESETS } from '../types'
-import { IconGear, IconHub } from './icons'
+import { IconEvents, IconGear, IconHub } from './icons'
 
 function toLocalInput(ts: number): string {
   const d = new Date(ts * 1000)
@@ -90,6 +90,9 @@ export function TopBar() {
           ))}
         </select>
       )}
+      <button className={`icon-btn ${view === 'events' ? 'active' : ''}`} title="事件列表" onClick={() => setView(view === 'events' ? 'monitor' : 'events')}>
+        <IconEvents />
+      </button>
       <button className={`icon-btn ${view === 'hub' ? 'active' : ''}`} title="多 Mac 总览" onClick={() => setView(view === 'hub' ? 'monitor' : 'hub')}>
         <IconHub />
       </button>

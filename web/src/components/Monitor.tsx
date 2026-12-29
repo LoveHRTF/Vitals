@@ -1,10 +1,14 @@
-// Monitor 页：Strata 复刻布局（DESIGN §6）——2 大卡 + 4×2 小卡。
+// Monitor 页：Strata 复刻布局（DESIGN §6）——2 大卡 + 小卡网格（R2 扩到 13 卡 + 自定义序列卡）。
 // Live = WS 帧 ring sparkline；历史范围 = /api/v1/history 范围图（所有卡片同步切换）。
-import { useEffect, useMemo, useState } from 'react'
+// R2.1：per-interface 网络分解、内存分解条、负载平均、热状态、磁盘容量卡、逐盘 IO、风扇全量、
+//       卡片 hide/show + 排序（config 持久化）、进程/线程总数。
+// R2.2：进程 Top 卡、CPU 频率、GPU 利用率、电池健康、SSD 卡、接口 errors/drops、充放电速率、节流指示。
+// R2.3：Wi-Fi 链路、常驻逐核热力图行、TCP 连接数、自定义序列卡。
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '../api'
 import { currentRange, useStore } from '../store'
 import type { Frame, Snapshot } from '../types'
-import { Card } from './Card'
+import { Card, MemBreakdownBar } from './Card'
 import type { SparkPoint } from './Sparkline'
 import {
   IconAne, IconBattery, IconCpu, IconDisk, IconFan, IconGpu, IconMem, IconNet, IconPower, IconTemp,
@@ -28,6 +32,14 @@ const FRAME_SERIES: Record<string, (f: Frame) => number | null> = {
   'cpu.package_w': (f) => f.cpu.package_w,
   'cpu.p_residency': (f) => f.cpu.p_residency,
   'cpu.e_residency': (f) => f.cpu.e_residency,
+  'cpu.load1': (f) => f.cpu.load?.[0] ?? null,
+  'cpu.load5': (f) => f.cpu.load?.[1] ?? null,
+  'cpu.load15': (f) => f.cpu.load?.[2] ?? null,
+  'cpu.freq_p_mhz': (f) => f.cpu.freq_p_mhz ?? null,
+  'cpu.freq_e_mhz': (f) => f.cpu.freq_e_mhz ?? null,
+  'cpu.throttled': (f) => (f.cpu.throttled ? 1 : 0),
+  'cpu.proc_count': (f) => f.cpu.proc_count ?? null,
+  'cpu.thread_count': (f) => f.cpu.thread_count ?? null,
   'gpu.util': (f) => f.gpu.util,
   'gpu.power_w': (f) => f.gpu.power_w,
   'gpu.temp_c': (f) => f.gpu.temp_c,
@@ -35,12 +47,28 @@ const FRAME_SERIES: Record<string, (f: Frame) => number | null> = {
   'mem.used_gb': (f) => f.mem.used_gb,
   'mem.pressure': (f) => (f.mem.pressure === 'critical' ? 2 : f.mem.pressure === 'warn' ? 1 : 0),
   'mem.swap_gb': (f) => f.mem.swap_gb,
+  'mem.app_gb': (f) => f.mem.app_gb ?? null,
+  'mem.wired_gb': (f) => f.mem.wired_gb ?? null,
+  'mem.compressed_gb': (f) => f.mem.compressed_gb ?? null,
+  'mem.cache_gb': (f) => f.mem.cache_gb ?? null,
+  'mem.purgeable_gb': (f) => f.mem.purgeable_gb ?? null,
+  'mem.pagein_ps': (f) => f.mem.pagein_ps ?? null,
+  'mem.pageout_ps': (f) => f.mem.pageout_ps ?? null,
   'disk.read_mbs': (f) => f.disk.read_mbs,
   'disk.write_mbs': (f) => f.disk.write_mbs,
+  'disk.d0_read_mbs': (f) => f.disk.devices?.[0]?.read_mbs ?? null,
+  'disk.d0_write_mbs': (f) => f.disk.devices?.[0]?.write_mbs ?? null,
+  'disk.d1_read_mbs': (f) => f.disk.devices?.[1]?.read_mbs ?? null,
+  'disk.d1_write_mbs': (f) => f.disk.devices?.[1]?.write_mbs ?? null,
   'net.rx_mbs': (f) => netSum(f, 'rx_mbs'),
   'net.tx_mbs': (f) => netSum(f, 'tx_mbs'),
   'batt.pct': (f) => f.battery?.pct ?? null,
+  'batt.health_pct': (f) => f.battery?.health_pct ?? null,
+  'batt.rate_w': (f) => f.battery?.rate_w ?? null,
   'fan.rpm': (f) => f.fans[0]?.rpm ?? null,
+  'ssd.temp_c': (f) => (f.ssds ?? []).reduce((m: number | null, s) => (s.temp_c != null ? (m == null ? s.temp_c : Math.max(m, s.temp_c)) : m), null),
+  'ssd.pct_used': (f) => (f.ssds ?? []).reduce((m: number | null, s) => (s.pct_used != null ? (m == null ? s.pct_used : Math.max(m, s.pct_used)) : m), null),
+  'thermal': (f) => (f.thermal === 'critical' ? 3 : f.thermal === 'serious' ? 2 : f.thermal === 'fair' ? 1 : 0),
 }
 
 function framesToPoints(frames: Frame[], name: string): SparkPoint[] {
@@ -68,6 +96,7 @@ const fmtPct = (v: number) => `${(v * 100).toFixed(0)}%`
 const fmtGb = (v: number) => `${v.toFixed(1)} GB`
 const fmtW = (v: number) => `${v.toFixed(1)} W`
 const fmtC = (v: number) => `${v.toFixed(1)} °C`
+const fmtMhz = (v: number) => `${(v / 1000).toFixed(2)} GHz`
 // 速率动态单位：>=1000 MB/s → GB/s，>=1 → MB/s，<1 → KB/s（磁盘/网络共用）
 const fmtRate = (v: number) => {
   if (v >= 1000) return `${(v / 1000).toFixed(2)} GB/s`
@@ -83,10 +112,15 @@ const rateParts = (v: number): { v: string; u: string } => {
 }
 const fmtRpm = (v: number) => `${v.toFixed(0)} rpm`
 
+const THERMAL_LABEL: Record<string, string> = { nominal: '正常', fair: '偏高', serious: '严重', critical: '危急' }
+
+// 默认卡序（R2.1 功能 #2：config.card_order 覆盖，hidden_cards 隐藏）
+const DEFAULT_ORDER = ['cpu', 'mem', 'gpu', 'temp', 'power', 'ane', 'disk', 'net', 'battery', 'fan', 'ssd', 'capacity', 'proc']
+
 // ---- 组件 ----
 
 export function Monitor() {
-  const { frames, snapshot, timeMode, config, setExpanded } = useStore()
+  const { frames, snapshot, timeMode, config, setExpanded, setConfig } = useStore()
   const isLive = timeMode.kind === 'live'
   const range = currentRange(timeMode)
 
@@ -106,7 +140,7 @@ export function Monitor() {
     return () => { cancelled = true; clearInterval(iv) }
   }, [isLive, range?.from, range?.to])
 
-  // live：每帧刷新（frames 变化触发重渲染）；hist 模式 15s 轮询
+  // live：每帧刷新（frames 变化触发重渲染）；hist 模式 3s 轮询
   const points = useMemo(() => {
     const out: Record<string, SparkPoint[]> = {}
     for (const name of Object.keys(FRAME_SERIES)) {
@@ -121,7 +155,7 @@ export function Monitor() {
     // 大数字一律优先最新 WS 帧（1Hz）——WS 与 timeMode 无关，hist 模式下帧照样在推，
     // 所以非 Live 模式的大数字也能秒级刷新（之前 hist 读历史末点 + stale snapshot → 冻住）。
     const f = frames[frames.length - 1]
-    if (f && Date.now() - f.ts_ms <= 3000) return FRAME_SERIES[name](f)
+    if (f && Date.now() - f.ts_ms <= 3000 && FRAME_SERIES[name]) return FRAME_SERIES[name](f)
     // 帧停更 >3s：hist 模式回退历史末点；live 模式返回 null（由 lv 的 curVal=snapshot 兜底）
     if (!isLive) {
       const rows = hist?.[name]
@@ -134,6 +168,8 @@ export function Monitor() {
   const cur = snap ? {
     cpu: snap.cpu, gpu: snap.gpu, ane: snap.ane, mem: snap.mem,
     disk: snap.disk, net: snap.net, battery: snap.battery, fans: snap.fans, temps: snap.temps,
+    ssds: snap.ssds ?? [], processes: snap.processes ?? [], wifi: snap.wifi ?? null,
+    thermal: snap.thermal ?? 'nominal', tcp: snap.tcp_established ?? 0,
   } : null
 
   // 大数字一律优先 frameVal：live = 最新 WS 帧（1Hz 当前值）；hist = 所选窗口历史末点
@@ -147,10 +183,17 @@ export function Monitor() {
   const pkgW = lv(latest('cpu.package_w'), cur?.cpu.package_w, null)
   const pRes = lv(latest('cpu.p_residency'), cur?.cpu.p_residency, 0)
   const eRes = lv(latest('cpu.e_residency'), cur?.cpu.e_residency, 0)
+  const load1 = lv(latest('cpu.load1'), cur?.cpu.load?.[0], null)
+  const freqP = lv(latest('cpu.freq_p_mhz'), cur?.cpu.freq_p_mhz, null)
+  const freqE = lv(latest('cpu.freq_e_mhz'), cur?.cpu.freq_e_mhz, null)
+  const throttled = cur?.cpu.throttled ?? false
+  const procCount = cur?.cpu.proc_count ?? 0
+  const threadCount = cur?.cpu.thread_count ?? 0
   const memUsed = lv(latest('mem.used_gb'), cur?.mem.used_gb, 0)
   const memTotal = cur?.mem.total_gb ?? 0
   const pressure = cur?.mem.pressure ?? 'normal'
   const swap = lv(latest('mem.swap_gb'), cur?.mem.swap_gb, 0)
+  const gpuUtil = lv(latest('gpu.util'), cur?.gpu.util, null)
   const gpuPower = lv(latest('gpu.power_w'), cur?.gpu.power_w, null)
   const gpuTemp = lv(latest('gpu.temp_c'), cur?.gpu.temp_c, null)
   const anePower = lv(latest('ane.power_w'), cur?.ane.power_w, null)
@@ -159,12 +202,24 @@ export function Monitor() {
   const netRx = lv(latest('net.rx_mbs'), cur ? Object.values(cur.net).reduce((s, i) => s + i.rx_mbs, 0) : null, 0)
   const netTx = lv(latest('net.tx_mbs'), cur ? Object.values(cur.net).reduce((s, i) => s + i.tx_mbs, 0) : null, 0)
   const batt = cur?.battery ?? null
-  const fan = cur?.fans[0] ?? null
+  const fans = cur?.fans ?? []
+  const fan = fans[0] ?? null
+  const ssds = cur?.ssds ?? []
+  const ssdTemp = ssds.reduce((m: number | null, s) => (s.temp_c != null ? (m == null ? s.temp_c : Math.max(m, s.temp_c)) : m), null)
+  const ssd0 = ssds[0] ?? null
+  const thermal = cur?.thermal ?? 'nominal'
+  const processes = cur?.processes ?? []
+  const topProc = processes[0] ?? null
+  const wifi = cur?.wifi ?? null
+  const tcp = cur?.tcp ?? 0
+  const storageTotal = snap?.device.storage_total_gb ?? 0
+  const storageFree = snap?.device.storage_free_gb ?? 0
 
   const tempAlert = cpuTemp != null && th != null && cpuTemp >= th.temp_c
   const pkgTotal = (pkgW ?? 0) + (gpuPower ?? 0) + (anePower ?? 0)
   const powerAlert = th != null && pkgTotal >= th.package_w
   const pressAlert = pressure === 'critical'
+  const ssdAlert = ssds.some((s) => (s.pct_used ?? 0) >= 90 || (s.critical_warning ?? 0) !== 0 || (s.media_errors ?? 0) > 0 || (s.temp_c ?? 0) >= 80)
 
   const subStats = (name: string, fmt: (v: number) => string) => {
     const s = stats(points[name] ?? [])
@@ -176,108 +231,280 @@ export function Monitor() {
   // 历史模式：x 轴按选中窗口缩放，数据不足处留空（live 模式用 ring buffer 自身范围）
   const xDomain: [number, number] | undefined = isLive || !range ? undefined : [range.from, range.to]
 
+  // ---- 卡片排序/隐藏（R2.1 功能 #2）----
+  const hidden = new Set(config?.hidden_cards ?? [])
+  const ordered = useMemo(() => {
+    const cfgOrder = (config?.card_order ?? []).filter((id) => DEFAULT_ORDER.includes(id))
+    const rest = DEFAULT_ORDER.filter((id) => !cfgOrder.includes(id))
+    return [...cfgOrder, ...rest]
+  }, [config?.card_order])
+  const visible = ordered.filter((id) => !hidden.has(id))
+
+  const patchCards = (next: { hidden_cards?: string[]; card_order?: string[] }) => {
+    api.setConfig(next).then(setConfig).catch(() => {})
+  }
+  const menuFor = (id: string) => {
+    const idx = visible.indexOf(id)
+    return {
+      hide: () => patchCards({ hidden_cards: [...hidden, id] }),
+      up: idx > 0 ? () => {
+        const v = [...visible]
+        ;[v[idx - 1], v[idx]] = [v[idx], v[idx - 1]]
+        patchCards({ card_order: v })
+      } : () => {},
+      down: idx < visible.length - 1 ? () => {
+        const v = [...visible]
+        ;[v[idx + 1], v[idx]] = [v[idx], v[idx + 1]]
+        patchCards({ card_order: v })
+      } : () => {},
+      canUp: idx > 0,
+      canDown: idx < visible.length - 1,
+    }
+  }
+
+  // 逐核常驻热力行（R2.3 #16）：最新帧 per_core
+  const lastFrame = frames[frames.length - 1]
+  const perCore = lastFrame?.cpu.per_core ?? cur?.cpu.per_core ?? []
+
+  const CARDS: Record<string, ReactNode> = {
+    cpu: (
+      <Card
+        key="cpu" id="cpu" big title="CPU" icon={<IconCpu />}
+        value={(cpuUtil * 100).toFixed(0)} unit="%"
+        sub={
+          <>
+            P 集群 {(pRes * 100).toFixed(0)}% · E 集群 {(eRes * 100).toFixed(0)}%
+            {pkgW != null && <> · package {pkgW.toFixed(1)} W</>}
+            {cpuTemp != null && <> · {cpuTemp.toFixed(0)} °C</>}
+            {load1 != null && <> · load {load1.toFixed(1)}</>}
+            {freqP != null && freqE != null && <> · P {fmtMhz(freqP)} / E {fmtMhz(freqE)}</>}
+            {procCount > 0 && <> · {procCount} 进程 / {threadCount} 线程</>}
+            {throttled && <span className="warn"> · 降频中</span>}
+          </>
+        }
+        points={points['cpu.util']} color={GREEN} formatValue={fmtPct}
+        xDomain={xDomain} onClick={() => open('cpu')} onMenu={menuFor('cpu')}
+      />
+    ),
+    mem: (
+      <Card
+        key="mem" id="mem" big title="统一内存" icon={<IconMem />}
+        value={memUsed.toFixed(1)} unit={`/ ${memTotal.toFixed(0)} GB`}
+        sub={
+          <>
+            压力 <span className={pressure === 'critical' ? 'crit' : pressure === 'warn' ? 'warn' : ''}>{pressure}</span>
+            {' · '}swap {swap.toFixed(1)} GB
+            {cur?.mem.compressed_gb != null && <> · 压缩 {cur.mem.compressed_gb.toFixed(1)} GB</>}
+            {(cur?.mem.pagein_ps ?? 0) > 0 && <> · page-in {cur!.mem.pagein_ps!.toFixed(0)}/s</>}
+            {cur && (
+              <>
+                {' '}
+                <MemBreakdownBar
+                  app={cur.mem.app_gb ?? 0} wired={cur.mem.wired_gb ?? 0}
+                  compressed={cur.mem.compressed_gb ?? 0} cache={cur.mem.cache_gb ?? 0}
+                  total={memTotal}
+                />
+              </>
+            )}
+          </>
+        }
+        points={points['mem.used_gb']} color={GREEN} formatValue={fmtGb}
+        alert={pressAlert}
+        xDomain={xDomain} onClick={() => open('mem')} onMenu={menuFor('mem')}
+      />
+    ),
+    gpu: (
+      <Card
+        key="gpu" id="gpu" title="GPU" icon={<IconGpu />}
+        value={gpuUtil != null ? gpuUtil.toFixed(0) : null} unit="%"
+        sub={
+          gpuPower != null ? <>{gpuPower.toFixed(1)} W{gpuTemp != null && <> · {gpuTemp.toFixed(0)} °C</>}</> : <span>需 powermetrics（sudo）</span>
+        }
+        points={points['gpu.power_w']} color={GREEN} formatValue={fmtW}
+        xDomain={xDomain} onClick={() => open('gpu')} onMenu={menuFor('gpu')}
+      />
+    ),
+    temp: (
+      <Card
+        key="temp" id="temp" title="温度" icon={<IconTemp />}
+        value={cpuTemp != null ? cpuTemp.toFixed(1) : null} unit="°C"
+        sub={
+          <>
+            {gpuTemp != null ? <>GPU(tdev) {gpuTemp.toFixed(1)} °C</> : <span>传感器 {cur?.temps.length ?? 0} 个 (HID)</span>}
+            {thermal !== 'nominal' && <span className={thermal === 'critical' ? 'crit' : 'warn'}> · 热状态 {THERMAL_LABEL[thermal] ?? thermal}</span>}
+          </>
+        }
+        points={points['cpu.temp_c']} color={AMBER} threshold={th?.temp_c ?? null} formatValue={fmtC}
+        alert={tempAlert}
+        xDomain={xDomain} onClick={() => open('temp')} onMenu={menuFor('temp')}
+      />
+    ),
+    power: (
+      <Card
+        key="power" id="power" title="功耗" icon={<IconPower />}
+        value={pkgTotal > 0 ? pkgTotal.toFixed(1) : null} unit="W"
+        sub={
+          pkgTotal > 0
+            ? <>cpu {(pkgW ?? 0).toFixed(1)} · gpu {(gpuPower ?? 0).toFixed(1)}{anePower != null && <> · ane {anePower.toFixed(1)}</>}</>
+            : <button className="link-btn" onClick={async (e) => { e.stopPropagation(); try { await api.powerSudo(true) } catch { /* 弹窗被取消 */ } }}>⚡ 授予 powermetrics 权限</button>
+        }
+        points={points['cpu.package_w']} color={GREEN} threshold={th?.package_w ?? null} formatValue={fmtW}
+        alert={powerAlert}
+        xDomain={xDomain} onClick={() => open('power')} onMenu={menuFor('power')}
+      />
+    ),
+    ane: (
+      <Card
+        key="ane" id="ane" title="ANE" icon={<IconAne />}
+        value={anePower != null ? anePower.toFixed(2) : null} unit="W"
+        sub={anePower != null ? <span>神经网络引擎</span> : null}
+        points={points['ane.power_w']} color={GREEN} formatValue={fmtW}
+        xDomain={xDomain} onClick={() => open('ane')} onMenu={menuFor('ane')}
+      />
+    ),
+    disk: (
+      <Card
+        key="disk" id="disk" title="磁盘" icon={<IconDisk />}
+        value={rateParts(diskR).v} unit={rateParts(diskR).u}
+        sub={
+          <>
+            写 {fmtRate(diskW)}
+            {(cur?.disk.devices ?? []).length > 0 && (
+              <> · {(cur?.disk.devices ?? []).map((d) => `${d.name || '盘'} ↓${fmtRate(d.read_mbs)} ↑${fmtRate(d.write_mbs)}`).join(' · ')}</>
+            )}
+          </>
+        }
+        points={points['disk.read_mbs']} color={BLUE} formatValue={fmtRate}
+        xDomain={xDomain} onClick={() => open('disk')} onMenu={menuFor('disk')}
+      />
+    ),
+    net: (
+      <Card
+        key="net" id="net" title="网络" icon={<IconNet />}
+        value={rateParts(netRx).v} unit={`${rateParts(netRx).u} ↓`}
+        sub={
+          <>
+            ↑ 发送 {fmtRate(netTx)}
+            {Object.keys(cur?.net ?? {}).length > 1 && (
+              <> · {Object.entries(cur!.net).map(([k, i]) => `${k} ↓${fmtRate(i.rx_mbs)} ↑${fmtRate(i.tx_mbs)}`).join(' · ')}</>
+            )}
+            {wifi && <span> · Wi-Fi {wifi.ssid || '(未授权SSID)'} {wifi.rssi != null && `${wifi.rssi} dBm`}{wifi.channel != null && ` ch${wifi.channel}`}{wifi.tx_rate_mbps != null && ` ${wifi.tx_rate_mbps.toFixed(0)} Mbps`}</span>}
+            {tcp > 0 && <span> · TCP {tcp}</span>}
+          </>
+        }
+        points={points['net.rx_mbs']} color={BLUE} formatValue={fmtRate}
+        xDomain={xDomain} onClick={() => open('net')} onMenu={menuFor('net')}
+      />
+    ),
+    battery: (
+      <Card
+        key="battery" id="battery" title="电池" icon={<IconBattery />}
+        value={batt?.pct != null ? (batt.pct * 100).toFixed(0) : null} unit="%"
+        sub={
+          batt
+            ? <>
+                {batt.charging ? '充电中' : '放电'}
+                {batt.rate_w != null && <> · {Math.abs(batt.rate_w).toFixed(1)} W</>}
+                {batt.health_pct != null && <> · 健康 {batt.health_pct.toFixed(0)}%</>}
+                {batt.time_min != null && batt.time_min > 0 && <> · {batt.time_min >= 60 ? `${Math.floor(batt.time_min / 60)}h${batt.time_min % 60}m` : `${batt.time_min}m`}</>}
+                {batt.cycle_count != null && <> · {batt.cycle_count} 循环</>}
+              </>
+            : <span>无电池（台式机？）</span>
+        }
+        points={points['batt.pct']} color={GREEN} formatValue={(v) => `${(v * 100).toFixed(0)}%`}
+        xDomain={xDomain} onClick={() => open('battery')} onMenu={menuFor('battery')}
+      />
+    ),
+    fan: (
+      <Card
+        key="fan" id="fan" title="风扇" icon={<IconFan />}
+        value={fan ? fan.rpm.toFixed(0) : null} unit="rpm"
+        sub={
+          fans.length > 0
+            ? <span>{fans.every((f) => f.rpm === 0) ? '静音' : fans.map((f) => `${f.name} ${f.rpm === 0 ? '停转' : `${f.rpm} rpm`}`).join(' · ')}</span>
+            : null
+        }
+        points={points['fan.rpm']} color={GREEN} formatValue={fmtRpm}
+        xDomain={xDomain} onClick={() => open('fan')} onMenu={menuFor('fan')}
+      />
+    ),
+    ssd: (
+      <Card
+        key="ssd" id="ssd" title="SSD" icon={<IconDisk />}
+        value={ssdTemp != null ? ssdTemp.toFixed(0) : null} unit="°C"
+        sub={
+          ssd0
+            ? <>{ssd0.model} · 健康 {ssd0.pct_used != null ? (100 - ssd0.pct_used).toFixed(0) : '—'}%{ssd0.poh != null && <> · {ssd0.poh.toFixed(0)} h</>}{ssds.length > 1 && <> · {ssds.length} 块</>}</>
+            : <span>{snap?.device.storage_total_gb ? '无 SMART 数据（装 smartmontools）' : '—'}</span>
+        }
+        points={points['ssd.temp_c']} color={GREEN} formatValue={fmtC}
+        alert={ssdAlert}
+        xDomain={xDomain} onClick={() => open('ssd')} onMenu={menuFor('ssd')}
+      />
+    ),
+    capacity: (
+      <Card
+        key="capacity" id="capacity" title="磁盘容量" icon={<IconDisk />}
+        value={storageFree > 0 ? storageFree.toFixed(0) : null} unit="GB 可用"
+        sub={storageTotal > 0 ? <span>共 {storageTotal.toFixed(0)} GB · 已用 {(((storageTotal - storageFree) / storageTotal) * 100).toFixed(0)}%</span> : null}
+        color={BLUE}
+        xDomain={xDomain} onClick={() => open('capacity')} onMenu={menuFor('capacity')}
+      />
+    ),
+    proc: (
+      <Card
+        key="proc" id="proc" title="进程" icon={<IconCpu />}
+        value={procCount > 0 ? String(procCount) : null} unit="个"
+        sub={topProc ? <span>Top: {topProc.name} {topProc.cpu_pct.toFixed(1)}% · {topProc.mem_mb.toFixed(0)} MB</span> : <span>—</span>}
+        points={points['cpu.proc_count']} color={GREEN} formatValue={(v) => v.toFixed(0)}
+        xDomain={xDomain} onClick={() => open('proc')} onMenu={menuFor('proc')}
+      />
+    ),
+  }
+
+  // 自定义序列卡（R2.3 元功能）
+  const customCards = (config?.custom_series ?? []).filter((s) => FRAME_SERIES[s]).map((name) => {
+    const v = latest(name)
+    return (
+      <Card
+        key={`custom-${name}`} id={`custom-${name}`} title={name} icon={<IconCpu />}
+        value={v != null && isFinite(v) ? (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(2)) : null}
+        points={points[name] ?? []} color={BLUE}
+        xDomain={xDomain}
+      />
+    )
+  })
+
   return (
     <div>
       <div className="grid-big">
-        <Card
-          id="cpu" big title="CPU" icon={<IconCpu />}
-          value={(cpuUtil * 100).toFixed(0)} unit="%"
-          sub={
-            <>
-              P 集群 {(pRes * 100).toFixed(0)}% · E 集群 {(eRes * 100).toFixed(0)}%
-              {pkgW != null && <> · package {pkgW.toFixed(1)} W</>}
-              {cpuTemp != null && <> · {cpuTemp.toFixed(0)} °C</>}
-            </>
-          }
-          points={points['cpu.util']} color={GREEN} formatValue={fmtPct}
-          xDomain={xDomain} onClick={() => open('cpu')}
-        />
-        <Card
-          id="mem" big title="统一内存" icon={<IconMem />}
-          value={memUsed.toFixed(1)} unit={`/ ${memTotal.toFixed(0)} GB`}
-          sub={
-            <>
-              压力 <span className={pressure === 'critical' ? 'crit' : pressure === 'warn' ? 'warn' : ''}>{pressure}</span>
-              {' · '}swap {swap.toFixed(1)} GB
-              {cur?.mem.compressed_gb != null && <> · 压缩 {cur.mem.compressed_gb.toFixed(1)} GB</>}
-            </>
-          }
-          points={points['mem.used_gb']} color={GREEN} formatValue={fmtGb}
-          alert={pressAlert}
-          xDomain={xDomain} onClick={() => open('mem')}
-        />
+        {visible.filter((id) => id === 'cpu' || id === 'mem').map((id) => CARDS[id])}
       </div>
 
       <div className="grid-small">
-        <Card
-          id="gpu" title="GPU" icon={<IconGpu />}
-          value={cur?.gpu.util != null ? (cur.gpu.util! * 100).toFixed(0) : null} unit="%"
-          sub={
-            gpuPower != null ? <>{gpuPower.toFixed(1)} W{gpuTemp != null && <> · {gpuTemp.toFixed(0)} °C</>}</> : null
-          }
-          points={points['gpu.power_w']} color={GREEN} formatValue={fmtW}
-          xDomain={xDomain} onClick={() => open('gpu')}
-        />
-        <Card
-          id="temp" title="温度" icon={<IconTemp />}
-          value={cpuTemp != null ? cpuTemp.toFixed(1) : null} unit="°C"
-          sub={gpuTemp != null ? <>GPU(tdev) {gpuTemp.toFixed(1)} °C</> : <span>传感器 {cur?.temps.length ?? 0} 个 (HID)</span>}
-          points={points['cpu.temp_c']} color={AMBER} threshold={th?.temp_c ?? null} formatValue={fmtC}
-          alert={tempAlert}
-          xDomain={xDomain} onClick={() => open('temp')}
-        />
-        <Card
-          id="power" title="功耗" icon={<IconPower />}
-          value={pkgTotal > 0 ? pkgTotal.toFixed(1) : null} unit="W"
-          sub={
-            pkgTotal > 0
-              ? <>cpu {(pkgW ?? 0).toFixed(1)} · gpu {(gpuPower ?? 0).toFixed(1)}{anePower != null && <> · ane {anePower.toFixed(1)}</>}</>
-              : <button className="link-btn" onClick={async (e) => { e.stopPropagation(); try { await api.powerSudo(true) } catch { /* 弹窗被取消 */ } }}>⚡ 授予 powermetrics 权限</button>
-          }
-          points={points['cpu.package_w']} color={GREEN} threshold={th?.package_w ?? null} formatValue={fmtW}
-          alert={powerAlert}
-          xDomain={xDomain} onClick={() => open('power')}
-        />
-        <Card
-          id="ane" title="ANE" icon={<IconAne />}
-          value={anePower != null ? anePower.toFixed(2) : null} unit="W"
-          sub={anePower != null ? <span>神经网络引擎</span> : null}
-          points={points['ane.power_w']} color={GREEN} formatValue={fmtW}
-          xDomain={xDomain} onClick={() => open('ane')}
-        />
-        <Card
-          id="disk" title="磁盘" icon={<IconDisk />}
-          value={rateParts(diskR).v} unit={rateParts(diskR).u}
-          sub={subStats('disk.read_mbs', fmtRate) ?? <>写 {fmtRate(diskW)}</>}
-          points={points['disk.read_mbs']} color={BLUE} formatValue={fmtRate}
-          xDomain={xDomain} onClick={() => open('disk')}
-        />
-        <Card
-          id="net" title="网络" icon={<IconNet />}
-          value={rateParts(netRx).v} unit={`${rateParts(netRx).u} ↓`}
-          sub={<>↑ 发送 {fmtRate(netTx)}{isLive ? '' : ' · '}{subStats('net.rx_mbs', fmtRate) ?? ''}</>}
-          points={points['net.rx_mbs']} color={BLUE} formatValue={fmtRate}
-          xDomain={xDomain} onClick={() => open('net')}
-        />
-        <Card
-          id="battery" title="电池" icon={<IconBattery />}
-          value={batt?.pct != null ? (batt.pct * 100).toFixed(0) : null} unit="%"
-          sub={
-            batt
-              ? <>{batt.charging ? '充电中' : '放电'}{batt.cycle_count != null && <> · {batt.cycle_count} 循环</>}{batt.temperature_c != null && <> · {batt.temperature_c.toFixed(0)} °C</>}</>
-              : <span>无电池（台式机？）</span>
-          }
-          points={points['batt.pct']} color={GREEN} formatValue={(v) => `${(v * 100).toFixed(0)}%`}
-          xDomain={xDomain} onClick={() => open('battery')}
-        />
-        <Card
-          id="fan" title="风扇" icon={<IconFan />}
-          value={fan ? fan.rpm.toFixed(0) : null} unit="rpm"
-          sub={fan ? (fan.rpm === 0 ? <span>静音</span> : <span>{fan.name}</span>) : null}
-          points={points['fan.rpm']} color={GREEN} formatValue={fmtRpm}
-          xDomain={xDomain} onClick={() => open('fan')}
-        />
+        {visible.filter((id) => id !== 'cpu' && id !== 'mem').map((id) => CARDS[id])}
+        {customCards}
       </div>
+
+      {/* 常驻逐核热力行（R2.3 #16） */}
+      {perCore.length > 0 && (
+        <div className="core-strip" title="逐核利用率（E 核在前）">
+          {perCore.map((u, i) => (
+            <span
+              key={i}
+              className="core-cell"
+              style={{ background: `color-mix(in srgb, var(--green) ${Math.min(100, u * 100)}%, var(--bg2))` }}
+            />
+          ))}
+        </div>
+      )}
+
+      {hidden.size > 0 && (
+        <div className="hint" style={{ marginTop: 8 }}>
+          {hidden.size} 张卡已隐藏 ·{' '}
+          <button className="link-btn" onClick={() => patchCards({ hidden_cards: [] })}>全部恢复</button>
+        </div>
+      )}
     </div>
   )
 }

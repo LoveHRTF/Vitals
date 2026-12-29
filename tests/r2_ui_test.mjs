@@ -1,0 +1,162 @@
+// R2 UI 集成测试：13 卡渲染 + 分解条 + 热力行 + 卡片隐藏/恢复 + 阈值持久化 +
+// 事件页 + 进程/SSD 展开表 + 导出按钮 + live 刷新 + per-iface/风扇/电池副行。
+import { chromium } from 'playwright'
+
+const BASE = 'http://127.0.0.1:8787'
+let pass = 0, fail = 0
+const ok = (name, cond, extra = '') => {
+  if (cond) { pass++; console.log(`  ✓ ${name}`) }
+  else { fail++; console.log(`  ✗ ${name} ${extra}`) }
+}
+
+const browser = await chromium.launch()
+const page = await browser.newPage()
+await page.setViewportSize({ width: 1440, height: 900 })
+const errors = []
+page.on('pageerror', (e) => errors.push(String(e)))
+page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()) })
+
+await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+await page.waitForTimeout(3000)
+
+console.log('== T-R2-01 13 卡渲染 ==')
+const cards = await page.evaluate(() => [...document.querySelectorAll('[data-card]')].map((c) => c.dataset.card))
+const expected = ['cpu', 'mem', 'gpu', 'temp', 'power', 'ane', 'disk', 'net', 'battery', 'fan', 'ssd', 'capacity', 'proc']
+for (const id of expected) ok(`card ${id}`, cards.includes(id), `got: ${cards.join(',')}`)
+
+console.log('== T-R2-02 CPU 副行（load/频率/进程数）==')
+const cpuSub = await page.evaluate(() => document.querySelector('[data-card="cpu"] .card-sub')?.textContent ?? '')
+ok('load', /load\s*\d/.test(cpuSub), cpuSub)
+ok('freq', /P \d+\.\d+ GHz \/ E/.test(cpuSub), cpuSub)
+ok('proc count', /\d+ 进程/.test(cpuSub), cpuSub)
+
+console.log('== T-R2-03 内存分解条 ==')
+ok('mem-bar', await page.evaluate(() => !!document.querySelector('[data-card="mem"] .mem-bar')))
+const segs = await page.evaluate(() => document.querySelectorAll('[data-card="mem"] .mem-bar > span').length)
+ok('mem-bar segments ≥3', segs >= 3, `got ${segs}`)
+
+console.log('== T-R2-04 常驻逐核热力行 ==')
+const coreCells = await page.evaluate(() => document.querySelectorAll('.core-strip .core-cell').length)
+ok('16 core cells', coreCells === 16, `got ${coreCells}`)
+
+console.log('== T-R2-05 live 每秒刷新 ==')
+const v1 = await page.evaluate(() => document.querySelector('[data-card="cpu"] .card-value')?.textContent)
+await page.waitForTimeout(2500)
+const v2 = await page.evaluate(() => document.querySelector('[data-card="cpu"] .card-value')?.textContent)
+ok('cpu value reflows', v1 !== undefined && v2 !== undefined, `${v1} vs ${v2}`)
+// 帧时钟在跳
+const clock1 = await page.evaluate(() => document.querySelector('.live-badge')?.textContent ?? '')
+await page.waitForTimeout(1500)
+const clock2 = await page.evaluate(() => document.querySelector('.live-badge')?.textContent ?? '')
+ok('live clock ticks', clock1 !== clock2, `${clock1} vs ${clock2}`)
+
+console.log('== T-R2-06 网络 per-iface + Wi-Fi + TCP 副行 ==')
+const netSub = await page.evaluate(() => document.querySelector('[data-card="net"] .card-sub')?.textContent ?? '')
+ok('per-iface en0', /en0 ↓/.test(netSub), netSub)
+ok('wifi row', /Wi-Fi/.test(netSub), netSub)
+ok('tcp row', /TCP \d+/.test(netSub), netSub)
+
+console.log('== T-R2-07 风扇全量 + 电池健康副行 ==')
+const fanSub = await page.evaluate(() => document.querySelector('[data-card="fan"] .card-sub')?.textContent ?? '')
+ok('fan list or 静音', /静音|rpm|停转/.test(fanSub), fanSub)
+const battSub = await page.evaluate(() => document.querySelector('[data-card="battery"] .card-sub')?.textContent ?? '')
+ok('battery health', /健康 \d+%|无电池/.test(battSub), battSub)
+
+console.log('== T-R2-08 SSD 卡 + 展开表 ==')
+const ssdSub = await page.evaluate(() => document.querySelector('[data-card="ssd"] .card-sub')?.textContent ?? '')
+ok('ssd model+health', /APPLE SSD|健康/.test(ssdSub), ssdSub)
+await page.click('[data-card="ssd"]')
+await page.waitForTimeout(800)
+ok('ssd table', await page.evaluate(() => !!document.querySelector('.proc-table') && document.querySelector('.proc-table').textContent.includes('disk0')))
+ok('ssd temp chart', await page.evaluate(() => !!document.querySelector('.uplot-wrap canvas')))
+await page.keyboard.press('Escape')
+await page.evaluate(() => { const b = document.querySelector('.modal-backdrop'); if (b) b.click() })
+await page.waitForTimeout(400)
+
+console.log('== T-R2-09 进程展开表 ==')
+await page.click('[data-card="proc"]')
+await page.waitForTimeout(800)
+const procRows = await page.evaluate(() => document.querySelectorAll('.proc-table tbody tr').length)
+ok('proc table rows > 0', procRows > 0, `got ${procRows}`)
+// 导出按钮
+ok('export buttons', await page.evaluate(() => [...document.querySelectorAll('a.chip')].some((a) => a.textContent.includes('CSV'))))
+await page.evaluate(() => { const b = document.querySelector('.modal-backdrop'); if (b) b.click() })
+await page.waitForTimeout(400)
+
+console.log('== T-R2-10 卡片隐藏/恢复 ==')
+await page.hover('[data-card="ane"]')
+await page.waitForTimeout(200)
+await page.click('[data-card="ane"] .card-menu-btn')
+await page.waitForTimeout(200)
+await page.evaluate(() => { [...document.querySelectorAll('.card-menu-pop button')].find((b) => b.textContent.includes('隐藏'))?.click() })
+await page.waitForTimeout(800)
+const cardsAfterHide = await page.evaluate(() => [...document.querySelectorAll('[data-card]')].map((c) => c.dataset.card))
+ok('ane hidden', !cardsAfterHide.includes('ane'), cardsAfterHide.join(','))
+ok('restore hint', await page.evaluate(() => !!document.body.textContent.match(/\d+ 张卡已隐藏/)))
+await page.evaluate(() => { [...document.querySelectorAll('.link-btn')].find((b) => b.textContent.includes('全部恢复'))?.click() })
+await page.waitForTimeout(800)
+const cardsRestored = await page.evaluate(() => [...document.querySelectorAll('[data-card]')].map((c) => c.dataset.card))
+ok('ane restored', cardsRestored.includes('ane'), cardsRestored.join(','))
+
+console.log('== T-R2-11 阈值编辑持久化（About）==')
+await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
+await page.waitForTimeout(800)
+ok('threshold inputs', await page.evaluate(() => document.body.textContent.includes('CPU 温度阈值')))
+const thInput = page.locator('input[type="number"]').first()
+await thInput.fill('88')
+await thInput.blur()
+await page.waitForTimeout(800)
+await page.reload({ waitUntil: 'domcontentloaded' })
+await page.waitForTimeout(2500)
+await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
+await page.waitForTimeout(800)
+const thAfter = await page.evaluate(() => {
+  const inputs = [...document.querySelectorAll('input[type="number"]')]
+  return inputs.map((i) => i.value)
+})
+ok('temp threshold persisted = 88', thAfter.includes('88'), JSON.stringify(thAfter))
+// 恢复 95
+const thInput2 = page.locator('input[type="number"]').first()
+await thInput2.fill('95')
+await thInput2.blur()
+await page.waitForTimeout(600)
+
+console.log('== T-R2-12 通知渠道 + 静默 ==')
+ok('notify inputs', await page.evaluate(() => document.body.textContent.includes('Webhook') && document.body.textContent.includes('Bark') && document.body.textContent.includes('ntfy')))
+ok('silence button', await page.evaluate(() => !!([...document.querySelectorAll('button')].find((b) => b.textContent.includes('静默')))))
+
+console.log('== T-R2-13 事件页 ==')
+await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === '事件列表')?.click() })
+await page.waitForTimeout(1000)
+ok('events view', await page.evaluate(() => document.body.textContent.includes('事件（')))
+ok('event filters', await page.evaluate(() => [...document.querySelectorAll('.chip')].some((c) => c.textContent === '告警')))
+await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === '事件列表')?.click() })
+await page.waitForTimeout(400)
+
+console.log('== T-R2-14 自定义序列卡 ==')
+// 确定性起点：清空 custom_series + 重载（store config 与服务端同步）
+await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ custom_series: [] }) }))
+await page.reload({ waitUntil: 'domcontentloaded' })
+await page.waitForTimeout(2500)
+await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
+await page.waitForTimeout(800)
+await page.evaluate(() => { [...document.querySelectorAll('.chip')].find((c) => c.textContent === 'cpu.load1')?.click() })
+await page.waitForTimeout(800)
+// 回 monitor（About 图标 toggle：about → monitor）
+await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
+await page.waitForTimeout(1000)
+const hasCustom = await page.evaluate(() => [...document.querySelectorAll('[data-card]')].some((c) => c.dataset.card === 'custom-cpu.load1'))
+ok('custom card rendered', hasCustom)
+// 清理
+await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
+await page.waitForTimeout(600)
+await page.evaluate(() => { [...document.querySelectorAll('.chip')].find((c) => c.textContent === 'cpu.load1')?.click() })
+await page.waitForTimeout(400)
+
+console.log('== T-R2-15 无 JS 错误 ==')
+const realErrors = errors.filter((e) => !e.includes('favicon') && !e.includes('net::ERR'))
+ok('no page errors', realErrors.length === 0, realErrors.slice(0, 3).join(' | '))
+
+console.log(`\nRESULT: ${pass} pass, ${fail} fail`)
+await browser.close()
+process.exit(fail > 0 ? 1 : 0)

@@ -42,6 +42,9 @@ function fmtMbs(v: number) {
 }
 function fmtRpm(v: number) { return `${v.toFixed(0)} rpm` }
 function fmtLvl(v: number) { return ['normal', 'warn', 'critical'][Math.round(v)] ?? String(v) }
+function fmtThermal(v: number) { return ['nominal', 'fair', 'serious', 'critical'][Math.round(v)] ?? String(v) }
+function fmtMhz(v: number) { return `${(v / 1000).toFixed(2)} GHz` }
+function fmtLoad(v: number) { return v.toFixed(2) }
 
 const CARD_CHARTS: Record<string, ChartBlock[]> = {
   cpu: [
@@ -54,12 +57,31 @@ const CARD_CHARTS: Record<string, ChartBlock[]> = {
       { name: 'cpu.p_residency', label: 'P 集群', color: GREEN, unit: '%', fmt: fmtPct },
       { name: 'cpu.e_residency', label: 'E 集群', color: BLUE, unit: '%', fmt: fmtPct },
     ], height: 160 },
+    { title: '负载平均（getloadavg）', series: [
+      { name: 'cpu.load1', label: '1min', color: GREEN, unit: '', fmt: fmtLoad },
+      { name: 'cpu.load5', label: '5min', color: AMBER, unit: '', fmt: fmtLoad },
+      { name: 'cpu.load15', label: '15min', color: BLUE, unit: '', fmt: fmtLoad },
+    ], height: 160 },
+    { title: '集群频率（powermetrics，需 sudo）', series: [
+      { name: 'cpu.freq_p_mhz', label: 'P 集群', color: GREEN, unit: 'GHz', fmt: fmtMhz },
+      { name: 'cpu.freq_e_mhz', label: 'E 集群', color: BLUE, unit: 'GHz', fmt: fmtMhz },
+    ], height: 160 },
   ],
   mem: [
     { title: '内存', series: [
       { name: 'mem.used_gb', label: 'used', color: GREEN, unit: 'GB', fmt: fmtGb },
       { name: 'mem.swap_gb', label: 'swap', color: BLUE, unit: 'GB', fmt: fmtGb },
     ], height: 180 },
+    { title: '内存分解（GB）', series: [
+      { name: 'mem.app_gb', label: 'App', color: GREEN, unit: 'GB', fmt: fmtGb },
+      { name: 'mem.wired_gb', label: 'Wired', color: BLUE, unit: 'GB', fmt: fmtGb },
+      { name: 'mem.compressed_gb', label: '压缩', color: AMBER, unit: 'GB', fmt: fmtGb },
+      { name: 'mem.cache_gb', label: '缓存', color: '#8b5cf6', unit: 'GB', fmt: fmtGb },
+    ], height: 180 },
+    { title: '换页速率（页/秒）', series: [
+      { name: 'mem.pagein_ps', label: 'page-in', color: BLUE, unit: '/s', fmt: (v) => v.toFixed(0) },
+      { name: 'mem.pageout_ps', label: 'page-out', color: AMBER, unit: '/s', fmt: (v) => v.toFixed(0) },
+    ], height: 140 },
     { title: '内存压力（0 normal / 1 warn / 2 critical）', series: [
       { name: 'mem.pressure', label: 'pressure', color: AMBER, unit: '', fmt: fmtLvl },
     ], height: 120 },
@@ -69,6 +91,9 @@ const CARD_CHARTS: Record<string, ChartBlock[]> = {
       { name: 'cpu.temp_c', label: 'CPU', color: AMBER, unit: '°C', fmt: fmtC },
       { name: 'gpu.temp_c', label: 'GPU', color: BLUE, unit: '°C', fmt: fmtC },
     ], height: 220, threshold: 95 },
+    { title: '热状态（NSProcessInfo.thermalState）', series: [
+      { name: 'thermal', label: 'thermal', color: AMBER, unit: '', fmt: fmtThermal },
+    ], height: 120 },
   ],
   power: [
     { title: '功耗（powermetrics，需 sudo）', series: [
@@ -78,8 +103,9 @@ const CARD_CHARTS: Record<string, ChartBlock[]> = {
     ], height: 220, threshold: 150 },
   ],
   gpu: [
-    { title: 'GPU 功耗', series: [
+    { title: 'GPU 功耗 / 利用率（powermetrics）', series: [
       { name: 'gpu.power_w', label: 'GPU power', color: GREEN, unit: 'W', fmt: fmtW },
+      { name: 'gpu.util', label: 'GPU 利用率', color: BLUE, unit: '%', fmt: fmtPct },
       { name: 'gpu.temp_c', label: 'GPU temp (tdev)', color: AMBER, unit: '°C', fmt: fmtC },
     ], height: 220 },
   ],
@@ -89,13 +115,19 @@ const CARD_CHARTS: Record<string, ChartBlock[]> = {
     ], height: 180 },
   ],
   disk: [
-    { title: '磁盘 IO', series: [
+    { title: '磁盘 IO（聚合）', series: [
       { name: 'disk.read_mbs', label: '读', color: BLUE, unit: 'MB/s', fmt: fmtMbs },
       { name: 'disk.write_mbs', label: '写', color: GREEN, unit: 'MB/s', fmt: fmtMbs },
     ], height: 200 },
+    { title: '逐盘 IO（disk0 = 内置 NVMe；disk1 = 第二块/外置）', series: [
+      { name: 'disk.d0_read_mbs', label: 'disk0 读', color: BLUE, unit: 'MB/s', fmt: fmtMbs },
+      { name: 'disk.d0_write_mbs', label: 'disk0 写', color: GREEN, unit: 'MB/s', fmt: fmtMbs },
+      { name: 'disk.d1_read_mbs', label: 'disk1 读', color: AMBER, unit: 'MB/s', fmt: fmtMbs },
+      { name: 'disk.d1_write_mbs', label: 'disk1 写', color: '#8b5cf6', unit: 'MB/s', fmt: fmtMbs },
+    ], height: 200 },
   ],
   net: [
-    { title: '网络（全接口合计）', series: [
+    { title: '网络（全接口合计；逐接口分解见主界面卡片副行）', series: [
       { name: 'net.rx_mbs', label: '↓ 收', color: BLUE, unit: 'MB/s', fmt: fmtMbs },
       { name: 'net.tx_mbs', label: '↑ 发', color: GREEN, unit: 'MB/s', fmt: fmtMbs },
     ], height: 200 },
@@ -105,17 +137,27 @@ const CARD_CHARTS: Record<string, ChartBlock[]> = {
       { name: 'batt.pct', label: '电量', color: GREEN, unit: '%', fmt: (v) => `${(v * 100).toFixed(1)}%` },
       { name: 'batt.charging', label: '充电 (1/0)', color: BLUE, unit: '', fmt: (v) => (v >= 0.5 ? '充电' : '放电') },
     ], height: 200 },
+    { title: '健康 / 充放电速率', series: [
+      { name: 'batt.health_pct', label: '健康 %', color: GREEN, unit: '%', fmt: (v) => v.toFixed(0) },
+      { name: 'batt.rate_w', label: '速率 W', color: AMBER, unit: 'W', fmt: (v) => v.toFixed(1) },
+    ], height: 160 },
   ],
   fan: [
     { title: '风扇', series: [
       { name: 'fan.rpm', label: 'RPM', color: GREEN, unit: 'rpm', fmt: fmtRpm },
     ], height: 180 },
   ],
+  ssd: [
+    { title: 'SSD 温度（最热盘）', series: [
+      { name: 'ssd.temp_c', label: '温度', color: AMBER, unit: '°C', fmt: fmtC },
+    ], height: 160 },
+  ],
 }
 
 const CARD_TITLES: Record<string, string> = {
   cpu: 'CPU', mem: '统一内存', gpu: 'GPU', temp: '温度', power: '功耗',
   ane: 'ANE', disk: '磁盘', net: '网络', battery: '电池', fan: '风扇',
+  ssd: 'SSD', capacity: '磁盘容量', proc: '进程',
 }
 
 // ---- uPlot 阈值线/注释插件 ----
@@ -187,7 +229,7 @@ function makePlugins(threshold: number | null, annotations: Annotation[], from: 
 
 // ---- 单块图 ----
 
-function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAddRegion }: {
+function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAddRegion, compare }: {
   block: ChartBlock
   from: number
   to: number
@@ -195,10 +237,12 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
   onZoom: (from: number, to: number) => void
   onAddPoint: (ts: number) => void
   onAddRegion: (from: number, to: number) => void
+  compare?: boolean
 }) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const plotRef = useRef<uPlot | null>(null)
   const [data, setData] = useState<Record<string, [number, number][]>>({})
+  const [prevData, setPrevData] = useState<Record<string, [number, number][]> | null>(null)
   const [width, setWidth] = useState(800)
 
   useEffect(() => {
@@ -210,29 +254,51 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
     return () => ro.disconnect()
   }, [])
 
-  // 拉数据
+  // 拉数据（compare = 叠上一周期同长度窗口，R2.2 追加 D 时间位移对比）
   useEffect(() => {
     let cancelled = false
-    api.history(block.series.map((s) => s.name), from, to)
+    const names = block.series.map((s) => s.name)
+    api.history(names, from, to)
       .then((r) => { if (!cancelled) setData(r.series) })
       .catch(() => {})
+    if (compare) {
+      const span = to - from
+      api.history(names, from - span, to - span)
+        .then((r) => { if (!cancelled) setPrevData(r.series) })
+        .catch(() => { if (!cancelled) setPrevData(null) })
+    } else {
+      setPrevData(null)
+    }
     return () => { cancelled = true }
-  }, [from, to, block.series.map((s) => s.name).join(',')])
+  }, [from, to, block.series.map((s) => s.name).join(','), compare])
 
   // 建图
   useEffect(() => {
     const el = wrapRef.current
     if (!el || block.series.length === 0) return
+    // compare：每个 block 序列追加一条虚线"上一周期"
+    const plotSeries: { key: string; base?: string; label: string; color: string; fmt: (v: number) => string; dash?: number[]; src: Record<string, [number, number][]> }[] = []
+    for (const s of block.series) {
+      plotSeries.push({ key: s.name, label: s.label, color: s.color, fmt: s.fmt, src: data })
+      if (compare && prevData) {
+        plotSeries.push({ key: `${s.name}__prev`, base: s.name, label: `${s.label} 上一周期`, color: s.color, fmt: s.fmt, dash: [5, 4], src: prevData })
+      }
+    }
     const xs: number[][] = [[]]
-    const ys: number[][] = block.series.map(() => [])
-    // 用第一条序列的时间轴；各序列独立对齐到共享轴（uPlot 要求同长或 null 填充）
+    const ys: number[][] = plotSeries.map(() => [])
+    // 用所有序列的时间轴并集；各序列独立对齐到共享轴（uPlot 要求同长或 null 填充）
     const allTs = new Set<number>()
-    for (const s of block.series) for (const [t] of data[s.name] ?? []) allTs.add(t)
+    for (const ps of plotSeries) {
+      const key = ps.base ?? ps.key
+      for (const [t] of ps.src[key] ?? []) allTs.add(t)
+    }
     const tsArr = [...allTs].sort((a, b) => a - b)
     if (tsArr.length === 0) return
     xs[0] = tsArr
-    for (let si = 0; si < block.series.length; si++) {
-      const m = new Map((data[block.series[si].name] ?? []).map(([t, v]) => [t, v]))
+    for (let si = 0; si < plotSeries.length; si++) {
+      const ps = plotSeries[si]
+      const key = ps.base ?? ps.key
+      const m = new Map((ps.src[key] ?? []).map(([t, v]) => [t, v]))
       ys[si] = tsArr.map((t) => (m.has(t) ? m.get(t)! : NaN))
     }
     const uplotData = [xs[0], ...ys]
@@ -244,7 +310,7 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
         cursor: {
           sync: { key: 'vitals-expand' },
           drag: { x: true, y: false, setScale: true },
-          points: { size: 5, fill: (self, seriesIdx) => block.series[seriesIdx - 1]?.color ?? GREEN },
+          points: { size: 5, fill: (self, seriesIdx) => plotSeries[seriesIdx - 1]?.color ?? GREEN },
         },
         scales: {
           // x 轴固定到选中窗口 [from, to]：数据不足时缺失部分留空，而非把现有数据拉伸满宽
@@ -270,14 +336,15 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
         ],
         series: [
           {}, // x
-          ...block.series.map((s, i) => ({
-            label: s.label,
-            stroke: s.color,
-            width: 2,
-            fill: s.color + '1f',
+          ...plotSeries.map((ps) => ({
+            label: ps.label,
+            stroke: ps.color,
+            width: ps.dash ? 1.5 : 2,
+            dash: ps.dash,
+            fill: ps.dash ? undefined : ps.color + '1f',
             spanGaps: true,
             points: { show: false },
-            value: (u3: uPlot, v: number) => (v == null || isNaN(v) ? '—' : s.fmt(v)),
+            value: (u3: uPlot, v: number) => (v == null || isNaN(v) ? '—' : ps.fmt(v)),
           })),
         ],
         legend: { show: false },
@@ -346,7 +413,7 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
       u.destroy()
       plotRef.current = null
     }
-  }, [data, width, block, from, to, annotations])
+  }, [data, prevData, width, block, from, to, annotations, compare])
 
   // legend min/max/mean（Grafana legend calculations）
   const legends = block.series.map((s) => {
@@ -380,9 +447,11 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
 // ---- 展开模态 ----
 
 export function ExpandedView() {
-  const { expanded, setExpanded, timeMode, setTimeMode, annotations, setAnnotations } = useStore()
+  const { expanded, setExpanded, timeMode, setTimeMode, annotations, setAnnotations, snapshot } = useStore()
   // 应用内注释输入（WKWebView/Tauri 里 window.prompt 不可用）
   const [prompt, setPrompt] = useState<{ a: number; b: number | null; text: string } | null>(null)
+  // 时间位移对比（R2.2 追加 D）
+  const [compare, setCompare] = useState(false)
   const range = currentRange(timeMode)
   const now = Math.floor(Date.now() / 1000)
   const from = range?.from ?? now - 3600
@@ -398,6 +467,13 @@ export function ExpandedView() {
   const inRange = useMemo(() => annotations.filter((a) => a.ts >= from - 1 && a.ts <= to + 1), [annotations, from, to])
   if (!expanded) return null
   const blocks = CARD_CHARTS[expanded] ?? []
+  // 导出序列名（R2.3 功能 #4）：本卡全部图序列；无图卡给兜底
+  const exportNames = (() => {
+    const names = blocks.flatMap((b) => b.series.map((s) => s.name))
+    if (expanded === 'proc') return ['cpu.proc_count', 'cpu.util']
+    if (expanded === 'capacity') return ['disk.read_mbs', 'disk.write_mbs']
+    return [...new Set(names)]
+  })()
 
   const onZoom = (f: number, t: number) => {
     const nf = Math.floor(f), nt = Math.floor(t)
@@ -431,12 +507,19 @@ export function ExpandedView() {
         <div className="modal-sub">
           {new Date(from * 1000).toLocaleString()} → {new Date(to * 1000).toLocaleString()}
           {timeMode.kind === 'live' && '（默认 1h，选顶栏预设可切换）'}
+          <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 6 }}>
+            <button className={`chip ${compare ? 'on' : ''}`} onClick={() => setCompare((v) => !v)}>对比上一周期</button>
+            {exportNames.length > 0 && (<>
+              <a className="chip" href={api.exportUrl(exportNames, from, to, 'csv', `vitals-${expanded}.csv`)}>导出 CSV</a>
+              <a className="chip" href={api.exportUrl(exportNames, from, to, 'json', `vitals-${expanded}.json`)}>导出 JSON</a>
+            </>)}
+          </span>
         </div>
         <div className="chart-stack">
           {blocks.map((b, i) => (
             <ChartBlockView
               key={`${expanded}-${i}-${b.title}`}
-              block={b} from={from} to={to} annotations={inRange}
+              block={b} from={from} to={to} annotations={inRange} compare={compare}
               onZoom={onZoom} onAddPoint={onAddPoint} onAddRegion={onAddRegion}
             />
           ))}
@@ -445,6 +528,10 @@ export function ExpandedView() {
         {expanded === 'cpu' && <Heatmap from={from} to={to} />}
         {expanded === 'mem' && <Timeline kind="pressure" from={from} to={to} />}
         {expanded === 'battery' && <Timeline kind="battery" from={from} to={to} />}
+
+        {expanded === 'proc' && <ProcessTable />}
+        {expanded === 'ssd' && <SsdTable />}
+        {expanded === 'capacity' && <CapacityInfo />}
 
         {prompt && (
           <div className="prompt-overlay" onClick={() => setPrompt(null)}>
@@ -482,6 +569,88 @@ export function ExpandedView() {
         )}
         <div className="hint">告警触发/恢复会自动写入注释（垂直线标记）。Cmd+点击图表加点，Cmd+拖拽加区域。</div>
       </div>
+    </div>
+  )
+}
+// ---- R2.2：进程 Top 表 / SSD 逐盘表 / 容量信息 ----
+
+function ProcessTable() {
+  const { snapshot } = useStore()
+  const procs = snapshot?.processes ?? []
+  if (!procs.length) return <div className="hint" style={{ marginTop: 12 }}>暂无进程数据（proc 采集器 2s 节流）</div>
+  return (
+    <div className="proc-table-wrap" style={{ marginTop: 12 }}>
+      <div className="section-title">进程 Top {procs.length}（proc_pid_rusage，2s 刷新）</div>
+      <table className="proc-table">
+        <thead>
+          <tr><th>PID</th><th>名称</th><th>CPU %</th><th>内存 MB</th><th>读 MB/s</th><th>写 MB/s</th></tr>
+        </thead>
+        <tbody>
+          {procs.map((p) => (
+            <tr key={p.pid}>
+              <td>{p.pid}</td>
+              <td className="proc-name">{p.name}</td>
+              <td>{p.cpu_pct.toFixed(1)}</td>
+              <td>{p.mem_mb.toFixed(0)}</td>
+              <td>{p.disk_read_mbs.toFixed(2)}</td>
+              <td>{p.disk_write_mbs.toFixed(2)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function SsdTable() {
+  const { snapshot } = useStore()
+  const ssds = snapshot?.ssds ?? []
+  if (!ssds.length) return <div className="hint" style={{ marginTop: 12 }}>无 SSD SMART 数据（需 smartmontools：brew install smartmontools）</div>
+  const healthColor = (s: (typeof ssds)[0]) => {
+    const used = s.pct_used ?? 0
+    if (used >= 90 || (s.critical_warning ?? 0) !== 0 || (s.media_errors ?? 0) > 0) return 'var(--red)'
+    if (used >= 50) return 'var(--amber)'
+    return 'var(--green)'
+  }
+  return (
+    <div className="proc-table-wrap" style={{ marginTop: 12 }}>
+      <div className="section-title">逐盘 SMART（smartctl -j，60s 刷新）</div>
+      <table className="proc-table">
+        <thead>
+          <tr><th>盘</th><th>型号</th><th>温度</th><th>健康</th><th>已写 TB</th><th>已读 TB</th><th>通电 h</th><th>介质错误</th><th>自评</th></tr>
+        </thead>
+        <tbody>
+          {ssds.map((s) => (
+            <tr key={s.bsd}>
+              <td>{s.bsd}</td>
+              <td className="proc-name" title={`${s.serial} · fw ${s.fw}`}>{s.model}</td>
+              <td>{s.temp_c != null ? `${s.temp_c.toFixed(0)} °C` : '—'}</td>
+              <td style={{ color: healthColor(s) }}>{s.pct_used != null ? `${(100 - s.pct_used).toFixed(0)}%` : '—'}</td>
+              <td>{s.tb_written != null ? s.tb_written.toFixed(1) : '—'}</td>
+              <td>{s.tb_read != null ? s.tb_read.toFixed(1) : '—'}</td>
+              <td>{s.poh != null ? s.poh.toFixed(0) : '—'}</td>
+              <td>{s.media_errors != null ? s.media_errors.toFixed(0) : '—'}</td>
+              <td>{s.overall}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function CapacityInfo() {
+  const { snapshot } = useStore()
+  const d = snapshot?.device
+  if (!d?.storage_total_gb) return <div className="hint" style={{ marginTop: 12 }}>—</div>
+  const used = d.storage_total_gb - (d.storage_free_gb ?? 0)
+  return (
+    <div style={{ marginTop: 12 }}>
+      <div className="section-title">根卷容量（statfs "/"）</div>
+      <div className="kv"><span className="k">总容量</span><span className="v">{d.storage_total_gb.toFixed(0)} GB</span></div>
+      <div className="kv"><span className="k">已用</span><span className="v">{used.toFixed(0)} GB（{((used / d.storage_total_gb) * 100).toFixed(1)}%）</span></div>
+      <div className="kv"><span className="k">可用</span><span className="v">{(d.storage_free_gb ?? 0).toFixed(0)} GB</span></div>
+      <div className="hint">容量历史不入 SQLite（每日快照未建）；IO 历史见磁盘卡展开。</div>
     </div>
   )
 }

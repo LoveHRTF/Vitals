@@ -91,12 +91,19 @@ fn show_main(app: &AppHandle) {
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            // 进程内启动 vitalsd server（同一 axum 实例）
+            // 进程内启动 vitalsd server（同一 axum 实例）+ 崩溃自愈 supervise 循环
+            // （ROADMAP 追加 E：内嵌 server 崩了重启而非留一个死端口）
             let port = server_port();
             std::thread::spawn(move || {
-                let opts = vitalsd::ServeOpts { port, lan: false, bind: None, token: None, hub_url: None };
-                if let Err(e) = vitalsd::run_serve(opts) {
-                    eprintln!("vitalsd server error: {}", e);
+                loop {
+                    let opts = vitalsd::ServeOpts { port, lan: false, bind: None, token: None, hub_url: None };
+                    match vitalsd::run_serve(opts) {
+                        Ok(()) => break, // ctrl_c 正常退出 → 整个 app 也在退
+                        Err(e) => {
+                            eprintln!("vitalsd server error: {} — restart in 2s", e);
+                            std::thread::sleep(std::time::Duration::from_secs(2));
+                        }
+                    }
                 }
             });
             // 等 server 起来
@@ -120,7 +127,7 @@ pub fn run() {
             let menu = Menu::with_items(app, &[&open_item, &lan_item, &autostart_item, &sep, &quit_item])?;
 
             let tray_icon = tauri::image::Image::from_bytes(TRAY_ICON_PNG)?;
-            let _tray = TrayIconBuilder::new()
+            let tray = TrayIconBuilder::with_id("vitals-tray")
                 .icon_templated(tray_icon)
                 .menu(&menu)
                 .tooltip("Vitals")
@@ -148,6 +155,32 @@ pub fn run() {
                     _ => {}
                 })
                 .build(app)?;
+
+            // 托盘快速读数（R2.1 功能 #3，iStat 式）：菜单栏文字 "CPU 42% · MEM 18G"，2s 刷新
+            {
+                let tray2 = tray.clone(); // TrayIcon: Clone
+                std::thread::spawn(move || {
+                    let mut last = String::new();
+                    loop {
+                        std::thread::sleep(std::time::Duration::from_secs(2));
+                        let body = match http("GET", "/api/v1/snapshot", None) {
+                            Ok(b) => b,
+                            Err(_) => continue,
+                        };
+                        let v: serde_json::Value = match serde_json::from_str(&body) {
+                            Ok(v) => v,
+                            Err(_) => continue,
+                        };
+                        let cpu = v["cpu"]["util"].as_f64().unwrap_or(0.0) * 100.0;
+                        let mem = v["mem"]["used_gb"].as_f64().unwrap_or(0.0);
+                        let title = format!("CPU {:.0}% · MEM {:.0}G", cpu, mem);
+                        if title != last {
+                            last = title.clone();
+                            let _ = tray2.set_title(Some(title));
+                        }
+                    }
+                });
+            }
 
             // 初始窗口隐藏，托盘打开
             Ok(())

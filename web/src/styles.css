@@ -265,3 +265,59 @@ button { font-family: var(--font); }
 .icon-btn.primary { background: var(--green); color: #04110c; border: none; font-weight: 600; }
 
 .live-badge .badge-clock { font-variant-numeric: tabular-nums; opacity: 0.75; font-size: 11px; margin-left: 2px; }
+
+/* ---- R2：卡片菜单 / 内存分解条 / 常驻逐核热力行 ---- */
+.card .card-head { position: relative; }
+.card-menu { margin-left: auto; position: relative; }
+.card-menu-btn { opacity: 0; font-size: 14px; line-height: 1; padding: 2px 6px; }
+.card:hover .card-menu-btn { opacity: 0.6; }
+.card-menu-btn:hover { opacity: 1 !important; }
+.card-menu-pop {
+  position: absolute; right: 0; top: 100%; z-index: 30;
+  background: var(--bg2); border: 1px solid var(--border); border-radius: 8px;
+  display: flex; flex-direction: column; min-width: 96px; padding: 4px;
+  box-shadow: 0 6px 20px rgba(0,0,0,0.35);
+}
+.card-menu-pop button {
+  background: none; border: none; color: var(--text); text-align: left;
+  font-size: 12px; padding: 6px 8px; border-radius: 5px; cursor: pointer;
+}
+.card-menu-pop button:hover:not(:disabled) { background: var(--bg); }
+.card-menu-pop button:disabled { opacity: 0.35; cursor: default; }
+
+.mem-bar {
+  display: flex; gap: 2px; height: 6px; margin-top: 6px; border-radius: 3px; overflow: hidden;
+}
+.mem-bar > span { border-radius: 2px; min-width: 2px; }
+.mem-bar .mem-bar-free { background: var(--bg2); }
+
+.core-strip {
+  display: flex; gap: 2px; margin-top: 10px; height: 10px;
+}
+.core-cell { flex: 1; border-radius: 2px; min-width: 0; }
+
+/* ---- R2：chip（自定义序列选择）---- */
+.chip {
+  background: var(--bg); border: 1px solid var(--border); color: var(--text2);
+  border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer;
+}
+.chip.on { background: var(--green); border-color: var(--green); color: #04110c; font-weight: 600; }
+
+/* ---- R2：事件列表 ---- */
+.events-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.event-row {
+  display: flex; gap: 10px; align-items: baseline; padding: 8px 12px;
+  background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; font-size: 13px;
+}
+.event-row .ts { color: var(--text2); font-variant-numeric: tabular-nums; flex: none; font-size: 12px; }
+.event-row .kind { flex: none; font-size: 11px; border-radius: 4px; padding: 1px 6px; }
+.event-row .kind.alert { background: rgba(239,68,68,0.15); color: var(--red); }
+.event-row .kind.manual { background: rgba(59,130,246,0.15); color: var(--blue); }
+.event-row .kind.service { background: rgba(16,185,129,0.15); color: var(--green); }
+.event-filter { display: flex; gap: 6px; margin-bottom: 4px; }
+
+/* ---- R2：进程/SSD 表 ---- */
+.proc-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
+.proc-table th { text-align: left; color: var(--text2); font-weight: 500; padding: 4px 8px; border-bottom: 1px solid var(--border); }
+.proc-table td { padding: 4px 8px; border-bottom: 1px solid rgba(255,255,255,0.04); font-variant-numeric: tabular-nums; }
+.proc-table .proc-name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

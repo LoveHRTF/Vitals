@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react'
 import { api } from './api'
 import { About } from './components/About'
+import { Events } from './components/Events'
 import { ExpandedView } from './components/ExpandedChart'
 import { HubView } from './components/HubView'
 import { Monitor } from './components/Monitor'
@@ -101,6 +102,7 @@ export default function App() {
         {view === 'monitor' && <Monitor />}
         {view === 'about' && <About />}
         {view === 'hub' && <HubView />}
+        {view === 'events' && <Events />}
       </div>
       <ExpandedView />
       <div className="toast-zone">

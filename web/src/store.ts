@@ -5,7 +5,7 @@ import type { AlertEvent, Annotation, ConfigResponse, Frame, Snapshot, TimeMode 
 const RING_CAP = 300
 
 interface VitalsStore {
-  view: 'monitor' | 'about' | 'hub'
+  view: 'monitor' | 'about' | 'hub' | 'events'
   timeMode: TimeMode
   frames: Frame[]            // live ring（客户端侧，300 帧 = 5min）
   snapshot: Snapshot | null  // 首屏/轮询快照

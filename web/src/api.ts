@@ -67,6 +67,9 @@ export const api = {
   hubSnapshot: (host: string) => jget<Snapshot & { hub_ts?: number }>(`/api/v1/hub/snapshot?host=${encodeURIComponent(host)}`),
   hubHistory: (host: string, from: number, to: number, step?: number) =>
     jget<HistoryResponse>(`/api/v1/hub/history?host=${encodeURIComponent(host)}&from=${from}&to=${to}${step ? `&step=${step}` : ''}`),
+  /// 导出下载 URL（R2.3 功能 #4）：<a href> 直接下载 CSV/JSON
+  exportUrl: (series: string[], from: number, to: number, format: 'csv' | 'json', filename?: string) =>
+    authUrl(`/api/v1/export?series=${encodeURIComponent(series.join(','))}&from=${from}&to=${to}&format=${format}${filename ? `&filename=${encodeURIComponent(filename)}` : ''}`),
 }
 
 export function wsUrl(path: string): string {

@@ -14,6 +14,10 @@ export interface DeviceInfo {
   storage_free_gb?: number
   display_w?: number
   display_h?: number
+  refresh_hz?: number | null
+  filevault?: string
+  tm_latest?: string | null
+  usb_devices?: string[]
 }
 
 export interface CpuMetrics {
@@ -23,6 +27,12 @@ export interface CpuMetrics {
   e_residency: number
   package_w: number | null
   temp_c: number | null
+  load?: [number, number, number]
+  freq_p_mhz?: number | null
+  freq_e_mhz?: number | null
+  throttled?: boolean
+  proc_count?: number
+  thread_count?: number
 }
 
 export interface GpuMetrics { util: number | null; power_w: number | null; temp_c: number | null }
@@ -30,13 +40,32 @@ export interface AneMetrics { util: number | null; power_w: number | null }
 export interface MemMetrics {
   used_gb: number; total_gb: number; pressure: string; swap_gb: number
   compressed_gb: number; wired_gb: number
+  app_gb?: number; cache_gb?: number; purgeable_gb?: number
+  pagein_ps?: number; pageout_ps?: number
+  bw_read_gbs?: number | null; bw_write_gbs?: number | null
 }
-export interface DiskMetrics { read_mbs: number; write_mbs: number }
-export interface IfaceMetrics { rx_mbs: number; tx_mbs: number }
+export interface DiskDevIo { name: string; read_mbs: number; write_mbs: number }
+export interface DiskMetrics { read_mbs: number; write_mbs: number; devices?: DiskDevIo[] }
+export interface IfaceMetrics {
+  rx_mbs: number; tx_mbs: number
+  rx_err_ps?: number; tx_err_ps?: number; rx_drop_ps?: number; tx_drop_ps?: number
+}
 export interface BattMetrics {
   pct: number | null; charging: boolean; cycle_count: number | null
   temperature_c: number | null; present: boolean
+  health_pct?: number | null; rate_w?: number | null; time_min?: number | null
 }
+export interface SsdInfo {
+  bsd: string; model: string; serial: string; fw: string
+  temp_c: number | null; pct_used: number | null; available_spare: number | null
+  poh: number | null; tb_read: number | null; tb_written: number | null
+  media_errors: number | null; critical_warning: number | null; overall: string
+}
+export interface ProcessInfo {
+  pid: number; name: string; cpu_pct: number; mem_mb: number
+  disk_read_mbs: number; disk_write_mbs: number
+}
+export interface WifiInfo { ssid: string; rssi: number | null; tx_rate_mbps: number | null; channel: number | null }
 export interface FanMetrics { name: string; rpm: number; inferred?: boolean }
 export interface TempSensor { name: string; temp_c: number; group: string }
 export interface SelfMetrics { cpu_pct: number; rss_mb: number }
@@ -63,6 +92,11 @@ export interface Snapshot {
   temps: TempSensor[]
   selfmon: SelfMetrics
   collectors: CollectorDiag[]
+  thermal?: string
+  ssds?: SsdInfo[]
+  processes?: ProcessInfo[]
+  wifi?: WifiInfo | null
+  tcp_established?: number
   history: HistoryBlock | null
 }
 
@@ -98,6 +132,11 @@ export interface ConfigResponse {
   mdns_name: string
   running: boolean
   started_ms: number
+  hidden_cards?: string[]
+  card_order?: string[]
+  notify?: { webhook?: string; bark?: string; ntfy?: string }
+  alert_silence_until?: number
+  custom_series?: string[]
 }
 
 export interface HubHost {
