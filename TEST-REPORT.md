@@ -368,3 +368,12 @@ P0 用例（T1 全部、T2-01/02/05、T4-01、T5-01/04/05、T6-01/02、T8-01/02/
 | 回归 | ✅ | 71/71 过，0 JS 错误；click_tour 干净 |
 
 踩坑：React 根监听先于 window mousemove 触发，卡片自身 handler 抢跑起拖漏设 dragFloat → 浮卡无 transform；起拖职责收归全局 handler 后修复。
+
+## R2 补13 执行记录（2026-12-29 · build 2026-12-29L · 用户反馈：滚动上下跳 + 拖动乱飞）
+
+| ID | 结果 | 说明 |
+|----|------|------|
+| 滚动稳定 | ✅ | FLIP 加 visible-key 门控：滚动/Live 1Hz 渲染不再触发全卡动画；mousedown 重测 prevRects 保证 drop 飞入起点正确 |
+| 拖动稳定 | ✅ | 拖动中渲染不再覆写浮卡 transform（只记录 rect），浮卡 1:1 跟手 |
+| 探针 | ✅ | 滚动到底再回顶 + 等 5s live tick：0 个残留 transform |
+| 回归 | ✅ | 71/71 过；click_tour 干净 |

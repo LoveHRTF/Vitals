@@ -272,23 +272,35 @@ export function Monitor() {
   const prevRects = useRef(new Map<string, DOMRect>())
   const dragFloat = useRef<{ el: HTMLDivElement; startX: number; startY: number } | null>(null)
 
-  // FLIP：visible 顺序变化（换位）时，各卡从旧位置平滑滑到新位置
-  useLayoutEffect(() => {
+  // FLIP：仅当卡片顺序（visible key）真变化时才做换位动画。
+  // 补13 教训：无门控时每渲染都跑——Live 1Hz 刷新/副行文字变化/页面滚动都会改 rect，
+  // 全卡被误判成"位移"上下跳；拖动中浮卡 transform 也被反复覆写 → 乱飞。
+  const measureRects = () => {
     const next = new Map<string, DOMRect>()
     itemRefs.current.forEach((el, id) => { if (el) next.set(id, el.getBoundingClientRect()) })
-    itemRefs.current.forEach((el, id) => {
-      const prev = prevRects.current.get(id)
-      const now = next.get(id)
-      if (!prev || !now) return
-      const dx = prev.left - now.left
-      const dy = prev.top - now.top
-      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return
-      el.style.transition = 'none'
-      el.style.transform = `translate(${dx}px, ${dy}px)`
-      void el.offsetHeight // reflow：先应用反向位移
-      el.style.transition = 'transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1)'
-      el.style.transform = ''
-    })
+    return next
+  }
+  const flipKeyRef = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    const next = measureRects()
+    const key = visible.join('|')
+    const keyChanged = flipKeyRef.current !== key
+    flipKeyRef.current = key
+    if (keyChanged) {
+      itemRefs.current.forEach((el, id) => {
+        const prev = prevRects.current.get(id)
+        const now = next.get(id)
+        if (!prev || !now) return
+        const dx = prev.left - now.left
+        const dy = prev.top - now.top
+        if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return
+        el.style.transition = 'none'
+        el.style.transform = `translate(${dx}px, ${dy}px)`
+        void el.offsetHeight // reflow：先应用反向位移
+        el.style.transition = 'transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1)'
+        el.style.transform = ''
+      })
+    }
     prevRects.current = next
   })
 
@@ -359,6 +371,8 @@ export function Monitor() {
     onMouseDown: (e: React.MouseEvent) => {
       if (e.button !== 0) return
       dragPending.current = { id, x: e.clientX, y: e.clientY }
+      // 起拖前重测旧位置：滚动后 prevRects 可能 stale，drop 飞入会算错起点
+      prevRects.current = measureRects()
     },
     onMouseMove: () => {
       // 起拖/浮卡跟随全归全局 window mousemove（React 根监听先于 window 触发，
