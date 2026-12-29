@@ -273,7 +273,13 @@ export function Monitor() {
         <Card
           id="fan" title="风扇" icon={<IconFan />}
           value={fan ? fan.rpm.toFixed(0) : null} unit="rpm"
-          sub={fan ? <>{fan.name}{fan.inferred && <span className="warn"> · 推断（macOS 27 无 SMC 读数）</span>}</> : <span>SMC 不可用（macOS 27）</span>}
+          sub={fan ? (
+            fan.inferred
+              ? (fan.rpm === 0
+                  ? <span>静音停转（idle 正常）</span>
+                  : <>{fan.name} · 推断转速<span className="warn">（macOS 27 无 SMC 实测）</span></>)
+              : <>{fan.name}</>
+          ) : <span>SMC 不可用（macOS 27）</span>}
           points={points['fan.rpm']} color={GREEN} formatValue={fmtRpm}
           xDomain={xDomain} onClick={() => open('fan')}
         />
