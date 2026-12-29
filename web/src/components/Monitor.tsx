@@ -352,6 +352,9 @@ export function Monitor() {
     const v = config?.card_sizes?.[id]
     return v != null ? Math.min(2, Math.max(0, Math.floor(v))) : (DEFAULT_SIZES[id] ?? 0)
   }
+  // 补20：分核心类型 / 逐核心·分类型 强制 CPU 卡特大档（双图要高度才放得下）；
+  // 逐核心·全部 保持档位定高，内部 16 行细图改可滚动 list（不撑高网格行）。
+  const effSize = (id: string) => (id === 'cpu' && (mode === 'type' || mode === 'core-type') ? 2 : sizeOf(id))
 
   const patchCards = (next: { hidden_cards?: string[]; card_order?: string[]; card_sizes?: Record<string, number>; cpu_display_mode?: string }) => {
     api.setConfig(next).then(setConfig).catch(() => {})
@@ -843,7 +846,7 @@ export function Monitor() {
             <div
               key={id}
               ref={(el) => { if (el) itemRefs.current.set(id, el); else itemRefs.current.delete(id) }}
-              className={`grid-item ${SIZE_CLASSES[sizeOf(id)]}${dragOver === id && dragging !== id ? ' drag-over' : ''}${dragging === id ? ' dragging' : ''}`}
+              className={`grid-item ${SIZE_CLASSES[effSize(id)]}${dragOver === id && dragging !== id ? ' drag-over' : ''}${dragging === id ? ' dragging' : ''}`}
               {...dragProps(id)}
             >
               {node}

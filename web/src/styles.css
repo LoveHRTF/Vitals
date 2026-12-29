@@ -148,7 +148,10 @@ body {
 .card-chart .spark { flex: 1 1 auto; min-width: 0; min-height: 0; height: auto !important; }
 .card-charts.compact .card-chart { flex: none; }
 .card-charts.compact .card-chart .spark { flex: none; height: 16px !important; }
-.grid-item > .card.has-charts-compact { height: auto; }
+/* 补20：逐核心·全部 16 行放不下一档卡高 → 卡内可滚动 list（卡高保持档位定高，不撑网格行） */
+.card-charts.compact { overflow-y: auto; scrollbar-width: thin; }
+.card-charts.compact::-webkit-scrollbar { width: 6px; }
+.card-charts.compact::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
 
 /* 补16：缩放占位指导——虚线框=松手落档尺寸，角标=当前档位名 */
 .resize-guide {

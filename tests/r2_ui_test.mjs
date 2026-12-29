@@ -19,7 +19,7 @@ page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()) })
 await page.goto(BASE, { waitUntil: 'domcontentloaded' })
 await page.waitForTimeout(3000)
 // 确定性起点：重置卡序/隐藏/大小档位（用户实机 config 可能有自定义值，如 cpu=特大）
-await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ card_order: [], hidden_cards: [], card_sizes: {}, toolbar_time_controls: true }) }))
+await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ card_order: [], hidden_cards: [], card_sizes: {}, toolbar_time_controls: true, cpu_display_mode: 'total' }) }))
 await page.reload({ waitUntil: 'domcontentloaded' })
 await page.waitForTimeout(2500)
 
@@ -395,41 +395,21 @@ ok('type mode: 1 line per chart', (await cpuLinesIn('[data-card="cpu"] .card-cha
 ok('cpu y-axis fixed 0-100 (type)', /100/.test(await cpuYAxis()) && /0/.test(await cpuYAxis()), await cpuYAxis())
 // 补19-3：底部不该再有莫名长条方块（逐核热力行已移除）
 ok('no stray core strip at bottom', await page.evaluate(() => !document.querySelector('.core-strip')))
-// 补19-1：矮宽档双图不溢出卡高（定高 202）
-ok('type charts fit big card (no overflow)', await page.evaluate(() => {
+// 补20-1：分核心类型强制特大档（双图放得下），图区随卡高占满
+ok('type mode forces tall tier', await page.evaluate(() => document.querySelector('[data-card="cpu"]')?.closest('.grid-item')?.className.includes('size-tall')))
+ok('type charts fill tall card', await page.evaluate(() => {
   const card = document.querySelector('[data-card="cpu"]')
   const charts = card?.querySelector('.card-charts')
   if (!card || !charts) return false
   const cr = card.getBoundingClientRect()
   const hr = charts.getBoundingClientRect()
-  return cr.height <= 204 && hr.bottom <= cr.bottom + 1
-}), await page.evaluate(() => {
-  const card = document.querySelector('[data-card="cpu"]')
-  const c = card?.getBoundingClientRect()
-  const h = card?.querySelector('.card-charts')?.getBoundingClientRect()
-  return `card=${c?.height} chartsBottom=${h?.bottom} cardBottom=${c?.bottom}`
-}))
-// 补19-2：特大档双图随卡高自动变高占满
-const cpuH = await page.locator('[data-card="cpu"] .card-resize').boundingBox()
-await page.mouse.move(cpuH.x + cpuH.width / 2, cpuH.y + cpuH.height / 2)
-await page.mouse.down()
-await page.mouse.move(cpuH.x + 160, cpuH.y + 220, { steps: 8 })
-await page.mouse.up()
-await page.waitForTimeout(900)
-ok('cpu resized to tall', await page.evaluate(() => document.querySelector('[data-card="cpu"]')?.closest('.grid-item')?.className.includes('size-tall')))
-ok('type charts grow with tall card', await page.evaluate(() => {
-  const card = document.querySelector('[data-card="cpu"]')
-  const charts = card?.querySelector('.card-charts')
-  if (!card || !charts) return false
-  return card.getBoundingClientRect().height > 380 && charts.getBoundingClientRect().height > 250
+  return cr.height > 380 && hr.height > 250 && hr.bottom <= cr.bottom + 1
 }), await page.evaluate(() => {
   const card = document.querySelector('[data-card="cpu"]')
   const c = card?.getBoundingClientRect()
   const h = card?.querySelector('.card-charts')?.getBoundingClientRect()
   return `card=${c?.height} charts=${h?.height}`
 }))
-await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ card_sizes: {} }) }))
-await page.waitForTimeout(1200)
 // core-type：两张图上下排，P 图 12 线 + E 图 4 线
 await setMode('逐核心·分类型')
 const ctTops = await chartTops()
@@ -442,7 +422,12 @@ const caTops = await chartTops()
 ok('core-all: 16 charts stacked vertically', caTops.length === 16 && caTops.every((t, i) => i === 0 || t > caTops[i - 1]), `n=${caTops.length}`)
 ok('core-all: 1 line per chart', (await cpuLinesIn('[data-card="cpu"] .card-charts .card-chart:nth-child(1)')) === 1 && (await cpuLinesIn('[data-card="cpu"] .card-charts .card-chart:nth-child(16)')) === 1)
 ok('core-all: no per-row y-axis', await page.evaluate(() => document.querySelectorAll('[data-card="cpu"] .card-charts .spark-yaxis').length === 0))
-ok('core-all: card height auto (>300px)', await page.evaluate(() => document.querySelector('[data-card="cpu"]')?.getBoundingClientRect().height > 300))
+// 补20-2：卡高保持档位定高（不撑网格行），16 行细图在卡内可滚动
+ok('core-all: card keeps tier height (<=204)', await page.evaluate(() => document.querySelector('[data-card="cpu"]')?.getBoundingClientRect().height <= 204), await page.evaluate(() => String(document.querySelector('[data-card="cpu"]')?.getBoundingClientRect().height)))
+ok('core-all: charts scrollable list', await page.evaluate(() => {
+  const el = document.querySelector('[data-card="cpu"] .card-charts.compact')
+  return !!el && el.scrollHeight > el.clientHeight
+}))
 // 持久化：reload 后仍逐核心·全部
 await page.reload({ waitUntil: 'domcontentloaded' })
 await page.waitForTimeout(2500)

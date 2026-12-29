@@ -5,6 +5,19 @@
 
 ---
 
+## 2026-12-29（第十七轮·补20）· 双图强制特大档 + 逐核心·全部卡内滚动 list（build 2026-12-29T）
+
+用户：1) 分核心类型、逐核心·分类型应强制卡片最大大小，否则放不下；2) 逐核心·全部新 bug：row 没占满、最后边空一大段，且高度变得比应有更高；放不下就用可滑动 list。
+
+- **强制特大**：`effSize(id)`——CPU 卡在 type / core-type 模式下无视用户档位强制 `size-tall`（2 列×2 行 418px），双图各 ~140px 放得下；网格 className 改用 effSize。
+- **逐核心·全部**：去掉补18b 的卡高自适应（`height: auto` 是网格行被撑出空段的根因——16 行卡 440px 把第一行行高拉到 440，旁边 mem 定高 202 底下空一大段）。改回档位定高（202px），卡内 `.card-charts.compact` 改 `overflow-y: auto` 可滚动 list（细滚动条），16 行滚动查看，不撑网格行。
+- DESIGN.md 补20 注记同步。
+- 测试确定性修复：跑批间 config 残留（cpu_display_mode）导致 T01 行断言/default tiers/yaxis 偶发红——测试起点重置加 `cpu_display_mode: 'total'`；三连跑 104/104 稳定。
+
+测试 T15-19 改：type 强制 size-tall + 图区 >250 占满；core-all 卡高 ≤204 + compact 可滚动（scrollHeight > clientHeight）；104/104 ×3 稳；click_tour 干净。
+
+---
+
 ## 2026-12-29（第十七轮·补19）· 双图溢出/不随高度增长 + 移除底部热力条 + resize 卡死自愈（build 2026-12-29S）
 
 用户：1) 分核心类型在矮宽档高度超出限制；2) 特大档两个 chart 没随卡高变高占满（逐核心·分类型同），窄屏反而正常；3) 最下面莫名一条长条方块；4)  resize 到最高最大时概率性右边放不下第二行卡，要再 resize 一次。
