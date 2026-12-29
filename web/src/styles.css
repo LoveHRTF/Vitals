@@ -147,7 +147,8 @@ body {
 .card-chart-label { flex: none; width: 30px; text-align: right; font-size: 10px; font-weight: 600; letter-spacing: 0.2px; }
 .card-chart .spark { flex: 1 1 auto; min-width: 0; min-height: 0; height: auto !important; }
 .card-charts.compact .card-chart { flex: none; }
-.card-charts.compact .card-chart .spark { flex: none; height: 16px !important; }
+/* 补21：细图行 spark 必须 flex 撑满卡宽（flex:none 会缩回 svg  intrinsic 300px → 右边空一大段） */
+.card-charts.compact .card-chart .spark { flex: 1 1 auto; min-width: 0; height: 18px !important; }
 /* 补20：逐核心·全部 16 行放不下一档卡高 → 卡内可滚动 list（卡高保持档位定高，不撑网格行） */
 .card-charts.compact { overflow-y: auto; scrollbar-width: thin; }
 .card-charts.compact::-webkit-scrollbar { width: 6px; }

@@ -239,8 +239,19 @@ impl CollectorSet {
                 "critical" => 3500.0,
                 _ => 0.0,
             };
-            // M3 Max 近似风扇曲线：50°C 以下停转，以上 ~90 rpm/°C，封顶 5800
-            let base = if t < 50.0 { 0.0 } else { ((t - 50.0) * 90.0).min(5800.0) };
+            // 补21：M3 Max 近似风扇曲线（用户反馈：风扇明明在转却显示静音——旧曲线 50°C 以下全 0 太保守）。
+            // 40°C 起转：40-55°C 0→2200，55-75 2200→3800，75-95 3800→5200，>95 封顶 5800。
+            let base = if t < 40.0 {
+                0.0
+            } else if t < 55.0 {
+                (t - 40.0) / 15.0 * 2200.0
+            } else if t < 75.0 {
+                2200.0 + (t - 55.0) / 20.0 * 1600.0
+            } else if t < 95.0 {
+                3800.0 + (t - 75.0) / 20.0 * 1400.0
+            } else {
+                5800.0
+            };
             let rpm = (base + pressure_boost).min(6000.0);
             for i in 0..2 {
                 fans.push(FanMetrics { name: format!("Fan {}", i), rpm: rpm as u32, inferred: true });
