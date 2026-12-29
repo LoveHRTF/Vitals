@@ -9,7 +9,7 @@ import { api } from '../api'
 import { currentRange, useStore } from '../store'
 import type { DiskDevIo, Frame, Snapshot } from '../types'
 import { Card, MemBreakdownBar } from './Card'
-import type { SparkPoint } from './Sparkline'
+import type { SparkPoint, SparkSeries } from './Sparkline'
 import {
   IconBattery, IconCpu, IconDisk, IconFan, IconGpu, IconMem, IconNet, IconPower, IconTemp,
 } from './icons'
@@ -131,13 +131,23 @@ export function Monitor() {
   const isLive = timeMode.kind === 'live'
   const range = currentRange(timeMode)
 
-  // 历史模式：拉全部卡片序列
+  // 补17：CPU 卡三模式（total/type/core）；逐核序列名 cpu.core.<i>（ring + 历史 blob 两路已支持）
+  const cpuMode = config?.cpu_display_mode ?? 'total'
+  const livePerCore = frames.length ? (frames[frames.length - 1].cpu.per_core ?? []) : []
+  const curPerCore = snapshot?.cpu.per_core ?? []
+  const coreN = Math.max(livePerCore.length, curPerCore.length)
+  const eCount = snapshot?.device.cores.e ?? 4
+  const pCount = Math.max(0, coreN - eCount)
+
+  // 历史模式：拉全部卡片序列（CPU 非 total 模式加逐核序列）
   const [hist, setHist] = useState<Record<string, [number, number][]> | null>(null)
   useEffect(() => {
     if (isLive || !range) { setHist(null); return }
     let cancelled = false
     const load = () => {
-      api.history(Object.keys(FRAME_SERIES), range.from, range.to)
+      const names = Object.keys(FRAME_SERIES)
+      if (cpuMode !== 'total') for (let i = 0; i < coreN; i++) names.push(`cpu.core.${i}`)
+      api.history(names, range.from, range.to)
         .then((r) => { if (!cancelled) setHist(r.series) })
         .catch(() => { /* 下轮重试 */ })
     }
@@ -145,7 +155,7 @@ export function Monitor() {
     // hist 模式 3s 轮询：所选窗口（尤其 now-ending 预设）的末点随新数据持续刷新
     const iv = setInterval(load, isLive ? 0 : 3000)
     return () => { cancelled = true; clearInterval(iv) }
-  }, [isLive, range?.from, range?.to])
+  }, [isLive, range?.from, range?.to, cpuMode, coreN])
 
   // live：每帧刷新（frames 变化触发重渲染）；hist 模式 3s 轮询
   const points = useMemo(() => {
@@ -155,6 +165,62 @@ export function Monitor() {
     }
     return out
   }, [frames, hist, isLive])
+
+  // 补17：CPU 多序列（type = P/E 类型均值；core = 逐核）。Y 轴固定 0–100%（yDomain）。
+  // per_core 为 E 核在前：[0..e-1] = E，[e..] = P；值 0..1 → ×100。
+  const avgPct = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length) * 100 : 0)
+  const coreColor = (i: number) => {
+    const isE = i < eCount
+    const idx = isE ? i : i - eCount
+    const n = Math.max(1, (isE ? eCount : pCount) - 1)
+    const l = 68 - (idx / n) * 33 // 同类型内按核序号递减亮度以区分
+    return `hsl(${isE ? 217 : 158} ${isE ? 72 : 55}% ${l.toFixed(0)}%)`
+  }
+  const cpuMulti = useMemo<SparkSeries[] | undefined>(() => {
+    if (cpuMode === 'total' || coreN === 0) return undefined
+    if (cpuMode === 'type') {
+      const pPts: SparkPoint[] = []
+      const ePts: SparkPoint[] = []
+      if (isLive) {
+        for (const f of frames) {
+          const pc = f.cpu.per_core ?? []
+          if (!pc.length) continue
+          const t = f.ts_ms / 1000
+          ePts.push({ t, v: avgPct(pc.slice(0, eCount)) })
+          pPts.push({ t, v: avgPct(pc.slice(eCount)) })
+        }
+      } else {
+        const byTs = new Map<number, { e: number[]; p: number[] }>()
+        for (const [k, arr] of Object.entries(hist ?? {})) {
+          if (!k.startsWith('cpu.core.')) continue
+          const i = parseInt(k.slice('cpu.core.'.length), 10)
+          if (isNaN(i)) continue
+          for (const [t, v] of arr) {
+            let row = byTs.get(t)
+            if (!row) { row = { e: [], p: [] }; byTs.set(t, row) }
+            ;(i < eCount ? row.e : row.p).push(v * 100)
+          }
+        }
+        for (const t of [...byTs.keys()].sort((a, b) => a - b)) {
+          const row = byTs.get(t)!
+          if (row.p.length) pPts.push({ t, v: row.p.reduce((a, b) => a + b, 0) / row.p.length })
+          if (row.e.length) ePts.push({ t, v: row.e.reduce((a, b) => a + b, 0) / row.e.length })
+        }
+      }
+      return [
+        { points: pPts, color: '#10b981', label: 'P' },
+        { points: ePts, color: '#3b82f6', label: 'E' },
+      ]
+    }
+    const out: SparkSeries[] = []
+    for (let i = 0; i < coreN; i++) {
+      const pts: SparkPoint[] = isLive
+        ? frames.map((f) => ({ t: f.ts_ms / 1000, v: (f.cpu.per_core?.[i] ?? 0) * 100 }))
+        : (hist?.[`cpu.core.${i}`] ?? []).map(([t, v]) => ({ t, v: v * 100 }))
+      out.push({ points: pts, color: coreColor(i), label: i < eCount ? `E${i}` : `P${i - eCount}` })
+    }
+    return out
+  }, [cpuMode, frames, hist, isLive, coreN, eCount, pCount]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const snap: Snapshot | null = snapshot
   const th = config?.thresholds
@@ -261,12 +327,22 @@ export function Monitor() {
     return v != null ? Math.min(2, Math.max(0, Math.floor(v))) : (DEFAULT_SIZES[id] ?? 0)
   }
 
-  const patchCards = (next: { hidden_cards?: string[]; card_order?: string[]; card_sizes?: Record<string, number> }) => {
+  const patchCards = (next: { hidden_cards?: string[]; card_order?: string[]; card_sizes?: Record<string, number>; cpu_display_mode?: string }) => {
     api.setConfig(next).then(setConfig).catch(() => {})
   }
-  const menuFor = (id: string) => ({
-    hide: () => patchCards({ hidden_cards: [...hidden, id] }),
-  })
+  const menuFor = (id: string) => {
+    const base = { hide: () => patchCards({ hidden_cards: [...hidden, id] }) }
+    if (id !== 'cpu') return base
+    // 补17：CPU 显示模式切换（DESIGN「CPU 卡显示模式」）
+    return {
+      ...base,
+      items: [
+        { label: '总利用率', active: cpuMode === 'total', onClick: () => patchCards({ cpu_display_mode: 'total' }) },
+        { label: '分核心类型 P/E', active: cpuMode === 'type', onClick: () => patchCards({ cpu_display_mode: 'type' }) },
+        { label: '逐核心', active: cpuMode === 'core', onClick: () => patchCards({ cpu_display_mode: 'core' }) },
+      ],
+    }
+  }
 
   // 拖拽排序（用户反馈 2026-12-29；补10/补11：WKWebView 的 HTML5 DnD 整个不可靠
   // ——drop 事件根本不触发——改为指针事件自实现：mousedown 起步、移动 >6px 开拖、
@@ -501,7 +577,8 @@ export function Monitor() {
             {throttled && <span className="warn"> · 降频中</span>}
           </>
         }
-        points={points['cpu.util']} color={GREEN} formatValue={fmtPct}
+        points={points['cpu.util'].map((p) => ({ t: p.t, v: p.v * 100 }))} color={GREEN} formatValue={(v) => `${v.toFixed(0)}%`}
+        multi={cpuMulti} yDomain={[0, 100]}
         xDomain={xDomain} onClick={() => open('cpu')} onMenu={menuFor('cpu')} onResizeStart={resizeFor('cpu')}
       />
     ),

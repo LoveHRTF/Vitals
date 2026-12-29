@@ -273,6 +273,7 @@ struct ConfigPatch {
     toolbar_time_controls: Option<bool>,
     tray_readout: Option<bool>,
     log_retention_days: Option<u32>,
+    cpu_display_mode: Option<String>,
 }
 
 /// config 富化响应（get/post 共用）：About 页 "服务与访问" 卡数据（DESIGN §5）
@@ -305,6 +306,7 @@ fn config_response(state: &Arc<AppState>) -> axum::response::Response {
         "toolbar_time_controls": cfg.toolbar_time_controls,
         "tray_readout": cfg.tray_readout,
         "log_retention_days": cfg.log_retention_days,
+        "cpu_display_mode": cfg.cpu_display_mode,
     });
     axum::Json(body).into_response()
 }
@@ -362,6 +364,11 @@ async fn post_config(
         }
         if let Some(rd) = patch.log_retention_days {
             cfg.log_retention_days = rd.max(1);
+        }
+        if let Some(m) = patch.cpu_display_mode {
+            if ["total", "type", "core"].contains(&m.as_str()) {
+                cfg.cpu_display_mode = m;
+            }
         }
         if let Some(n) = patch.notify {
             cfg.notify = n.clone();

@@ -1,7 +1,7 @@
 // stat tile + sparkline（DESIGN §6 卡片规格：大数字 40-48px/700，单位灰字，副行 min/max/avg 或说明）
 // R2.1 功能 #2：卡片菜单 ⋯（隐藏）；排序改为整卡拖拽（用户反馈 2026-12-29，上移/下移按钮移除）。
 import { useState, type ReactNode } from 'react'
-import { Sparkline, type SparkPoint } from './Sparkline'
+import { Sparkline, type SparkPoint, type SparkSeries } from './Sparkline'
 
 export interface CardProps {
   id: string
@@ -20,13 +20,18 @@ export interface CardProps {
   formatValue?: (v: number) => string
   xDomain?: [number, number]
   onClick?: () => void
-  /// 卡片菜单回调（R2.1 功能 #2；排序走拖拽，菜单只剩隐藏）
-  onMenu?: { hide: () => void }
+  /// 卡片菜单回调（R2.1 功能 #2；排序走拖拽，菜单只剩隐藏 + 附加项）
+  onMenu?: MenuCb
   /// 右下角大小调整拖拽起点（用户反馈 2026-12-29：档位 小/大/特大）
   onResizeStart?: (e: React.MouseEvent) => void
+  /// 补17：多序列 sparkline（CPU 分类型/逐核心模式）+ 固定纵轴
+  multi?: SparkSeries[]
+  yDomain?: [number, number]
 }
 
-export function Card({ id, title, icon, value, unit, sub, extra, points = [], color, threshold, alert, big, formatValue, xDomain, onClick, onMenu, onResizeStart }: CardProps) {
+type MenuCb = { hide: () => void; items?: { label: string; active?: boolean; onClick: () => void }[] }
+
+export function Card({ id, title, icon, value, unit, sub, extra, points = [], color, threshold, alert, big, formatValue, xDomain, onClick, onMenu, onResizeStart, multi, yDomain }: CardProps) {
   const [menuOpen, setMenuOpen] = useState(false)
   return (
     <div className={`card ${big ? 'big' : 'small'} ${alert ? 'alert' : ''}`} onClick={onClick} data-card={id}>
@@ -38,6 +43,12 @@ export function Card({ id, title, icon, value, unit, sub, extra, points = [], co
             <button className="icon-btn card-menu-btn" title="卡片设置">⋯</button>
             {menuOpen && (
               <span className="card-menu-pop" onClick={(e) => e.stopPropagation()}>
+                {onMenu.items?.map((it, i) => (
+                  <button key={i} className={it.active ? 'on' : ''} onClick={() => { setMenuOpen(false); it.onClick() }}>
+                    {it.active ? '✓ ' : ''}{it.label}
+                  </button>
+                ))}
+                {onMenu.items?.length ? <span className="card-menu-sep" /> : null}
                 <button onClick={() => { setMenuOpen(false); onMenu.hide() }}>✕ 隐藏</button>
               </span>
             )}
@@ -50,7 +61,7 @@ export function Card({ id, title, icon, value, unit, sub, extra, points = [], co
       </div>
       <div className="card-sub">{sub}</div>
       {extra && <div className="card-extra">{extra}</div>}
-      <Sparkline points={points} color={alert ? 'var(--red)' : color} height={big ? 64 : 44} threshold={threshold} formatValue={formatValue} xDomain={xDomain} />
+      <Sparkline points={points} color={alert ? 'var(--red)' : color} height={big ? 64 : 44} threshold={threshold} formatValue={formatValue} xDomain={xDomain} multi={multi} yDomain={yDomain} />
       {onResizeStart && (
         <span
           className="card-resize"

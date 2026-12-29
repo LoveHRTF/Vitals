@@ -1,8 +1,10 @@
 // 手写 SVG sparkline（DESIGN §6：单序列面积图，线 2px，填充 12%，≤300 点，零依赖）
-// hover：crosshair + tooltip（时间 + 数值）
+// 补17：yDomain 固定纵轴（CPU 卡三模式 0–100%）；multi 多序列线（分类型/逐核心）。
+// hover：crosshair + tooltip（时间 + 数值；多序列逐序列列值）。
 import { useMemo, useRef, useState } from 'react'
 
 export interface SparkPoint { t: number; v: number }
+export interface SparkSeries { points: SparkPoint[]; color: string; label?: string }
 
 interface Props {
   points: SparkPoint[]
@@ -13,64 +15,114 @@ interface Props {
   formatTime?: (t: number) => string
   /** 历史模式的窗口边界 [from, to]：x 轴按窗口缩放，数据不足时缺失部分留空而非拉伸 */
   xDomain?: [number, number]
+  /** 固定纵轴（CPU 卡模式 0–100%）；缺省按数据自动缩放 */
+  yDomain?: [number, number]
+  /** 多序列（补17）：提供时按线渲染（无面积填充），单序列走 points/color */
+  multi?: SparkSeries[]
 }
 
 const W = 300
 
-export function Sparkline({ points, color, height = 44, threshold = null, formatValue, formatTime, xDomain }: Props) {
+export function Sparkline({ points, color, height = 44, threshold = null, formatValue, formatTime, xDomain, yDomain, multi }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const plotRef = useRef<HTMLDivElement>(null)
-  const [hover, setHover] = useState<{ x: number; y: number; p: SparkPoint } | null>(null)
+  const [hover, setHover] = useState<{ x: number; y: number; t: number } | null>(null)
 
-  const { path, area, min, max } = useMemo(() => {
-    const pts = points.filter((p) => p.v != null && isFinite(p.v))
-    if (pts.length < 2) return { path: '', area: '', min: 0, max: 0 }
+  const series: SparkSeries[] = multi && multi.length ? multi : [{ points, color }]
+
+  const { paths, min, max } = useMemo(() => {
     let mn = Infinity, mx = -Infinity
-    for (const p of pts) { if (p.v < mn) mn = p.v; if (p.v > mx) mx = p.v }
+    for (const s of series) {
+      for (const p of s.points) { if (p.v == null || !isFinite(p.v)) continue; if (p.v < mn) mn = p.v; if (p.v > mx) mx = p.v }
+    }
+    if (!isFinite(mn)) { mn = 0; mx = 0 }
     if (threshold != null) { mn = Math.min(mn, threshold); mx = Math.max(mx, threshold) }
+    if (yDomain) { mn = yDomain[0]; mx = yDomain[1] }
     if (mx - mn < 1e-9) { mn -= 0.5; mx += 0.5 }
-    const t0 = xDomain ? xDomain[0] : pts[0].t
-    const t1 = xDomain ? xDomain[1] : pts[pts.length - 1].t
+    let t0 = xDomain ? xDomain[0] : Infinity
+    let t1 = xDomain ? xDomain[1] : -Infinity
+    for (const s of series) {
+      const valid = s.points.filter((p) => p.v != null && isFinite(p.v))
+      if (!valid.length) continue
+      if (!xDomain) {
+        t0 = Math.min(t0, valid[0].t)
+        t1 = Math.max(t1, valid[valid.length - 1].t)
+      }
+    }
+    if (!isFinite(t0)) { t0 = 0; t1 = 1 }
     const span = Math.max(1, t1 - t0)
     const H = height
     const X = (t: number) => ((t - t0) / span) * W
     const Y = (v: number) => H - 3 - ((v - mn) / (mx - mn)) * (H - 6)
-    let d = `M ${X(pts[0].t).toFixed(1)} ${Y(pts[0].v).toFixed(1)}`
-    for (let i = 1; i < pts.length; i++) d += ` L ${X(pts[i].t).toFixed(1)} ${Y(pts[i].v).toFixed(1)}`
-    const a = `${d} L ${X(t1).toFixed(1)} ${H} L ${X(t0).toFixed(1)} ${H} Z`
-    return { path: d, area: a, min: mn, max: mx }
-  }, [points, height, threshold, xDomain])
+    const out = series.map((s, si) => {
+      const pts = s.points.filter((p) => p.v != null && isFinite(p.v))
+      if (pts.length < 2) return { d: '', area: '', color: s.color, filled: false }
+      let d = `M ${X(pts[0].t).toFixed(1)} ${Y(pts[0].v).toFixed(1)}`
+      for (let i = 1; i < pts.length; i++) d += ` L ${X(pts[i].t).toFixed(1)} ${Y(pts[i].v).toFixed(1)}`
+      const filled = !multi || si === 0
+      const area = filled ? `${d} L ${X(pts[pts.length - 1].t).toFixed(1)} ${H} L ${X(pts[0].t).toFixed(1)} ${H} Z` : ''
+      return { d, area, color: s.color, filled }
+    })
+    return { paths: out, min: mn, max: mx }
+  }, [series, height, threshold, xDomain, yDomain]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const onMove = (e: React.MouseEvent) => {
     const el = plotRef.current
-    if (!el || points.length < 2) return
+    if (!el) return
     const rect = el.getBoundingClientRect()
     const fx = (e.clientX - rect.left) / rect.width
-    const pts = points.filter((p) => p.v != null && isFinite(p.v))
-    if (pts.length < 2) return
-    const t0 = xDomain ? xDomain[0] : pts[0].t
-    const t1 = xDomain ? xDomain[1] : pts[pts.length - 1].t
-    const target = t0 + fx * (t1 - t0)
-    // 最近点
-    let best = pts[0]
-    for (const p of pts) if (Math.abs(p.t - target) < Math.abs(best.t - target)) best = p
+    let t0 = xDomain ? xDomain[0] : Infinity
+    let t1 = xDomain ? xDomain[1] : -Infinity
+    for (const s of series) {
+      const valid = s.points.filter((p) => p.v != null && isFinite(p.v))
+      if (!valid.length) continue
+      if (!xDomain) { t0 = Math.min(t0, valid[0].t); t1 = Math.max(t1, valid[valid.length - 1].t) }
+    }
+    if (!isFinite(t0)) return
+    const target = t0 + fx * Math.max(1, t1 - t0)
+    // 全体序列点里找最近时间
+    let best: SparkPoint | null = null
+    for (const s of series) {
+      for (const p of s.points) {
+        if (p.v == null || !isFinite(p.v)) continue
+        if (!best || Math.abs(p.t - target) < Math.abs(best.t - target)) best = p
+      }
+    }
+    if (!best) return
     const H = height
-    const mn = min, mx = max
-    const Y = (v: number) => H - 3 - ((v - mn) / Math.max(1e-9, mx - mn)) * (H - 6)
-    setHover({ x: fx * rect.width, y: Y(best.v) * (rect.height / H), p: best })
+    const Y = (v: number) => H - 3 - ((v - min) / Math.max(1e-9, max - min)) * (H - 6)
+    setHover({ x: fx * rect.width, y: Y(best.v) * (rect.height / H), t: best.t })
   }
 
   const fmtV = formatValue ?? ((v: number) => (v == null ? '—' : v.toFixed(1)))
   const fmtT = formatTime ?? ((t: number) => new Date(t * 1000).toLocaleTimeString())
 
-  const valid = points.filter((p) => p.v != null && isFinite(p.v))
-  const t0 = xDomain ? xDomain[0] : (valid.length ? valid[0].t : 0)
-  const t1 = xDomain ? xDomain[1] : (valid.length ? valid[valid.length - 1].t : 1)
-  const hx = hover ? ((hover.p.t - t0) / Math.max(1, t1 - t0)) * W : 0
+  const hasData = paths.some((p) => p.d)
+  const hoverRows = hover
+    ? series.map((s) => {
+        const valid = s.points.filter((p) => p.v != null && isFinite(p.v))
+        let best: SparkPoint | null = null
+        for (const p of valid) if (!best || Math.abs(p.t - hover.t) < Math.abs(best.t - hover.t)) best = p
+        return { color: s.color, label: s.label, v: best?.v ?? null }
+      })
+    : []
+  const hx = hover
+    ? (() => {
+        let t0 = xDomain ? xDomain[0] : Infinity
+        let t1 = xDomain ? xDomain[1] : -Infinity
+        for (const s of series) {
+          const valid = s.points.filter((p) => p.v != null && isFinite(p.v))
+          if (!valid.length) continue
+          if (!xDomain) { t0 = Math.min(t0, valid[0].t); t1 = Math.max(t1, valid[valid.length - 1].t) }
+        }
+        if (!isFinite(t0)) return 0
+        return ((hover.t - t0) / Math.max(1, t1 - t0)) * W
+      })()
+    : 0
 
   return (
     <div ref={ref} className="spark" style={{ height }}>
-      {path ? (
+      {hasData ? (
         <>
           {/* 简单纵坐标（用户反馈 2026-12-29）：上=窗口最大值，下=最小值 */}
           <div className="spark-yaxis">
@@ -79,8 +131,12 @@ export function Sparkline({ points, color, height = 44, threshold = null, format
           </div>
           <div ref={plotRef} className="spark-plot" onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
             <svg viewBox={`0 0 ${W} ${height}`} preserveAspectRatio="none">
-              <path d={area} fill={color} opacity={0.12} />
-              <path d={path} fill="none" stroke={color} strokeWidth={2} vectorEffect="non-scaling-stroke" />
+              {paths.map((p, i) => (
+                <g key={i}>
+                  {p.filled && <path d={p.area} fill={p.color} opacity={0.12} />}
+                  <path d={p.d} fill="none" stroke={p.color} strokeWidth={multi ? 1.5 : 2} vectorEffect="non-scaling-stroke" />
+                </g>
+              ))}
               {threshold != null && (
                 <line
                   x1={0} x2={W}
@@ -92,14 +148,19 @@ export function Sparkline({ points, color, height = 44, threshold = null, format
               {hover && (
                 <>
                   <line x1={hx} x2={hx} y1={0} y2={height} stroke="var(--text2)" strokeWidth={1} opacity={0.6} vectorEffect="non-scaling-stroke" />
-                  <circle cx={hx} cy={hover.y} r={3} fill={color} />
                 </>
               )}
             </svg>
             {hover && (
-              <div className="spark-tooltip" style={{ left: hover.x + 12, top: Math.max(0, hover.y - 30) }}>
-                <div className="t">{fmtT(hover.p.t)}</div>
-                <div><b style={{ color }}>{fmtV(hover.p.v)}</b></div>
+              <div className="spark-tooltip" style={{ left: hover.x + 12, top: Math.max(0, hover.y - 30 - hoverRows.length * 6) }}>
+                <div className="t">{fmtT(hover.t)}</div>
+                {hoverRows.map((r, i) => (
+                  <div key={i}>
+                    <span style={{ display: 'inline-block', width: 7, height: 7, borderRadius: 4, background: r.color, marginRight: 5 }} />
+                    {r.label && <b style={{ color: 'var(--text2)', marginRight: 4 }}>{r.label}</b>}
+                    <b style={{ color: r.color }}>{r.v != null ? fmtV(r.v) : '—'}</b>
+                  </div>
+                ))}
               </div>
             )}
           </div>

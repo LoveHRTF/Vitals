@@ -148,6 +148,8 @@ export interface ConfigResponse {
   tray_readout?: boolean
   /** 日志最大保留天数（默认 7；更早采样删除） */
   log_retention_days?: number
+  /** CPU 卡显示模式（补17）：total / type / core */
+  cpu_display_mode?: string
 }
 
 export interface HubHost {

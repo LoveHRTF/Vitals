@@ -69,6 +69,13 @@ pub struct Config {
     /// 日志最大保留天数（用户反馈 2026-12-29 补15）：默认 7 天，更早的采样删掉
     #[serde(default = "default_retention_days")]
     pub log_retention_days: u32,
+    /// CPU 卡显示模式（补17）：total（总利用率）/ type（分核心类型 P/E/S）/ core（逐核心独立）
+    #[serde(default = "default_cpu_mode")]
+    pub cpu_display_mode: String,
+}
+
+fn default_cpu_mode() -> String {
+    "total".to_string()
 }
 
 fn default_retention_days() -> u32 {
@@ -93,6 +100,7 @@ impl Default for Config {
             toolbar_time_controls: true,
             tray_readout: false,
             log_retention_days: default_retention_days(),
+            cpu_display_mode: default_cpu_mode(),
         }
     }
 }

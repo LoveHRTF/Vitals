@@ -329,6 +329,8 @@ button { font-family: var(--font); }
 }
 .card-menu-pop button:hover:not(:disabled) { background: var(--bg); }
 .card-menu-pop button:disabled { opacity: 0.35; cursor: default; }
+.card-menu-pop button.on { color: var(--green); }
+.card-menu-sep { display: block; height: 1px; background: var(--border); margin: 4px 2px; }
 
 .mem-bar {
   display: flex; gap: 2px; height: 6px; margin-top: 6px; border-radius: 3px; overflow: hidden;
