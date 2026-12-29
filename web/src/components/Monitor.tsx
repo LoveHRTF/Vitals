@@ -255,43 +255,71 @@ export function Monitor() {
     hide: () => patchCards({ hidden_cards: [...hidden, id] }),
   })
 
-  // 拖拽排序（HTML5 DnD：整卡 draggable，drop 到目标卡位置；用户反馈 2026-12-29）
-  // WKWebView 兼容（用户反馈：能拖但放下不换位置）：源 id 走 ref 不依赖 dataTransfer
-  // （WKWebView drop 时 getData 可能回空串/受限），dataTransfer 访问全部 try 包裹。
+  // 拖拽排序（用户反馈 2026-12-29；补10/补11：WKWebView 的 HTML5 DnD 整个不可靠
+  // ——drop 事件根本不触发——改为指针事件自实现：mousedown 起步、移动 >6px 开拖、
+  // 全局 mouseup 用 elementFromPoint 找落点卡。Chromium/WKWebView 行为一致。）
   const [dragging, setDragging] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState<string | null>(null)
   const dragSrc = useRef<string | null>(null)
+  const dragPending = useRef<{ id: string; x: number; y: number } | null>(null)
   const lastDragEnd = useRef(0)
-  const dragProps = (id: string) => ({
-    draggable: true,
-    onDragStart: (e: React.DragEvent) => {
-      try { e.dataTransfer.setData('text/plain', id); e.dataTransfer.effectAllowed = 'move' } catch { /* WKWebView dataTransfer 受限 */ }
-      dragSrc.current = id
-      setDragging(id)
-    },
-    onDragEnter: (e: React.DragEvent) => { e.preventDefault(); if (dragOver !== id) setDragOver(id) },
-    onDragOver: (e: React.DragEvent) => {
-      e.preventDefault()
-      try { e.dataTransfer.dropEffect = 'move' } catch { /* 同上 */ }
-      if (dragOver !== id) setDragOver(id)
-    },
-    onDragLeave: () => setDragOver((v) => (v === id ? null : v)),
-    onDrop: (e: React.DragEvent) => {
-      e.preventDefault()
-      let src = dragSrc.current
-      try { src = e.dataTransfer?.getData('text/plain') || src } catch { /* 同上 */ }
-      setDragging(null); setDragOver(null); dragSrc.current = null
-      if (!src || src === id) return
-      const v = visible.filter((x) => x !== src)
-      const at = v.indexOf(id)
-      v.splice(at < 0 ? v.length : at, 0, src)
-      patchCards({ card_order: v })
-    },
-    onDragEnd: () => {
-      setDragging(null); setDragOver(null); dragSrc.current = null
+
+  // window mouseup 常挂（不随 dragging 状态挂/摘）：快速拖拽时 React effect 可能
+  // 赶不上 mouseup（补11 Chromium 回归教训）；latest visible/patchCards 走 ref。
+  const visibleRef = useRef<string[]>([])
+  visibleRef.current = visible
+  const patchCardsRef = useRef(patchCards)
+  patchCardsRef.current = patchCards
+  useEffect(() => {
+    // 全局 mousemove：起拖判定不能只靠源卡上的事件——Playwright/快速拖拽时
+    // mousedown 后第一个 move 可能直接落在目标卡上（补11）。
+    const move = (e: MouseEvent) => {
+      const p = dragPending.current
+      if (!p || dragSrc.current) return
+      if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6) {
+        dragSrc.current = p.id
+        setDragging(p.id)
+      }
+    }
+    const up = (e: MouseEvent) => {
+      const src = dragSrc.current
+      dragPending.current = null
+      if (!src) return
+      dragSrc.current = null
+      setDragging(null); setDragOver(null)
       lastDragEnd.current = Date.now()
+      const el = document.elementFromPoint(e.clientX, e.clientY)
+      const targetId = el?.closest('[data-card]')?.getAttribute('data-card')
+      if (!targetId || targetId === src) return
+      const v = visibleRef.current.filter((x) => x !== src)
+      const at = v.indexOf(targetId)
+      v.splice(at < 0 ? v.length : at, 0, src)
+      patchCardsRef.current({ card_order: v })
+    }
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', up)
+    return () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up) }
+  }, [])
+
+  const dragProps = (id: string) => ({
+    onMouseDown: (e: React.MouseEvent) => {
+      if (e.button !== 0) return
+      dragPending.current = { id, x: e.clientX, y: e.clientY }
     },
-    // WKWebView 拖放结束后可能补发 click → 吞掉，避免误展开卡片
+    onMouseMove: (e: React.MouseEvent) => {
+      // 已在拖：只更新落点高亮
+      if (dragSrc.current) {
+        if (dragOver !== id) setDragOver(id)
+        return
+      }
+      const p = dragPending.current
+      if (!p || p.id !== id) return
+      if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6) {
+        dragSrc.current = id
+        setDragging(id)
+      }
+    },
+    // 拖放结束后 400ms 内的 click 吞掉，避免误展开卡片
     onClickCapture: (e: React.MouseEvent) => {
       if (Date.now() - lastDragEnd.current < 400) { e.stopPropagation(); e.preventDefault() }
     },

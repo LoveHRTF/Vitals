@@ -351,3 +351,11 @@ P0 用例（T1 全部、T2-01/02/05、T4-01、T5-01/04/05、T6-01/02、T8-01/02/
 |----|------|------|
 | T15-16d 拖拽（加固后回归） | ✅ | Chromium 路径不变：proc 拖到 temp 前、reload 保持；68/68 过 |
 | WKWebView 实机 | ⏳ | dataTransfer 改 ref 传源 id + dragEnter preventDefault + 拖后 click 吞掉；待用户实机确认 |
+
+## R2 补11 执行记录（2026-12-29 · build 2026-12-29J · 用户反馈：WKWebView 拖拽毫无反应）
+
+| ID | 结果 | 说明 |
+|----|------|------|
+| T15-16d 拖拽（指针事件版） | ✅ | HTML5 DnD 弃用，改 mousedown/全局 mousemove/mouseup 自实现；Chromium：proc 拖到 temp 前、reload 保持；68/68 过 |
+| 回归抓 bug | ✅ | ① mouseup 监听随 dragging 状态挂/摘 → React 异步赶不上快速拖拽 → 改常挂；② 起拖判定只在源卡 mousemove → 快速拖拽第一跳落在目标卡 → 改全局 mousemove |
+| WKWebView 实机 | ⏳ | 指针事件为系统级，WKWebView 无原生 DnD 依赖；待用户确认 |

@@ -5,6 +5,22 @@
 
 ---
 
+## 2026-12-29（第十六轮补11）· 拖拽改指针事件自实现（WKWebView HTML5 DnD 整个不可靠，build 2026-12-29J）
+
+用户：没有任何反应啊，还是和原来的一样。（补10 的 dataTransfer 加固无效）
+
+结论：Tauri 的 WKWebView 里 HTML5 DnD（dragstart/dragover/drop）根本走不通——drop 事件不触发。弃用原生 DnD，改 **pointer/mouse 事件自实现**，Chromium 与 WKWebView 行为一致：
+
+- mousedown（左键）记 `dragPending`；**全局 window mousemove** 判位移 >6px 起拖（不能只靠源卡上的 mousemove——快速拖拽/Playwright 时第一个 move 直接落在目标卡上）；源卡半透明+投影，落点卡绿框。
+- **全局 window mouseup 常挂**（不随 dragging 状态挂/摘——补10 的 effect 随状态挂，React 异步渲染赶不上快速 mouseup）：`elementFromPoint` 找落点卡 → 插到其位置 → `config.card_order` 持久化。
+- latest visible/patchCards 走 ref（常挂闭包不 stale）。
+- 拖后 400ms 内 click 吞掉（onClickCapture），防误展开。
+- `.grid-item { user-select: none }` 防拖时选中文字。
+
+测试：Chromium 回归抓出两个真 bug（effect 挂载时机、起拖判定位置）——68/68 绿；click_tour 干净。WKWebView 实机待用户确认。
+
+---
+
 ## 2026-12-29（第十六轮补10）· 拖拽放下不换位置：WKWebView DnD 加固（build 2026-12-29I）
 
 用户：能拖动了，但是放下的时候并没有改变任何位置。

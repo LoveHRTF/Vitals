@@ -92,11 +92,13 @@ body {
 .grid {
   display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 14px;
 }
-/* 拖拽排序（用户反馈 2026-12-29）：卡片包一层 grid-item，大卡跨 2 列移到这里 */
-.grid-item { min-width: 0; display: flex; }
+/* 拖拽排序（用户反馈 2026-12-29）：卡片包一层 grid-item，大卡跨 2 列移到这里。
+   指针事件自实现（补11：WKWebView HTML5 DnD 不可靠），user-select:none 防拖时选中文字 */
+.grid-item { min-width: 0; display: flex; user-select: none; -webkit-user-select: none; }
 .grid-item > .card { flex: 1; }
 .grid-item.big-item { grid-column: span 2; }
 .grid-item.dragging { opacity: 0.45; }
+.grid-item.dragging > .card { box-shadow: 0 6px 18px rgba(0,0,0,0.35); }
 .grid-item.drag-over > .card { border-color: var(--green); box-shadow: 0 0 0 1px var(--green); }
 @media (max-width: 900px) {
   .grid { grid-template-columns: repeat(2, 1fr); }
