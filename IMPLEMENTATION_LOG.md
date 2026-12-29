@@ -5,6 +5,22 @@
 
 ---
 
+## 2026-12-28（第十五轮）· 删掉所有冗长平台声明（build 2026-12-28Y）
+
+用户："macOS 27 无路径"、"idle 正常"这类无用的声明全删掉。
+
+逐处清理：
+- **Monitor GPU 卡**副行 "利用率：macOS 27 无路径" → 空（有功耗/温度就显示）。
+- **Monitor ANE 卡**副行 " neural engine 功耗 · 利用率 macOS 27 无路径" / "利用率：无路径 · 功耗靠 powermetrics" → "神经网络引擎"。
+- **Monitor 风扇卡**副行 "静音停转（idle 正常）" / "Fan N · 推断转速（macOS 27 无 SMC 实测）" / "SMC 不可用（macOS 27）" → 0 rpm 显示"静音"、>0 显示风扇名。
+- **ExpandedChart** 块标题 "GPU 功耗（利用率 macOS 27 无路径）"→"GPU 功耗"、"ANE 功耗（利用率无路径）"→"ANE 功耗"、"风扇（SMC，macOS ≤26）"→"风扇"。
+- **HubView** GPU 温度兜底 "利用率无路径" → "—"。
+- **About** 版本行去掉 "(macOS 27 降级模式：SMC/IOReport 值 API 缺失，见 IMPLEMENTATION_PUZZLE)"。
+
+实测 28Y 全页扫描：macOS 27 / 无路径 / idle / SMC / 推断 / 降级 / IOReport 一个不剩。卡片干净：风扇 "0 rpm · 静音"、ANE "0.00 W · 神经网络引擎"、GPU "— · 0.4 W · 40 °C"。
+
+---
+
 ## 2026-12-28（第十轮半）· 风扇 idle 0 rpm 不再念"无 SMC"（build 2026-12-28X）
 
 用户：风扇待机不转很正常，为什么 0 还提示"无 SMC"？
