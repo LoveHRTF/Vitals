@@ -101,7 +101,8 @@ export function Monitor() {
         .catch(() => { /* 下轮重试 */ })
     }
     load()
-    const iv = setInterval(load, isLive ? 0 : 15000)
+    // hist 模式 3s 轮询：所选窗口（尤其 now-ending 预设）的末点随新数据持续刷新
+    const iv = setInterval(load, isLive ? 0 : 3000)
     return () => { cancelled = true; clearInterval(iv) }
   }, [isLive, range?.from, range?.to])
 
@@ -117,16 +118,16 @@ export function Monitor() {
   const snap: Snapshot | null = snapshot
   const th = config?.thresholds
   const latest = (name: string): number | null => {
-    if (isLive) {
-      const f = frames[frames.length - 1]
-      if (!f) return null
-      // 帧停更（tick 卡住/WS 假死）>3s → 视为无效，让 lv 回退到 1s snapshot 兜底，
-      // 否则 latest 会一直返回那帧的旧值、卡片冻住。
-      if (Date.now() - f.ts_ms > 3000) return null
-      return FRAME_SERIES[name](f)
+    // 大数字一律优先最新 WS 帧（1Hz）——WS 与 timeMode 无关，hist 模式下帧照样在推，
+    // 所以非 Live 模式的大数字也能秒级刷新（之前 hist 读历史末点 + stale snapshot → 冻住）。
+    const f = frames[frames.length - 1]
+    if (f && Date.now() - f.ts_ms <= 3000) return FRAME_SERIES[name](f)
+    // 帧停更 >3s：hist 模式回退历史末点；live 模式返回 null（由 lv 的 curVal=snapshot 兜底）
+    if (!isLive) {
+      const rows = hist?.[name]
+      return rows && rows.length ? rows[rows.length - 1][1] : null
     }
-    const rows = hist?.[name]
-    return rows && rows.length ? rows[rows.length - 1][1] : null
+    return null
   }
 
   // 当前值优先用 snapshot（REST 首屏），live 时用最新帧
@@ -135,10 +136,11 @@ export function Monitor() {
     disk: snap.disk, net: snap.net, battery: snap.battery, fans: snap.fans, temps: snap.temps,
   } : null
 
-  // live：最新帧（WS 1Hz）优先，snapshot（10s 轮询）兜底——否则功耗/温度/磁盘/网络
-  // 只会跟着 10s 的 snapshot 跳，看着像不实时刷新。历史模式：snapshot/历史优先。
+  // 大数字一律优先 frameVal：live = 最新 WS 帧（1Hz 当前值）；hist = 所选窗口历史末点
+  // （随历史轮询刷新）。snapshot 仅兜底（首屏/帧停/历史未加载）。之前 hist 模式优先 stale
+  // snapshot → 大数字冻住不刷新。
   const lv = <T,>(frameVal: T | null | undefined, curVal: T | null | undefined, dflt: T): T =>
-    isLive ? (frameVal ?? curVal ?? dflt) : (curVal ?? frameVal ?? dflt)
+    frameVal ?? curVal ?? dflt
 
   const cpuUtil = lv(latest('cpu.util'), cur?.cpu.util, 0)
   const cpuTemp = lv(latest('cpu.temp_c'), cur?.cpu.temp_c, null)
