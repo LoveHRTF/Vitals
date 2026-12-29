@@ -127,7 +127,7 @@ const CARD_CHARTS: Record<string, ChartBlock[]> = {
     ], height: 200 },
   ],
   net: [
-    { title: '网络（全接口合计；逐接口分解见主界面卡片副行）', series: [
+    { title: '网络（全接口合计；逐接口明细见下表）', series: [
       { name: 'net.rx_mbs', label: '↓ 收', color: BLUE, unit: 'MB/s', fmt: fmtMbs },
       { name: 'net.tx_mbs', label: '↑ 发', color: GREEN, unit: 'MB/s', fmt: fmtMbs },
     ], height: 200 },
@@ -548,6 +548,7 @@ export function ExpandedView() {
         {expanded === 'battery' && <Timeline kind="battery" from={from} to={to} />}
 
         {expanded === 'proc' && <ProcessTable />}
+        {expanded === 'net' && <NetIfaceTable />}
         {(diskMatch || expanded === 'ssd') && <SsdTable />}
         {diskMatch && diskIdx >= 0 && <DiskCapacityInfo dev={diskDevices[diskIdx]} />}
         {!diskMatch && expanded === 'capacity' && <CapacityInfo />}
@@ -613,6 +614,34 @@ function ProcessTable() {
               <td>{p.mem_mb.toFixed(0)}</td>
               <td>{p.disk_read_mbs.toFixed(2)}</td>
               <td>{p.disk_write_mbs.toFixed(2)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function NetIfaceTable() {
+  const { snapshot } = useStore()
+  const net = snapshot?.net ?? {}
+  const rows = Object.entries(net).sort((a, b) => (b[1].rx_mbs + b[1].tx_mbs) - (a[1].rx_mbs + a[1].tx_mbs))
+  if (!rows.length) return <div className="hint" style={{ marginTop: 12 }}>暂无接口数据</div>
+  return (
+    <div className="proc-table-wrap" style={{ marginTop: 12 }}>
+      <div className="section-title">逐接口（if_data 计数差分，按流量排序）</div>
+      <table className="proc-table">
+        <thead>
+          <tr><th>接口</th><th>↓ MB/s</th><th>↑ MB/s</th><th>错/秒</th><th>丢/秒</th></tr>
+        </thead>
+        <tbody>
+          {rows.map(([k, i]) => (
+            <tr key={k}>
+              <td className="proc-name">{k}</td>
+              <td>{i.rx_mbs.toFixed(2)}</td>
+              <td>{i.tx_mbs.toFixed(2)}</td>
+              <td>{((i.rx_err_ps ?? 0) + (i.tx_err_ps ?? 0)).toFixed(1)}</td>
+              <td>{((i.rx_drop_ps ?? 0) + (i.tx_drop_ps ?? 0)).toFixed(1)}</td>
             </tr>
           ))}
         </tbody>

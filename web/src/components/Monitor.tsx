@@ -368,9 +368,16 @@ export function Monitor() {
         sub={
           <>
             ↑ 发送 {fmtRate(netTx)}
-            {Object.keys(cur?.net ?? {}).length > 1 && (
-              <> · {Object.entries(cur!.net).map(([k, i]) => `${k} ↓${fmtRate(i.rx_mbs)} ↑${fmtRate(i.tx_mbs)}`).join(' · ')}</>
-            )}
+            {/* 用户反馈 2026-12-29：macOS 枚举 en0-en6 等 7 个接口，全列太长。
+                只列有流量的（≥0.05 MB/s）且 ≥2 个时才显示；全量明细在展开视图。 */}
+            {(() => {
+              const active = Object.entries(cur?.net ?? {}).filter(([, i]) => i.rx_mbs + i.tx_mbs >= 0.05)
+              if (active.length < 2) return null
+              return (
+                <> · {active.slice(0, 3).map(([k, i]) => `${k} ↓${fmtRate(i.rx_mbs)} ↑${fmtRate(i.tx_mbs)}`).join(' · ')}
+                  {active.length > 3 && ` 等 ${active.length} 个`}</>
+              )
+            })()}
             {wifi && <span> · Wi-Fi {wifi.ssid || '(未授权SSID)'} {wifi.rssi != null && `${wifi.rssi} dBm`}{wifi.channel != null && ` ch${wifi.channel}`}{wifi.tx_rate_mbps != null && ` ${wifi.tx_rate_mbps.toFixed(0)} Mbps`}</span>}
             {tcp > 0 && <span> · TCP {tcp}</span>}
           </>
