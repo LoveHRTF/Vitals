@@ -270,6 +270,7 @@ struct ConfigPatch {
     alert_silence_until: Option<i64>,
     custom_series: Option<Vec<String>>,
     toolbar_time_controls: Option<bool>,
+    tray_readout: Option<bool>,
 }
 
 /// config 富化响应（get/post 共用）：About 页 "服务与访问" 卡数据（DESIGN §5）
@@ -299,6 +300,7 @@ fn config_response(state: &Arc<AppState>) -> axum::response::Response {
         "alert_silence_until": cfg.alert_silence_until,
         "custom_series": cfg.custom_series,
         "toolbar_time_controls": cfg.toolbar_time_controls,
+        "tray_readout": cfg.tray_readout,
     });
     axum::Json(body).into_response()
 }
@@ -364,6 +366,9 @@ async fn post_config(
         }
         if let Some(tt) = patch.toolbar_time_controls {
             cfg.toolbar_time_controls = tt;
+        }
+        if let Some(tr) = patch.tray_readout {
+            cfg.tray_readout = tr;
         }
         if let Err(e) = cfg.save() {
             return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();

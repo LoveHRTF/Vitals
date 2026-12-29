@@ -51,6 +51,7 @@ ok('topbar icons present', await page.evaluate(() => [...document.querySelectorA
 // 设置里开启后出现
 await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
 await page.waitForTimeout(800)
+ok('tray readout toggle in About', await page.evaluate(() => [...document.querySelectorAll('.switch-row')].some((r) => r.textContent.includes('菜单栏托盘读数'))))
 await page.evaluate(() => {
   const rows = [...document.querySelectorAll('.switch-row')]
   const row = rows.find((r) => r.textContent.includes('顶栏时间控件'))
@@ -83,7 +84,11 @@ const battSub = await page.evaluate(() => document.querySelector('[data-card="ba
 ok('battery health', /健康 \d+%|无电池/.test(battSub), battSub)
 
 console.log('== T-R2-08 逐盘卡（信息集中）+ 展开表 ==')
-const diskSub = await page.evaluate(() => document.querySelector('[data-card="disk-disk0"] .card-sub')?.textContent ?? '')
+const diskTitle = await page.evaluate(() => document.querySelector('[data-card="disk-disk0"] .card-title')?.textContent ?? '')
+ok('disk card title = volume name', diskTitle === 'Macintosh HD', diskTitle)
+const diskSub0 = await page.evaluate(() => document.querySelector('[data-card="disk-disk0"] .card-sub')?.textContent ?? '')
+ok('disk card sub starts with bsd', diskSub0.startsWith('disk0'), diskSub0)
+const diskSub = diskSub0
 ok('disk card has model+health+temp+TB', /APPLE SSD/.test(diskSub) && /健康/.test(diskSub) && /°C/.test(diskSub) && /TB/.test(diskSub), diskSub)
 ok('disk card has capacity', /GB|TB/.test(diskSub), diskSub)
 await page.click('[data-card="disk-disk0"]')

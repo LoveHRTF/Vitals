@@ -45,7 +45,7 @@ export interface MemMetrics {
   bw_read_gbs?: number | null; bw_write_gbs?: number | null
 }
 export interface DiskDevIo {
-  name: string; read_mbs: number; write_mbs: number
+  name: string; display_name?: string; read_mbs: number; write_mbs: number
   size_gb?: number
   vol_used_gb?: number | null
   vol_free_gb?: number | null
@@ -143,6 +143,7 @@ export interface ConfigResponse {
   alert_silence_until?: number
   custom_series?: string[]
   toolbar_time_controls?: boolean
+  tray_readout?: boolean
 }
 
 export interface HubHost {

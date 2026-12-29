@@ -126,6 +126,9 @@ pub struct DiskMetrics {
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct DiskDevIo {
     pub name: String,
+    /// 显示名（卷名优先：Macintosh HD / Backups of …；否则介质名；否则同 name）
+    #[serde(default)]
+    pub display_name: String,
     pub read_mbs: f64,
     pub write_mbs: f64,
     /// 整盘容量 GB（IOMedia Size，十进制；0 = 未知）

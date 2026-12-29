@@ -434,11 +434,11 @@ export function Monitor() {
       (ssd?.pct_used ?? 0) >= 90 || (ssd?.critical_warning ?? 0) !== 0 || (ssd?.media_errors ?? 0) > 0 || (ssd?.temp_c ?? 0) >= 80
     return (
       <Card
-        key={d.name} id={`disk-${d.name}`} title={d.name} icon={<IconDisk />}
+        key={d.name} id={`disk-${d.name}`} title={d.display_name || d.name} icon={<IconDisk />}
         value={rateParts(d.read_mbs).v} unit={`${rateParts(d.read_mbs).u} ↓`}
         sub={
           <>
-            ↑ {fmtRate(d.write_mbs)}
+            {d.name} · ↑ {fmtRate(d.write_mbs)}
             {ssd?.model && <> · {ssd.model}</>}
             {ssd?.temp_c != null && <> · {ssd.temp_c.toFixed(0)} °C</>}
             {ssd?.pct_used != null && <> · 健康 {(100 - ssd.pct_used).toFixed(0)}%</>}

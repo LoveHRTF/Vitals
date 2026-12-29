@@ -171,13 +171,29 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            // 托盘快速读数（R2.1 功能 #3，iStat 式）：菜单栏文字 "CPU 42% · MEM 18G"，2s 刷新
+            // 托盘快速读数（R2.1 功能 #3，iStat 式）：菜单栏文字 "CPU 42% · MEM 18G"，2s 刷新。
+            // 用户反馈 2026-12-29：默认关（只留图标），设置（About）里开 config.tray_readout。
             {
                 let tray2 = tray.clone(); // TrayIcon: Clone
                 std::thread::spawn(move || {
                     let mut last = String::new();
+                    let mut readout_on: Option<bool> = None;
                     loop {
                         std::thread::sleep(std::time::Duration::from_secs(2));
+                        let on = http("GET", "/api/v1/config", None)
+                            .ok()
+                            .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok())
+                            .and_then(|v| v["tray_readout"].as_bool());
+                        if on != readout_on {
+                            readout_on = on;
+                            if on == Some(false) {
+                                last.clear();
+                                let _ = tray2.set_title(None::<&str>);
+                            }
+                        }
+                        if on != Some(true) {
+                            continue;
+                        }
                         let body = match http("GET", "/api/v1/snapshot", None) {
                             Ok(b) => b,
                             Err(_) => continue,

@@ -5,6 +5,23 @@
 
 ---
 
+## 2026-12-29（第十六轮补3）· 磁盘标题用名字 + 托盘读数改进设置（build 2026-12-29B）
+
+用户：硬盘除了 disk0/1/2/3 应该能读到名字，标题用名字、编号放副行；toolbar 还是显示 CPU 和内存，没改回图标，也没加进设置。
+
+**磁盘名字**（`disk.rs` resolve_display_names）：
+- `diskutil list` 收全部标识符（头行 /dev/diskN + 缩进卷行末列 diskNsM，token 扫描 disk\d+(s\d+)?）；逐标识符 `diskutil info` 解析 Volume Name / Part of Whole / APFS Physical Store / Device / Media Name / Mounted / Mount Point。
+- 卷→整盘链：卷的 Part of Whole 是容器时用容器的 "APFS Physical Store: disk0s2" 剥 sK 得整盘。
+- 整盘显示名优先级：挂载点 "/" 的根卷（Macintosh HD）> 已挂载卷（Backups of Microsoft Surface Pro 9）> 第一个有名卷 > 介质名（APPLE SSD AP1024Z / Disk Image）> bsd。
+- 实测：disk0 → "Macintosh HD"（首版错拿 "VM" 杂卷——加 Mount Point "/" 优先后正确）；disk4（16TB TM 备份 image）→ "Backups of Microsoft Surface Pro 9"。
+- 60s 重扫（外置插拔）。卡片标题 = display_name，副行首 = bsd 编号（"disk0 · ↑ …"）。展开视图标题 "Macintosh HD（disk0）"。
+
+**托盘读数**：用户说的 "toolbar 显示 CPU 和内存" = 菜单栏托盘的 set_title 文字（R2 功能 #3）。改为 config.tray_readout 默认关（只留图标），About「服务与访问」加开关「菜单栏托盘读数（CPU / MEM 文字）」；shell 读数线程每 2s 读 config：关 → set_title(None)，开 → 恢复 2s 刷新读数。网页顶栏时间控件同批已在设置里（toolbar_time_controls，默认关）。
+
+测试：r2_ui_test 49/49（新增：卡标题=Macintosh HD、副行以 disk0 开头、About 有托盘读数开关）。
+
+---
+
 ## 2026-12-29（第十六轮补2）· 逐盘卡 + 顶栏默认精简（build 2026-12-29A）
 
 用户：1) 磁盘要显示所有内置+外置盘，每盘所有信息集中一张卡；2) 顶栏默认只留图标，其他设置里选择性开启。

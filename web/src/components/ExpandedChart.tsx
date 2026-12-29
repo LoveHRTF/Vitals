@@ -521,7 +521,7 @@ export function ExpandedView() {
         <div className="close-row">
           <button className="icon-btn" onClick={() => setExpanded(null)}>✕</button>
         </div>
-        <h2>{diskMatch ? `${diskMatch} 磁盘` : CARD_TITLES[expanded] ?? expanded}</h2>
+        <h2>{diskMatch ? `${diskDevices[diskIdx]?.display_name || diskMatch}（${diskMatch}）` : CARD_TITLES[expanded] ?? expanded}</h2>
         <div className="modal-sub">
           {new Date(from * 1000).toLocaleString()} → {new Date(to * 1000).toLocaleString()}
           {timeMode.kind === 'live' && '（默认 1h，选顶栏预设可切换）'}

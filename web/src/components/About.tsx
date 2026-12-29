@@ -180,6 +180,10 @@ export function About() {
           <span>顶栏时间控件（Live 徽章 + 预设 + 自定义区间）</span>
           <Toggle on={cfg?.toolbar_time_controls ?? false} onChange={(v) => patch({ toolbar_time_controls: v })} />
         </div>
+        <div className="switch-row">
+          <span>菜单栏托盘读数（CPU / MEM 文字）</span>
+          <Toggle on={cfg?.tray_readout ?? false} onChange={(v) => patch({ tray_readout: v })} />
+        </div>
         <div className="kv">
           <span className="k">端口</span>
           <span className="v">

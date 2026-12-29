@@ -58,6 +58,9 @@ pub struct Config {
     /// 顶栏时间控件（Live 徽章 + 预设 + 自定义区间）默认关，设置里开（用户反馈 2026-12-28）
     #[serde(default)]
     pub toolbar_time_controls: bool,
+    /// 菜单栏托盘读数（"CPU 42% · MEM 18G" 文字）默认关，设置里开（用户反馈 2026-12-29）
+    #[serde(default)]
+    pub tray_readout: bool,
 }
 
 impl Default for Config {
@@ -75,6 +78,7 @@ impl Default for Config {
             alert_silence_until: 0,
             custom_series: Vec::new(),
             toolbar_time_controls: false,
+            tray_readout: false,
         }
     }
 }
