@@ -171,11 +171,21 @@ export function Monitor() {
   // live：每帧刷新（frames 变化触发重渲染）；hist 模式 3s 轮询
   const points = useMemo(() => {
     const out: Record<string, SparkPoint[]> = {}
+    // 补27：live 但 WS 帧环空/停更（webview WS 死）时，图表回退 snapshot.history ring——
+    // 大数字本就走 snapshot 轮询兜底，图不能比数字先死
+    const freshFrame = frames.length > 0 && Date.now() - frames[frames.length - 1].ts_ms <= 5000
+    const hw = snapshot?.history
     for (const name of Object.keys(FRAME_SERIES)) {
-      out[name] = isLive ? framesToPoints(frames, name) : histToPoints(hist?.[name])
+      if (isLive && !freshFrame && hw?.series[name]?.length) {
+        const arr = hw.series[name]
+        const now = Date.now() / 1000
+        out[name] = arr.map((v, i) => ({ t: now - (arr.length - 1 - i) * hw.step_s, v }))
+      } else {
+        out[name] = isLive ? framesToPoints(frames, name) : histToPoints(hist?.[name])
+      }
     }
     return out
-  }, [frames, hist, isLive])
+  }, [frames, hist, isLive, snapshot])
 
   // 补17：CPU 多序列（type = P/E 类型均值；core = 逐核）。Y 轴固定 0–100%（yDomain）。
   // per_core 为 E 核在前：[0..e-1] = E，[e..] = P；值 0..1 → ×100。

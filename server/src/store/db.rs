@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS samples_1s (
   mem_app_gb REAL, mem_cache_gb REAL, mem_purgeable_gb REAL,
   mem_pagein_ps REAL, mem_pageout_ps REAL,
   thermal INTEGER, ssd_temp_c REAL, ssd_pct_used REAL,
-  batt_health_pct REAL, batt_rate_w REAL,
+  batt_health_pct REAL, batt_rate_w REAL, board_w REAL,
   mem_wired_gb REAL, disk_d0_r_mbs REAL, disk_d0_w_mbs REAL, disk_d1_r_mbs REAL, disk_d1_w_mbs REAL,
   per_core BLOB, temps BLOB
 );
@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS samples_1m (
   mem_app_gb REAL, mem_cache_gb REAL, mem_purgeable_gb REAL,
   mem_pagein_ps REAL, mem_pageout_ps REAL,
   thermal INTEGER, ssd_temp_c REAL, ssd_pct_used REAL,
-  batt_health_pct REAL, batt_rate_w REAL,
+  batt_health_pct REAL, batt_rate_w REAL, board_w REAL,
   mem_wired_gb REAL, disk_d0_r_mbs REAL, disk_d0_w_mbs REAL, disk_d1_r_mbs REAL, disk_d1_w_mbs REAL,
   per_core BLOB, temps BLOB
 );
@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS samples_5m (
   mem_app_gb REAL, mem_cache_gb REAL, mem_purgeable_gb REAL,
   mem_pagein_ps REAL, mem_pageout_ps REAL,
   thermal INTEGER, ssd_temp_c REAL, ssd_pct_used REAL,
-  batt_health_pct REAL, batt_rate_w REAL,
+  batt_health_pct REAL, batt_rate_w REAL, board_w REAL,
   mem_wired_gb REAL, disk_d0_r_mbs REAL, disk_d0_w_mbs REAL, disk_d1_r_mbs REAL, disk_d1_w_mbs REAL,
   per_core BLOB, temps BLOB
 );
@@ -89,6 +89,9 @@ CREATE TABLE IF NOT EXISTS hub_samples (
 /// R2 新增列 → 已存在的旧库走 ALTER（CREATE TABLE IF NOT EXISTS 不会补列）。
 /// "duplicate column" 错误忽略（幂等）。
 const MIGRATIONS: &[&str] = &[
+    "ALTER TABLE samples_1s ADD COLUMN board_w REAL",
+    "ALTER TABLE samples_1m ADD COLUMN board_w REAL",
+    "ALTER TABLE samples_5m ADD COLUMN board_w REAL",
     "ALTER TABLE samples_1s ADD COLUMN cpu_load1 REAL",
     "ALTER TABLE samples_1s ADD COLUMN cpu_load5 REAL",
     "ALTER TABLE samples_1s ADD COLUMN cpu_load15 REAL",
@@ -186,6 +189,8 @@ fn col_for(series: &str) -> Option<&'static str> {
         "cpu.e_residency" => "cpu_e_res",
         "cpu.temp_c" => "cpu_temp",
         "cpu.package_w" => "package_w",
+        "power.board_w" => "board_w",
+        "power.total_w" => "COALESCE(package_w, 0) + COALESCE(gpu_power, 0) + COALESCE(ane_power, 0)",
         "gpu.util" => "gpu_util",
         "gpu.power_w" => "gpu_power",
         "gpu.temp_c" => "gpu_temp",
@@ -277,10 +282,10 @@ impl Db {
              proc_count, thread_count, mem_app_gb, mem_cache_gb, mem_purgeable_gb,
              mem_pagein_ps, mem_pageout_ps, thermal, ssd_temp_c, ssd_pct_used,
              batt_health_pct, batt_rate_w, mem_wired_gb,
-             disk_d0_r_mbs, disk_d0_w_mbs, disk_d1_r_mbs, disk_d1_w_mbs, per_core, temps)
+             disk_d0_r_mbs, disk_d0_w_mbs, disk_d1_r_mbs, disk_d1_w_mbs, board_w, per_core, temps)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24,
                      ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45,
-                     ?46, ?47, ?48, ?49)",
+                     ?46, ?47, ?48, ?49, ?50)",
             params![
                 ts_s,
                 f.cpu.util, f.cpu.p_residency, f.cpu.e_residency,
@@ -308,6 +313,7 @@ impl Db {
                 f.disk.devices.get(0).map(|d| d.write_mbs).unwrap_or(nan),
                 f.disk.devices.get(1).map(|d| d.read_mbs).unwrap_or(nan),
                 f.disk.devices.get(1).map(|d| d.write_mbs).unwrap_or(nan),
+                f.cpu.board_w.unwrap_or(nan),
                 per_core, temps,
             ],
         )?;

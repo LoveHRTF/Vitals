@@ -5,6 +5,17 @@
 
 ---
 
+## 2026-12-29（第十七轮·补27b）· 功耗图复活：hist 列缺失 + insert 占位符错 + hub 覆写 + live 兜底（build 2026-12-29AI）
+
+用户：功耗数字对了，图被你干没了。三个独立断点：
+
+- **hist 模式全空**：`/api/v1/history` 走 SQLite `samples_1s/1m/5m`，但 `power.board_w`/`power.total_w` 没有列映射 → col_for None → 序列被静默丢弃（`{"series":{}}`）。加 `board_w REAL` 列（三张表 CREATE + MIGRATIONS ALTER）+ insert_sample 写入 + col_for 映射；total_w 映射成 `COALESCE(package_w,0)+COALESCE(gpu_power,0)+COALESCE(ane_power,0)` 表达式进 AVG。
+- **insert 静默失败**：加列时 VALUES 占位符写成 ?52 而列只有 50 → prepare 报错被 `let _ =` 吞掉，app 一条都没写进去；表里的行全来自昨天遗留的 `vitalsd --hub` 开发进程（同 ts INSERT OR REPLACE 覆写 app 的行，hub 旧二进制无 board_w → 永远 NULL）。修占位符 ?50 + kill 遗留 hub/agent（33669/33671）。
+- **live 模式 webview WS 死**：帧环空 → sparkline 空而大数字走 snapshot 轮询照动（"数字对图没了"的另一种触发）。Monitor points useMemo 加兜底：live 且帧环空/停更 >5s 时改用 snapshot.history ring 组点（t = now - (n-1-i)*step_s）。
+- **验证**：sqlite 最新行 board_w=19.3 非空；/history power.board_w n=26 有值；live 图正常；r2_ui_test 107/107（首跑 1 flake 复跑绿）。
+
+---
+
 ## 2026-12-29（第十七轮·补27）· 整机功耗 = SMC PSTR 板级瓦数（build 2026-12-29AG）
 
 用户：iStat 显示 10+W，我们只有 1-2W？~/FanRPM/PowerMeter/ 能读。

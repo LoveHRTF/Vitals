@@ -515,3 +515,13 @@ P0 用例（T1 全部、T2-01/02/05、T4-01、T5-01/04/05、T6-01/02、T8-01/02/
 | 卡 | ✅ | 大数字+曲线=板级 PSTR（idle 9-14W，iStat 同量级）；副行 SoC 拆分；缺 helper 回落合计 |
 | T15-29 | ✅ | snapshot 9.04 == watts 直读 9.04（同秒）；60s 12 个不同值 |
 | 回归 | ✅ | r2_ui_test 107/107 |
+
+## R2 补27b 执行记录（2026-12-29 · build 2026-12-29AI · 功耗图复活）
+
+| ID | 结果 | 说明 |
+|----|------|------|
+| hist board_w | ✅ | samples 三表加 board_w 列 + migration + insert + col_for；total_w 走 COALESCE 表达式 AVG |
+| insert 占位符 | ✅ | ?52 vs 50 列 prepare 失败被吞 → app 零写入；修 ?50；kill 遗留 hub（同 ts OR REPLACE 覆写成 NULL） |
+| live WS 死兜底 | ✅ | 帧环空/停更 >5s → snapshot.history ring 组点，图不跟数字一起死 |
+| T15-29 补 | ✅ | sqlite board_w=19.3 非空；/history n=26 有值 |
+| 回归 | ✅ | 107/107（1 flake 复跑绿） |
