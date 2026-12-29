@@ -5,6 +5,16 @@
 
 ---
 
+## 2026-12-29（第十七轮·补29）· 风扇数改读 FNum 权威键 + 全 Apple Silicon 支持面盘点（build 2026-12-29AP）
+
+用户问：现在的支持所有 ARM 芯片的 Mac 吗？盘点各部件跨机型通用性时发现 fanless 判定靠 `model.starts_with("MacBookAir")` 前缀猜——不够通用。
+
+- **修**：helper `try_smc_fans` 先读 `FNum`（风扇数权威键）：0 = fanless → 显式广播 `{"fans":[]}`；>0 → 读 `F0Ac..F(min(FNum,4)-1)`。server `helper_fans_set` 空列表也照替（推断风扇让位，前端 `fans.length>0` 藏卡）。M3 Max 实测 FNum=2 → Fan 0/1、diag "2 fans (SMC)"。
+- **跨机型支持面**（Apple Silicon 全系 M1–M4+）：SMC 80B ABI 与 FNum/FiAc 键全系通用（symaira #185 在 M4/macOS 27 验证同布局）；PSTR 板级功率全系有、缺时回落 SoC 合计；powermetrics cpu/gpu/ane 全系；P/E 核数走 `hw.perflevel0/1.physicalcpu`（全系 hybrid）；HID 温度全系；零转速模式已处理；fanless Air 现在按 FNum=0 藏卡。
+- **已知边界**：per-core E-first 索引序只在 M3 Max 钉核验证过（其他机型若反转改 E_FIRST 常量）；Intel Mac 不在 80B ABI 覆盖内（SMC 读失败 → 风扇推断/PSTR 缺省回落，powermetrics 仍工作）；M5 未实测（同代 client 预期同布局）。
+
+---
+
 ## 2026-12-29（第十七轮·补28）· About 移除开机自启 / 暴露到局域网开关（build 2026-12-29AL）
 
 用户：toolbar 点开后面不应该有暴露到局域网、也不应该有开机自启动的选项。
