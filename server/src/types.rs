@@ -54,6 +54,9 @@ pub struct CpuMetrics {
     pub p_residency: f64,
     pub e_residency: f64,
     pub package_w: Option<f64>,
+    /// 板级/整机功率（SMC PSTR，flt 瓦；helper 1s 广播）。None = helper 未装 → 前端回落 cpu+gpu+ane
+    #[serde(default)]
+    pub board_w: Option<f64>,
     pub temp_c: Option<f64>,
     /// 负载平均 1/5/15（getloadavg）
     #[serde(default)]

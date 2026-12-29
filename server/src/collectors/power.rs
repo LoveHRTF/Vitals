@@ -15,6 +15,8 @@ use crate::types::FanMetrics;
 #[derive(Clone, Debug, Default)]
 pub struct PowerState {
     pub cpu_w: Option<f64>,
+    /// 板级功率（SMC PSTR，W；helper {"type":"pwr"} 广播）
+    pub board_w: Option<f64>,
     pub gpu_w: Option<f64>,
     pub ane_w: Option<f64>,
     /// P 簇 HW active frequency（MHz，P0/P1 取大）
@@ -237,6 +239,12 @@ async fn run_helper(state: &Arc<Mutex<PowerState>>) -> anyhow::Result<()> {
                 }
                 if let Some(f) = v.get("fans") {
                     helper_fans_set(f);
+                }
+                if v.get("type").and_then(|t| t.as_str()) == Some("pwr") {
+                    if let Some(w) = v.get("board_w").and_then(|w| w.as_f64()) {
+                        let mut s = state.lock().unwrap();
+                        s.board_w = Some(w);
+                    }
                 }
             }
             Ok(None) => return Ok(()),

@@ -35,6 +35,12 @@ const FRAME_SERIES: Record<string, (f: Frame) => number | null> = {
     f.cpu.package_w == null && f.gpu.power_w == null
       ? null
       : (f.cpu.package_w ?? 0) + (f.gpu.power_w ?? 0) + (f.ane.power_w ?? 0),
+  // 补27：板级整机功率优先（SMC PSTR）；helper 未装回落 SoC 合计
+  'power.board_w': (f) => {
+    if (f.cpu.board_w != null) return f.cpu.board_w
+    if (f.cpu.package_w == null && f.gpu.power_w == null) return null
+    return (f.cpu.package_w ?? 0) + (f.gpu.power_w ?? 0) + (f.ane.power_w ?? 0)
+  },
   'cpu.p_residency': (f) => f.cpu.p_residency,
   'cpu.e_residency': (f) => f.cpu.e_residency,
   'cpu.load1': (f) => f.cpu.load?.[0] ?? null,
@@ -317,7 +323,10 @@ export function Monitor() {
 
   const tempAlert = cpuTemp != null && th != null && cpuTemp >= th.temp_c
   const pkgTotal = (pkgW ?? 0) + (gpuPower ?? 0) + (anePower ?? 0)
-  const powerAlert = th != null && pkgTotal >= th.package_w
+  // 补27：整机功率 = SMC PSTR 板级瓦数；helper 未装回落 SoC 合计
+  const boardW = lv(latest('power.board_w'), cur?.cpu.board_w, null)
+  const powerW = boardW ?? pkgTotal
+  const powerAlert = th != null && powerW >= th.package_w
   const pressAlert = pressure === 'critical'
   const ssdAlert = ssds.some((s) => (s.pct_used ?? 0) >= 90 || (s.critical_warning ?? 0) !== 0 || (s.media_errors ?? 0) > 0 || (s.temp_c ?? 0) >= 80)
 
@@ -707,13 +716,13 @@ export function Monitor() {
     power: (
       <Card
         key="power" id="power" title="功耗" icon={<IconPower />}
-        value={pkgTotal > 0 ? pkgTotal.toFixed(1) : null} unit="W"
+        value={powerW > 0 ? powerW.toFixed(1) : null} unit="W"
         sub={
           pkgTotal > 0
             ? <>cpu {(pkgW ?? 0).toFixed(1)} · gpu {(gpuPower ?? 0).toFixed(1)}{anePower != null && <> · ane {anePower.toFixed(1)}</>}</>
             : null
         }
-        points={points['power.total_w']} color={GREEN} threshold={th?.package_w ?? null} formatValue={fmtW}
+        points={points['power.board_w']} color={GREEN} threshold={th?.package_w ?? null} formatValue={fmtW}
         yFloor={0} // 功率非负；idle 0.x W 波动要看得见
         alert={powerAlert}
         xDomain={xDomain} onClick={() => open('power')} onMenu={menuFor('power')} onResizeStart={resizeFor('power')}

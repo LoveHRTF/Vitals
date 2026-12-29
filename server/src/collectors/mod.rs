@@ -174,6 +174,7 @@ impl CollectorSet {
         // 功耗（powermetrics，sudo）：功耗 + P/E 频率 + GPU 利用率 + 节流
         let ps = power_state.lock().unwrap();
         let package_w = ps.cpu_w;
+        let board_w = ps.board_w;
         let gpu_power = ps.gpu_w;
         let ane_power = ps.ane_w;
         let freq_p = ps.freq_p_mhz;
@@ -284,6 +285,7 @@ impl CollectorSet {
                 p_residency: p_res,
                 e_residency: e_res,
                 package_w,
+                board_w,
                 temp_c: cpu_temp,
                 load: load_avg(),
                 freq_p_mhz: freq_p,

@@ -26,6 +26,8 @@ export interface CpuMetrics {
   p_residency: number
   e_residency: number
   package_w: number | null
+  /// 板级/整机功率（SMC PSTR）；None/缺省 → 回落 cpu+gpu+ane
+  board_w?: number | null
   temp_c: number | null
   load?: [number, number, number]
   freq_p_mhz?: number | null

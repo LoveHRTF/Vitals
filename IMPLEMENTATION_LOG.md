@@ -5,6 +5,17 @@
 
 ---
 
+## 2026-12-29（第十七轮·补27）· 整机功耗 = SMC PSTR 板级瓦数（build 2026-12-29AG）
+
+用户：iStat 显示 10+W，我们只有 1-2W？~/FanRPM/PowerMeter/ 能读。
+
+- **此前结论错了**：补26 说"板级不可测"是因为我的 smc_pwr 探针在 READ_BYTES 遍去读 reply 的 size/type 字段——该遍客户端不回传这两个字段（恒 0），于是 PSTR 被误判死键。PowerMeter 的做法（pass0 缓存 type='flt '/size=4，pass1 直接取 data[0..4]）才是对的。**PSTR 活着，且普通用户态即可 open**。
+- **链路**：helper 新增 1s 线程 `smc_board_pwr`：open AppleSMC → 80B ABI 两遍读 PSTR → 广播 `{"type":"pwr","board_w":w}`（0<w<2000 才播）；server `PowerState.board_w` ← run_helper；`CpuMetrics.board_w`（serde default）进 Snapshot/Frame；ring 序列 `power.board_w`；前端 FRAME_SERIES `power.board_w`（board 缺省回落 cpu+gpu+ane 合计）。
+- **卡**：功耗卡大数字与 sparkline 改用 board（PSTR 板级瓦），副行保留 SoC 拆分（cpu/gpu/ane）；alert 阈值比较同步改 board。idle 实测 9-14W，与 iStat 10+W 同量级、与 `~/FanRPM/watts` 直读同值（9.04 vs 9.04）。
+- **验证**：snapshot board_w 与 watts 同秒同值；60s 探针 12 个不同值（8.2-13.8W）；r2_ui_test 107/107。
+
+---
+
 ## 2026-12-29（第十七轮·补26）· 功耗卡：整机功率序列 + 轴修正 + helper 踢客户端根因（build 2026-12-29AF）
 
 用户：功耗不是整机功耗（好像一直 CPU）、而且会卡住不动。

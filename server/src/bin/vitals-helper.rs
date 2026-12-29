@@ -142,6 +142,40 @@ fn try_smc_fans(clients: &Clients) {
     broadcast(clients, &format!("{}\n", serde_json::json!({ "type": "fans", "fans": fans })));
 }
 
+
+/// 补27：板级整机功率 = SMC PSTR（'flt '，瓦）。1s 线程广播 {"type":"pwr","board_w"}。
+/// PSTR 在 macOS 27 活着（pass0 GET_KEY_INFO 回 type='flt '/size=4；pass1 READ_BYTES 数据在 data[0..4]，
+/// 该遍 reply 的 size/type 字段不回传、恒 0——读数据别信那两个字段）。普通用户态即可 open。
+fn smc_board_pwr(clients: &Clients) {
+    use vitalsd::ffi::iokit::{io_matching_services, mach_task_self, IOServiceOpen};
+    let svcs = io_matching_services("AppleSMC");
+    if svcs.is_empty() {
+        return;
+    }
+    let task = unsafe { mach_task_self() };
+    let mut conn: u32 = 0;
+    let mut opened = false;
+    for &svc in &svcs {
+        let mut c: u32 = 0;
+        if unsafe { IOServiceOpen(svc, task, 0, &mut c) } == 0 {
+            conn = c;
+            opened = true;
+            break;
+        }
+    }
+    if !opened {
+        return;
+    }
+    let key: [u8; 4] = [b'P', b'S', b'T', b'R'];
+    if let Some((_, dtype, bytes)) = smc_read_key(conn, &key) {
+        if let Some(w) = smc_decode(dtype, &bytes) {
+            if w.is_finite() && w > 0.0 && w < 2000.0 {
+                broadcast(clients, &format!("{}\n", serde_json::json!({ "type": "pwr", "board_w": w })));
+            }
+        }
+    }
+}
+
 fn spawn_powermetrics(clients: &Clients) {
     let clients = clients.clone();
     std::thread::spawn(move || {
@@ -201,6 +235,13 @@ fn main() {
         });
     }
     spawn_powermetrics(&clients);
+    {
+        let clients = clients.clone();
+        std::thread::spawn(move || loop {
+            smc_board_pwr(&clients);
+            std::thread::sleep(Duration::from_secs(1));
+        });
+    }
     {
         let clients = clients.clone();
         std::thread::spawn(move || loop {

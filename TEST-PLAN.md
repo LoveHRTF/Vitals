@@ -215,6 +215,7 @@
 | T15-24 | 时间位移对比 | 展开视图"对比上一周期"→ 每序列多一条虚线（上一同长窗口）；关 toggle 消失 | A |
 | T15-25 | 挂载外置盘/disk image | 逐盘卡出现该盘（如 disk4 = 16TB TM 备份 image）：IO/容量显示，SMART 无则 "—" | M |
 | T15-26 | SMC 真实风扇 RPM（补23） | helper 装好后 snapshot `fans[].inferred==false` 且 rpm 在合理区间（800–6000，idle 量级）；与 `server/proto/fanrpm` 直读值同量级（±15%）；风扇卡 UI 显示真实 rpm 非温度推断 | A |
+| T15-29 | 板级功耗（补27） | snapshot `cpu.board_w` 非空且与 `~/FanRPM/watts --once` 同秒同值（±0.5W）；功耗卡大数字=board、副行=SoC 拆分；helper 未装时回落 SoC 合计不断图 | A |
 | T15-28 | 功耗卡活体（补26） | 60s 内大数字 ≥6 个不同值（不冻）；sparkline 画 cpu+gpu+ane 合计且轴随数据（idle 非贴底平线）；helper 客户端被踢后 ≤10s 落子进程兜底恢复 | A |
 | T15-27 | 双图占满 + 轴修正（补25） | type/core-type 双图：P/E 标签为右上角标不占 row 空间，spark plotH == 行高（±2px）；电池轴固定 100%/0%；风扇/硬盘 idle 全 0 时轴无负刻度（底 ≥0）；compact 16 行细图不受影响 | A |
 

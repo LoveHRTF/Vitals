@@ -505,3 +505,13 @@ P0 用例（T1 全部、T2-01/02/05、T4-01、T5-01/04/05、T6-01/02、T8-01/02/
 | app 兜底 | ✅ | run_helper 10s 读 watchdog + 短命连接不算成功 → sudo -n 子进程兜底 |
 | T15-28 | ✅ | 60s 探针 12/12 不同值无冻 |
 | 回归 | ✅ | r2_ui_test 107/107，0 JS 错误 |
+
+## R2 补27 执行记录（2026-12-29 · build 2026-12-29AG · SMC PSTR 板级整机功耗）
+
+| ID | 结果 | 说明 |
+|----|------|------|
+| PSTR 复活的真相 | ✅ | 补26 误判死键 = 探针在 READ_BYTES 遍读 reply.size/type（该遍恒 0）；pass0 缓存 type='flt '、pass1 取 data[0..4] 即活；用户态可 open |
+| 链路 | ✅ | helper 1s 线程广播 {"type":"pwr","board_w"} → PowerState.board_w → CpuMetrics → Snapshot/Frame/ring `power.board_w` → 前端 |
+| 卡 | ✅ | 大数字+曲线=板级 PSTR（idle 9-14W，iStat 同量级）；副行 SoC 拆分；缺 helper 回落合计 |
+| T15-29 | ✅ | snapshot 9.04 == watts 直读 9.04（同秒）；60s 12 个不同值 |
+| 回归 | ✅ | r2_ui_test 107/107 |
