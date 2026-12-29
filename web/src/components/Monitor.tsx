@@ -118,7 +118,7 @@ const THERMAL_LABEL: Record<string, string> = { nominal: '正常', fair: '偏高
 // 'disk' 是占位 token：渲染时展开为逐盘卡（disk-<bsd>，内置+外置全显示，每盘一卡含全部信息）。
 // 用户反馈 2026-12-29：删 ANE 卡（功率并在功耗卡副行）；GPU 升大卡；风扇紧跟功耗；
 // 电池/风扇条件显示（无电池/无风扇机型不占位）。
-const DEFAULT_ORDER = ['cpu', 'mem', 'gpu', 'temp', 'power', 'fan', 'disk', 'net', 'battery', 'proc']
+const DEFAULT_ORDER = ['cpu', 'mem', 'gpu', 'power', 'temp', 'fan', 'disk', 'net', 'battery', 'proc']
 const BIG_CARDS = new Set(['cpu', 'mem', 'gpu'])
 
 // ---- 组件 ----
@@ -470,21 +470,16 @@ export function Monitor() {
 
   return (
     <div>
-      <div className="grid-big">
-        {visible.filter((id) => BIG_CARDS.has(id)).map((id) => CARDS[id])}
-      </div>
-
-      <div className="grid-small">
-        {visible
-          .filter((id) => !BIG_CARDS.has(id))
-          .map((id) => {
-            if (id.startsWith('disk-')) {
-              const idx = diskIds.indexOf(id)
-              const d = cur?.disk.devices?.[idx]
-              return d ? diskCard(d, idx) : null
-            }
-            return CARDS[id] ?? null
-          })}
+      {/* 统一 4 列网格：大卡（cpu/mem/gpu）跨 2 列 → 第二行 GPU + 功耗 + 温度 */}
+      <div className="grid">
+        {visible.map((id) => {
+          if (id.startsWith('disk-')) {
+            const idx = diskIds.indexOf(id)
+            const d = cur?.disk.devices?.[idx]
+            return d ? diskCard(d, idx) : null
+          }
+          return CARDS[id] ?? null
+        })}
         {customCards}
       </div>
 

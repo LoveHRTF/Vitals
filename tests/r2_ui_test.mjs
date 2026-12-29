@@ -26,7 +26,8 @@ for (const id of expected) ok(`card ${id}`, cards.includes(id), `got: ${cards.jo
 ok('no legacy disk/ssd/capacity cards', !cards.includes('disk') && !cards.includes('ssd') && !cards.includes('capacity'), cards.join(','))
 ok('ANE card removed', !cards.includes('ane'), cards.join(','))
 ok('GPU is big card', await page.evaluate(() => document.querySelector('[data-card="gpu"]')?.classList.contains('big')))
-ok('fan sits next to power', cards.indexOf('fan') === cards.indexOf('power') + 1, cards.join(','))
+ok('power sits next to GPU', cards.indexOf('power') === cards.indexOf('gpu') + 1, cards.join(','))
+ok('temp next to power', cards.indexOf('temp') === cards.indexOf('power') + 1, cards.join(','))
 ok('CPU big', await page.evaluate(() => document.querySelector('[data-card="cpu"]')?.classList.contains('big')))
 const bigWidths = await page.evaluate(() => {
   const w = (id) => document.querySelector(`[data-card="${id}"]`)?.getBoundingClientRect().width ?? 0
@@ -34,6 +35,11 @@ const bigWidths = await page.evaluate(() => {
 })
 ok('GPU same width as CPU', Math.abs(bigWidths.gpu - bigWidths.cpu) < 2, JSON.stringify(bigWidths))
 ok('big cards keep half-width (not squeezed to thirds)', bigWidths.cpu > 500, JSON.stringify(bigWidths))
+const rowTops = await page.evaluate(() => {
+  const t = (id) => document.querySelector(`[data-card="${id}"]`)?.getBoundingClientRect().top ?? -1
+  return { gpu: t('gpu'), power: t('power'), temp: t('temp') }
+})
+ok('power+temp on GPU row (right of it)', Math.abs(rowTops.gpu - rowTops.power) < 2 && Math.abs(rowTops.gpu - rowTops.temp) < 2, JSON.stringify(rowTops))
 
 console.log('== T-R2-02 CPU 副行（load/频率/进程数）==')
 const cpuSub = await page.evaluate(() => document.querySelector('[data-card="cpu"] .card-sub')?.textContent ?? '')

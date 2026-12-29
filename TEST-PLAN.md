@@ -187,7 +187,7 @@
 
 | ID | 用户动作 / 场景 | 期望结果 | 自动化 |
 |----|-----------------|----------|--------|
-| T15-01 | 打开 Monitor | 卡全渲染：cpu/mem/gpu/temp/power/fan/**disk-\<bsd\>（逐盘，内置+外置全显示）**/net/battery/proc；legacy disk/ssd/capacity 三卡已并入逐盘卡；**补5：ane 卡已删（GPU 升大卡、fan 紧跟 power）；battery/fan 仅在有电池/有风扇时显示** | A |
+| T15-01 | 打开 Monitor | 卡全渲染：cpu/mem/gpu/temp/power/fan/**disk-\<bsd\>（逐盘，内置+外置全显示）**/net/battery/proc；legacy disk/ssd/capacity 三卡已并入逐盘卡；**补5：ane 卡已删（GPU 升大卡）；battery/fan 仅在有电池/有风扇时显示；补7：统一 4 列网格，功耗+温度在 GPU 右边同一行** | A |
 | T15-02 | 看 CPU 卡副行 | load 1/5/15 + P/E 集群频率（GHz）+ 进程/线程总数；降频时出"降频中" | A |
 | T15-03 | 看内存卡 | 堆叠分解条（App/Wired/压缩/缓存）段数 ≥3；副行压力/swap/page-in | A |
 | T15-04 | 看网格底部 | 常驻逐核热力行 = 核数格（本机 16），颜色随利用率 | A |
