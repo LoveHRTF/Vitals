@@ -39,7 +39,7 @@ fn fourcc(s: &[u8; 4]) -> u32 {
 /// result@40、status@41、command@42、index@44、bytes@48。
 /// 与 Stats 的差异：Stats 在 keyInfo 后多一个 padding:UInt16，把 result 推到 42、command(data8) 推到 44、
 /// bytes 推到 52、总长 84；真实客户端 command 在 42、result 在 40、bytes 在 48、总长 80。
-/// 用 Stats 布局会 overall invalid argument（0xE00002C2）——这正是此前翻车的原因。
+/// Stats 布局在 macOS 27 上返回 0xE00002C2（invalid argument）。
 /// 两步：command=9 GET_KEY_INFO 取 info.size/type，command=5 READ_BYTES 取值（info 回填进请求）。
 fn smc_read_key(conn: u32, key: &[u8; 4]) -> Option<(u32, u32, [u8; 32])> {
     use vitalsd::ffi::iokit::IOConnectCallStructMethod;
@@ -192,7 +192,7 @@ fn main() {
                     Ok(s) => {
                         // 补26：别设 nonblocking——broadcast 用同步 write_all，nonblocking 下客户端
                         // 内核缓冲一满就 WouldBlock → 客户端被静默踢掉（功耗冻住盲窗的根因）。
-                        // 阻塞写：慢客户端只拖慢广播一拍，不丢人。
+                        // 阻塞写：慢客户端只拖慢广播，不被丢弃。
                         clients.lock().unwrap().push(s);
                     }
                     Err(_) => {}

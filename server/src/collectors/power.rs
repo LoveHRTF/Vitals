@@ -163,7 +163,7 @@ pub fn install_helper() -> anyhow::Result<String> {
 <key>KeepAlive</key><true/>\n\
 </dict>\n\
 </plist>\n";
-    // plist 走 base64（内含双引号，直接塞进 osascript 的 do shell script 字符串会炸）
+    // plist 走 base64（内含双引号，直接嵌入 osascript do shell script 字符串会破坏语法）
     let b64 = b64_encode(plist.as_bytes());
     let script = format!(
         "do shell script \"mkdir -p /Library/PrivilegedHelperTools /Library/LaunchDaemons && cp '{}' /Library/PrivilegedHelperTools/vitals-helper && chown root:wheel /Library/PrivilegedHelperTools/vitals-helper && chmod 755 /Library/PrivilegedHelperTools/vitals-helper && printf '%s' '{}' | base64 -D > /Library/LaunchDaemons/com.vitals.helper.plist && chown root:wheel /Library/LaunchDaemons/com.vitals.helper.plist && chmod 644 /Library/LaunchDaemons/com.vitals.helper.plist && (launchctl bootstrap system /Library/LaunchDaemons/com.vitals.helper.plist 2>/dev/null || launchctl load -w /Library/LaunchDaemons/com.vitals.helper.plist)\" with administrator privileges with prompt \"Vitals 安装 root 特权助手：功耗/频率/GPU 利用率/ANE + SMC 风扇深度指标，装完零弹窗。\"",

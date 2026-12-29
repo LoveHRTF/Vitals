@@ -1,4 +1,4 @@
-//! CoreFoundation 裸指针 FFI（避免 core-foundation 版本坑，全部手写 extern）
+//! CoreFoundation 裸指针 FFI（规避 core-foundation crate 版本兼容问题，全部手写 extern）
 
 use libc::{c_char, c_int, c_void, size_t};
 
