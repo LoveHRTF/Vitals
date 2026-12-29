@@ -10,34 +10,20 @@ function toLocalInput(ts: number): string {
 }
 
 export function TopBar() {
-  const { view, setView, timeMode, setTimeMode, goLive, wsConnected, hosts, host, setHost, frames, config } = useStore()
+  const { view, setView, timeMode, setTimeMode, goLive, hosts, host, setHost, config } = useStore()
   const [showCustom, setShowCustom] = useState(false)
   // 用户反馈 2026-12-28：顶栏默认只留图标（品牌+事件/hub/about），时间控件在设置里开
   const showTime = view === 'monitor' && (config?.toolbar_time_controls ?? false)
 
   const isLive = timeMode.kind === 'live'
   const range = currentRange(timeMode)
-  // 最新帧的时钟时间——逐秒跳动即证明数据在实时流入（排查"完全不动"用）
-  const lastFrameTs = frames.length ? frames[frames.length - 1].ts_ms : 0
-  const lastFrameClock = lastFrameTs
-    ? new Date(lastFrameTs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-    : ''
-
   return (
     <div className="topbar">
       <span className="brand">Vitals<span className="dot">.</span></span>
 
       {/* 时间控制只在 Monitor 视图 + 设置开启时显示（About/Hub 用不到） */}
       {showTime && (<>
-      <span
-        className={`live-badge ${isLive && wsConnected ? '' : 'off'}`}
-        onClick={() => { if (!isLive) goLive() }}
-        title={isLive ? (wsConnected ? 'WS 实时推流中' : 'WS 断开，重连中…') : '点击进入 Live'}
-      >
-        <span className="pulse" />
-        {isLive ? (wsConnected ? <>Live{lastFrameClock && <span className="badge-clock"> · {lastFrameClock}</span>}</> : 'Live…') : '历史'}
-      </span>
-
+      {/* 补28c：Live/历史 指示徽章移除（用户反馈：顶栏不需要）；预设按钮组保留 */}
       <div className="time-presets">
         <button className={isLive ? 'active live' : ''} onClick={goLive}>Live</button>
         {PRESETS.map((p) => (
