@@ -5,6 +5,20 @@
 
 ---
 
+## 2026-12-29（第十六轮补10）· 拖拽放下不换位置：WKWebView DnD 加固（build 2026-12-29I）
+
+用户：能拖动了，但是放下的时候并没有改变任何位置。
+
+Chromium（测试浏览器）里拖拽正常，WKWebView（Tauri 实际窗口）里 drop 不生效——WKWebView 的 `dataTransfer` 在 dragstart/drop 间不可靠（getData 可能回空串，访问还可能抛异常，onDrop 直接死掉 → 静默无变化）。加固：
+
+- 源卡 id 改走 `useRef`（dragSrc），不再依赖 dataTransfer 传值；dataTransfer 只作锦上添花，所有访问 try 包裹 + 可选链。
+- 补 `onDragEnter` preventDefault（WKWebView 对 dragover 的 accept 判定有时要看 dragenter）。
+- 拖放结束后 400ms 内补发的 click 吞掉（onClickCapture stopPropagation），避免 WKWebView 拖完误展开卡片。
+
+测试 68/68 仍绿（Chromium 路径回归不变）。WKWebView 实机效果待用户确认。
+
+---
+
 ## 2026-12-29（第十六轮补9）· 删警告文案 + sparkline 纵坐标 + 拖拽排序（build 2026-12-29H）
 
 用户：1) 把现在的各种警告都删掉；2) 主界面所有卡片加简单纵坐标；3) 卡片重排去掉上移/下移，改成拖动。

@@ -4,7 +4,7 @@
 //       卡片 hide/show + 排序（config 持久化）、进程/线程总数。
 // R2.2：进程 Top 卡、CPU 频率、GPU 利用率、电池健康、SSD 卡、接口 errors/drops、充放电速率、节流指示。
 // R2.3：Wi-Fi 链路、常驻逐核热力图行、TCP 连接数、自定义序列卡。
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api'
 import { currentRange, useStore } from '../store'
 import type { DiskDevIo, Frame, Snapshot } from '../types'
@@ -256,24 +256,45 @@ export function Monitor() {
   })
 
   // 拖拽排序（HTML5 DnD：整卡 draggable，drop 到目标卡位置；用户反馈 2026-12-29）
+  // WKWebView 兼容（用户反馈：能拖但放下不换位置）：源 id 走 ref 不依赖 dataTransfer
+  // （WKWebView drop 时 getData 可能回空串/受限），dataTransfer 访问全部 try 包裹。
   const [dragging, setDragging] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState<string | null>(null)
+  const dragSrc = useRef<string | null>(null)
+  const lastDragEnd = useRef(0)
   const dragProps = (id: string) => ({
     draggable: true,
-    onDragStart: (e: React.DragEvent) => { e.dataTransfer.setData('text/plain', id); e.dataTransfer.effectAllowed = 'move'; setDragging(id) },
-    onDragOver: (e: React.DragEvent) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (dragOver !== id) setDragOver(id) },
+    onDragStart: (e: React.DragEvent) => {
+      try { e.dataTransfer.setData('text/plain', id); e.dataTransfer.effectAllowed = 'move' } catch { /* WKWebView dataTransfer 受限 */ }
+      dragSrc.current = id
+      setDragging(id)
+    },
+    onDragEnter: (e: React.DragEvent) => { e.preventDefault(); if (dragOver !== id) setDragOver(id) },
+    onDragOver: (e: React.DragEvent) => {
+      e.preventDefault()
+      try { e.dataTransfer.dropEffect = 'move' } catch { /* 同上 */ }
+      if (dragOver !== id) setDragOver(id)
+    },
     onDragLeave: () => setDragOver((v) => (v === id ? null : v)),
     onDrop: (e: React.DragEvent) => {
       e.preventDefault()
-      const src = e.dataTransfer.getData('text/plain') || dragging
-      setDragging(null); setDragOver(null)
+      let src = dragSrc.current
+      try { src = e.dataTransfer?.getData('text/plain') || src } catch { /* 同上 */ }
+      setDragging(null); setDragOver(null); dragSrc.current = null
       if (!src || src === id) return
       const v = visible.filter((x) => x !== src)
       const at = v.indexOf(id)
       v.splice(at < 0 ? v.length : at, 0, src)
       patchCards({ card_order: v })
     },
-    onDragEnd: () => { setDragging(null); setDragOver(null) },
+    onDragEnd: () => {
+      setDragging(null); setDragOver(null); dragSrc.current = null
+      lastDragEnd.current = Date.now()
+    },
+    // WKWebView 拖放结束后可能补发 click → 吞掉，避免误展开卡片
+    onClickCapture: (e: React.MouseEvent) => {
+      if (Date.now() - lastDragEnd.current < 400) { e.stopPropagation(); e.preventDefault() }
+    },
   })
 
   // 逐核常驻热力行（R2.3 #16）：最新帧 per_core

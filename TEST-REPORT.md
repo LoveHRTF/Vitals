@@ -344,3 +344,10 @@ P0 用例（T1 全部、T2-01/02/05、T4-01、T5-01/04/05、T6-01/02、T8-01/02/
 | 回归 | ✅ | 68/68 过，0 JS 错误；click_tour 干净 |
 
 修复记录：首版拖拽改造删了 expandOrder 导致 'disk' token 不展开、逐盘卡全消失（T15-08 红）——visible 补回 flatMap('disk'→diskIds) 后绿。
+
+## R2 补10 执行记录（2026-12-29 · build 2026-12-29I · 用户反馈：WKWebView 里拖放后位置不变）
+
+| ID | 结果 | 说明 |
+|----|------|------|
+| T15-16d 拖拽（加固后回归） | ✅ | Chromium 路径不变：proc 拖到 temp 前、reload 保持；68/68 过 |
+| WKWebView 实机 | ⏳ | dataTransfer 改 ref 传源 id + dragEnter preventDefault + 拖后 click 吞掉；待用户实机确认 |
