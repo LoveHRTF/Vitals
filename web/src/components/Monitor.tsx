@@ -4,7 +4,7 @@
 //       卡片 hide/show + 排序（config 持久化）、进程/线程总数。
 // R2.2：进程 Top 卡、CPU 频率、GPU 利用率、电池健康、SSD 卡、接口 errors/drops、充放电速率、节流指示。
 // R2.3：Wi-Fi 链路、常驻逐核热力图行、TCP 连接数、自定义序列卡。
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api'
 import { currentRange, useStore } from '../store'
 import type { DiskDevIo, Frame, Snapshot } from '../types'
@@ -235,12 +235,16 @@ export function Monitor() {
   const hidden = new Set(config?.hidden_cards ?? [])
   const diskIds = (cur?.disk.devices ?? []).map((d) => `disk-${d.name}`)
   // card_order 直接存可见 id（含 disk-<bsd> 具体盘）；旧 'disk' token 兼容：被具体盘 id 取代时不再重复展开
+  // 乐观序（补12）：drop 后立刻本地换位（FLIP 动画一次到位），config 回包后清除
+  const [orderOpt, setOrderOpt] = useState<string[] | null>(null)
+  useEffect(() => { setOrderOpt(null) }, [config?.card_order])
   const ordered = useMemo(() => {
-    const cfg = (config?.card_order ?? []).filter((id) => DEFAULT_ORDER.includes(id) || id.startsWith('disk-'))
+    const src = orderOpt ?? (config?.card_order ?? [])
+    const cfg = src.filter((id) => DEFAULT_ORDER.includes(id) || id.startsWith('disk-'))
     const hasDisk = cfg.some((id) => id.startsWith('disk-'))
     const rest = DEFAULT_ORDER.filter((id) => !cfg.includes(id) && !(id === 'disk' && hasDisk))
     return [...cfg, ...rest]
-  }, [config?.card_order])
+  }, [config?.card_order, orderOpt])
   const visible = ordered
     // 'disk' token（无具体盘 id 入序时）展开为当前全部逐盘卡
     .flatMap((id) => (id === 'disk' ? diskIds : [id]))
@@ -263,22 +267,62 @@ export function Monitor() {
   const dragSrc = useRef<string | null>(null)
   const dragPending = useRef<{ id: string; x: number; y: number } | null>(null)
   const lastDragEnd = useRef(0)
+  // 补12 动画：FLIP 换位 + 被拖卡浮起跟随光标
+  const itemRefs = useRef(new Map<string, HTMLDivElement>())
+  const prevRects = useRef(new Map<string, DOMRect>())
+  const dragFloat = useRef<{ el: HTMLDivElement; startX: number; startY: number } | null>(null)
 
-  // window mouseup 常挂（不随 dragging 状态挂/摘）：快速拖拽时 React effect 可能
-  // 赶不上 mouseup（补11 Chromium 回归教训）；latest visible/patchCards 走 ref。
+  // FLIP：visible 顺序变化（换位）时，各卡从旧位置平滑滑到新位置
+  useLayoutEffect(() => {
+    const next = new Map<string, DOMRect>()
+    itemRefs.current.forEach((el, id) => { if (el) next.set(id, el.getBoundingClientRect()) })
+    itemRefs.current.forEach((el, id) => {
+      const prev = prevRects.current.get(id)
+      const now = next.get(id)
+      if (!prev || !now) return
+      const dx = prev.left - now.left
+      const dy = prev.top - now.top
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return
+      el.style.transition = 'none'
+      el.style.transform = `translate(${dx}px, ${dy}px)`
+      void el.offsetHeight // reflow：先应用反向位移
+      el.style.transition = 'transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1)'
+      el.style.transform = ''
+    })
+    prevRects.current = next
+  })
+
+  // window mousemove/mouseup 常挂（不随 dragging 状态挂/摘）：快速拖拽时 React effect
+  // 可能赶不上 mouseup（补11 Chromium 回归教训）；latest visible/patchCards 走 ref。
   const visibleRef = useRef<string[]>([])
   visibleRef.current = visible
   const patchCardsRef = useRef(patchCards)
   patchCardsRef.current = patchCards
+  const setOrderOptRef = useRef(setOrderOpt)
+  setOrderOptRef.current = setOrderOpt
   useEffect(() => {
-    // 全局 mousemove：起拖判定不能只靠源卡上的事件——Playwright/快速拖拽时
-    // mousedown 后第一个 move 可能直接落在目标卡上（补11）。
+    // 全局 mousemove：起拖判定不能只靠源卡上的事件——快速拖拽时 mousedown 后
+    // 第一个 move 可能直接落在目标卡上（补11）。
     const move = (e: MouseEvent) => {
+      if (dragSrc.current) {
+        // 浮卡跟随光标（transform 不影响布局，原位置留空槽）
+        const f = dragFloat.current
+        if (f) f.el.style.transform = `translate(${e.clientX - f.startX}px, ${e.clientY - f.startY}px) rotate(1.2deg) scale(1.03)`
+        return
+      }
       const p = dragPending.current
-      if (!p || dragSrc.current) return
+      if (!p) return
       if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6) {
         dragSrc.current = p.id
         setDragging(p.id)
+        const el = itemRefs.current.get(p.id)
+        if (el) {
+          dragFloat.current = { el, startX: e.clientX, startY: e.clientY }
+          el.style.position = 'relative' // relative 保持网格槽位，transform 浮起
+          el.style.zIndex = '60'
+          el.style.transition = 'none'   // 跟手 1:1，不 lag
+          el.style.pointerEvents = 'none' // elementFromPoint 能看穿浮卡找到落点
+        }
       }
     }
     const up = (e: MouseEvent) => {
@@ -286,6 +330,15 @@ export function Monitor() {
       dragPending.current = null
       if (!src) return
       dragSrc.current = null
+      const f = dragFloat.current
+      if (f) {
+        f.el.style.transform = ''
+        f.el.style.position = ''
+        f.el.style.zIndex = ''
+        f.el.style.transition = ''
+        f.el.style.pointerEvents = ''
+        dragFloat.current = null
+      }
       setDragging(null); setDragOver(null)
       lastDragEnd.current = Date.now()
       const el = document.elementFromPoint(e.clientX, e.clientY)
@@ -294,6 +347,7 @@ export function Monitor() {
       const v = visibleRef.current.filter((x) => x !== src)
       const at = v.indexOf(targetId)
       v.splice(at < 0 ? v.length : at, 0, src)
+      setOrderOptRef.current(v) // 乐观换位：FLIP 立刻动，不等服务端回包
       patchCardsRef.current({ card_order: v })
     }
     window.addEventListener('mousemove', move)
@@ -306,18 +360,10 @@ export function Monitor() {
       if (e.button !== 0) return
       dragPending.current = { id, x: e.clientX, y: e.clientY }
     },
-    onMouseMove: (e: React.MouseEvent) => {
-      // 已在拖：只更新落点高亮
-      if (dragSrc.current) {
-        if (dragOver !== id) setDragOver(id)
-        return
-      }
-      const p = dragPending.current
-      if (!p || p.id !== id) return
-      if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6) {
-        dragSrc.current = id
-        setDragging(id)
-      }
+    onMouseMove: () => {
+      // 起拖/浮卡跟随全归全局 window mousemove（React 根监听先于 window 触发，
+      // 这里若抢跑会漏设 dragFloat → 浮卡无 transform，补12 教训）；本卡只更新落点高亮
+      if (dragSrc.current && dragOver !== id) setDragOver(id)
     },
     // 拖放结束后 400ms 内的 click 吞掉，避免误展开卡片
     onClickCapture: (e: React.MouseEvent) => {
@@ -549,6 +595,7 @@ export function Monitor() {
           return (
             <div
               key={id}
+              ref={(el) => { if (el) itemRefs.current.set(id, el); else itemRefs.current.delete(id) }}
               className={`grid-item ${BIG_CARDS.has(id) ? 'big-item' : ''}${dragOver === id && dragging !== id ? ' drag-over' : ''}${dragging === id ? ' dragging' : ''}`}
               {...dragProps(id)}
             >

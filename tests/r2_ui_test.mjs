@@ -235,11 +235,30 @@ ok('menu hide-only', await page.evaluate(async () => {
   document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   return txt.includes('隐藏') && !txt.includes('上移') && !txt.includes('下移')
 }))
-// 拖拽：proc 卡拖到 temp 卡上 → proc 插到 temp 位置
-await page.locator('[data-card="proc"]').dragTo(page.locator('[data-card="temp"]'))
-await page.waitForTimeout(900)
+// 拖拽（手动指针序列，验补12 动画）：proc 卡拖到 temp 卡上 → proc 插到 temp 位置
+const procBox = await page.locator('[data-card="proc"]').boundingBox()
+const tempBox = await page.locator('[data-card="temp"]').boundingBox()
+await page.mouse.move(procBox.x + procBox.width / 2, procBox.y + 16)
+await page.mouse.down()
+await page.mouse.move(procBox.x + procBox.width / 2 + 50, procBox.y + 16, { steps: 5 })
+await page.waitForTimeout(150)
+const midDrag = await page.evaluate(() => {
+  const it = document.querySelector('[data-card="proc"]')?.closest('.grid-item')
+  return { dragging: it?.classList.contains('dragging') ?? false, transform: it?.style.transform ?? '' }
+})
+ok('drag float follows cursor', midDrag.dragging && midDrag.transform.includes('translate'), JSON.stringify(midDrag))
+await page.mouse.move(tempBox.x + tempBox.width / 2, tempBox.y + tempBox.height / 2, { steps: 8 })
+await page.waitForTimeout(150)
+ok('drop target ring', await page.evaluate(() => document.querySelector('[data-card="temp"]')?.closest('.grid-item')?.classList.contains('drag-over') ?? false))
+await page.mouse.up()
+await page.waitForTimeout(700)
 const orderAfter = await page.evaluate(() => [...document.querySelectorAll('[data-card]')].map((c) => c.dataset.card))
 ok('proc moved before temp', orderAfter.indexOf('proc') === orderAfter.indexOf('temp') - 1, orderAfter.join(','))
+// FLIP：换位后卡片带 transform transition（平滑滑动而非瞬移）
+ok('flip transition applied', await page.evaluate(() => {
+  const it = document.querySelector('[data-card="proc"]')?.closest('.grid-item')
+  return (it?.style.transition ?? '').includes('transform')
+}))
 await page.reload({ waitUntil: 'domcontentloaded' })
 await page.waitForTimeout(2500)
 const orderReload = await page.evaluate(() => [...document.querySelectorAll('[data-card]')].map((c) => c.dataset.card))

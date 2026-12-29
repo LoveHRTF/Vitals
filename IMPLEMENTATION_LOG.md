@@ -5,6 +5,19 @@
 
 ---
 
+## 2026-12-29（第十六轮补12）· 拖拽动画：浮卡跟手 + FLIP 换位滑动（build 2026-12-29K）
+
+用户：现在拖动好用了，位置也对了，但是没有动画了。把动画加上去。
+
+- **浮卡跟手**：起拖（位移 >6px）后源卡 `position: relative + zIndex 60 + transform: translate(光标位移) rotate(1.2°) scale(1.03)`，transition:none 保证 1:1 跟手；`pointer-events: none` 让 elementFromPoint 看穿浮卡找到落点；原网格槽位留空（transform 不影响布局）。投影加深 + cursor grabbing。
+- **FLIP 换位**：useLayoutEffect 每次渲染记录各卡 rect；visible 顺序变化时，位移过的卡先反向 translate 到旧位置（无过渡）→ reflow → 加 `transform 0.28s cubic-bezier(0.2,0.8,0.2,1)` 过渡归位——所有卡平滑滑到新位置，被拖卡从松手点飞入新槽位。
+- **乐观换位**：drop 时先本地 setOrderOpt(v)（FLIP 立刻动），config 回包后清除——避免"先弹回旧位再滑到新位"的两段动画。
+- 踩坑：卡片自身 onMouseMove（React 根监听，先于 window 触发）抢跑起拖但漏设 dragFloat → 浮卡无 transform；改为卡片只更新落点高亮，起拖/跟随全归全局 handler。
+
+测试：T15-16 拖拽段改手动指针序列，新增断言：拖中浮卡带 translate、落点卡绿框、换位后 FLIP transition 在、reload 持久；71/71 过；click_tour 干净。
+
+---
+
 ## 2026-12-29（第十六轮补11）· 拖拽改指针事件自实现（WKWebView HTML5 DnD 整个不可靠，build 2026-12-29J）
 
 用户：没有任何反应啊，还是和原来的一样。（补10 的 dataTransfer 加固无效）
