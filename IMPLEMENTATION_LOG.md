@@ -5,6 +5,16 @@
 
 ---
 
+## 2026-12-28（第十六轮补）· R2 首启白屏 = shell 导航太早（build 2026-12-28R2 修复）
+
+用户：打开之后主界面纯白，什么都没有。
+
+排查：client-errors.log 无新 React boundary 错误（旧 CtYRHzQy 条目是 17:31-17:45 EST 的上一代 bundle 残留）；Playwright 对同一 server 42/42 过 → server + 新 bundle 没问题。根因：R2 给 `device_info()` 加了 system_profiler SPUSBDataType / tmutil latestbackup / fdesetup / SPHardwareDataType，**首包实测 ~7.5s**（端口就绪时间）；而 Tauri shell 还是旧的固定 `sleep 600ms` 后 navigate → connection refused → WKWebView 停在白屏且不自动重试。
+
+修复（app/src/lib.rs）：navigate 前轮询 127.0.0.1:port（connect_timeout 300ms、间隔 200ms、上限 30s），端口接受连接后才导航。重启实测：端口 ~7.5s 就绪，webview 就绪后加载，不再白屏。
+
+---
+
 ## 2026-12-28（第十六轮）· FEATURE-ROADMAP R2 全量实现（build 2026-12-28R2，v0.5.0）
 
 依据 `FEATURE-ROADMAP.md` v0.1，R2.1/R2.2/R2.3 三批一次做完。
