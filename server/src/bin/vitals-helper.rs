@@ -241,7 +241,8 @@ fn main() {
             let mut conn: u32 = 0;
             loop {
                 try_smc_fans(&clients, &mut conn);
-                std::thread::sleep(Duration::from_secs(5));
+                // 补27d：SMC 读通后 5s 是补22 死路时期的重试遗留值；一轮 4 key×两遍 struct call 毫秒级，跟功耗对齐 1s
+                std::thread::sleep(Duration::from_secs(1));
             }
         });
     }
