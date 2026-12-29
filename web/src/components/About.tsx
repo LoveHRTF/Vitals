@@ -192,14 +192,7 @@ export function About() {
             /> 天（更久的采样自动删除）
           </span>
         </div>
-        <div className="switch-row">
-          <span>开机自启（LaunchAgent）</span>
-          <Toggle on={cfg?.autostart ?? false} onChange={(v) => patch({ autostart: v })} />
-        </div>
-        <div className="switch-row">
-          <span>暴露到局域网</span>
-          <Toggle on={cfg?.lan_enabled ?? false} onChange={(v) => patch({ lan_enabled: v })} />
-        </div>
+        {/* 补28：开机自启 / 暴露到局域网 开关移除（用户反馈：toolbar 里不该有这两项） */}
         <div className="switch-row">
           <span>顶栏时间控件（Live 徽章 + 预设 + 自定义区间）</span>
           <Toggle on={cfg?.toolbar_time_controls ?? false} onChange={(v) => patch({ toolbar_time_controls: v })} />

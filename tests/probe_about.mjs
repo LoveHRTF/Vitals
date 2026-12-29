@@ -1,0 +1,13 @@
+import { chromium } from 'playwright'
+const browser = await chromium.launch()
+const page = await browser.newPage()
+await page.setViewportSize({ width: 1440, height: 900 })
+await page.goto('http://127.0.0.1:8787', { waitUntil: 'domcontentloaded' })
+await page.waitForTimeout(2500)
+await page.click('button[title="About"]')
+await page.waitForTimeout(1500)
+const txt = await page.evaluate(() => document.body.innerText)
+console.log('has 开机自启:', txt.includes('开机自启'), '| has 暴露到局域网:', txt.includes('暴露到局域网'))
+console.log('still has 顶栏时间控件:', txt.includes('顶栏时间控件'), '| 托盘读数:', txt.includes('菜单栏托盘读数'), '| 端口:', txt.includes('端口'))
+await page.screenshot({ path: '/tmp/about.png', fullPage: false })
+await browser.close()
