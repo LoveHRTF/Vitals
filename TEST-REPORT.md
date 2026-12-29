@@ -470,3 +470,13 @@ P0 用例（T1 全部、T2-01/02/05、T4-01、T5-01/04/05、T6-01/02、T8-01/02/
 | SMC 风扇 | ⚠️ | macOS 27 root 上下文 open Generation-4 AppleSMCClient 仍被拒 → 风扇保持温度推断（iStat daemon 的更深私有入口暂未逆出）；helper 每 5s 重试，通了自动切真实 rpm |
 | T15-20 | ✅ | status 端点 {installed,socket} + About「特权助手」行 |
 | 回归 | ✅ | 107/107 过（一次 live-clock 瞬断 flake），click_tour 干净 |
+
+## R2 补23 执行记录（2026-12-29 · build 2026-12-29Y · SMC 真实风扇 RPM）
+
+| ID | 结果 | 说明 |
+|----|------|------|
+| SMC ABI 破解 | ✅ | Stats 84B SMCKeyData_t 错位（command/result/bytes 全偏）→ 真实 80B Message（command@42/result@40/bytes@48）；selector 2 两遍读 GET_KEY_INFO(9)→READ_BYTES(5)，root open AppleSMC 一直成功，0xE00002C2 是布局错不是权限拒 |
+| fanrpm 原型 | ✅ | 用户提供的 `fanrpm.c` 本机直读 `FNum=2 F0Ac≈1356 F1Ac≈1480 RPM`；Surface Pro 9 交叉验证跑通；留存 `server/proto/fanrpm.c` |
+| helper 集成 | ✅ | vitals-helper 重写 smc_read_key（80B 两遍）+ smc_decode（flt/ui8/fpe2）；socket 广播 `{"type":"fans","fans":[{"inferred":false,"rpm":1350/1447}]}` |
+| T15-26 | ✅ | 重启 Vitals.app 后 snapshot：`Fan 0: 1344 rpm / Fan 1: 1481 rpm, inferred:false`——与 fanrpm 直读同量级（idle ±5%）；风扇卡真实 rpm |
+| 已知遗留 | ⚠️ | helper socket 被 kickstart 重建后 App 侧 run_helper 连接失效，需 60s 重连或重启 App 才吃到 fans/power——下轮做断线即时重连 |

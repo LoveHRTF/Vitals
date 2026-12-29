@@ -29,84 +29,116 @@ fn broadcast(clients: &Clients, line: &str) {
     *guard = kept;
 }
 
-// ---- IOKit ----
-#[repr(C)]
-struct SmcKeyIn {
-    key: [u8; 4],
-    pad: [u8; 76],
+// ---- IOKit / SMC ----
+fn fourcc(s: &[u8; 4]) -> u32 {
+    ((s[0] as u32) << 24) | ((s[1] as u32) << 16) | ((s[2] as u32) << 8) | (s[3] as u32)
+}
+
+/// AppleSMCClient 实际 ABI（80B Message，**非** Stats 的 84B SMCKeyData_t）：
+/// key@0(LE u32)、version[6]@4、limits[4]@12、info{size@28,type@32,attr@36}、
+/// result@40、status@41、command@42、index@44、bytes@48。
+/// 与 Stats 的差异：Stats 在 keyInfo 后多一个 padding:UInt16，把 result 推到 42、command(data8) 推到 44、
+/// bytes 推到 52、总长 84；真实客户端 command 在 42、result 在 40、bytes 在 48、总长 80。
+/// 用 Stats 布局会 overall invalid argument（0xE00002C2）——这正是此前翻车的原因。
+/// 两步：command=9 GET_KEY_INFO 取 info.size/type，command=5 READ_BYTES 取值（info 回填进请求）。
+fn smc_read_key(conn: u32, key: &[u8; 4]) -> Option<(u32, u32, [u8; 32])> {
+    use vitalsd::ffi::iokit::IOConnectCallStructMethod;
+    let ki = fourcc(key);
+    let mut req = [0u8; 80];
+    req[0..4].copy_from_slice(&ki.to_le_bytes());
+    let mut info_size: u32 = 0;
+    let mut info_type: u32 = 0;
+    for (pass, command) in [9u8, 5].into_iter().enumerate() {
+        req[42] = command; // GET_KEY_INFO=9, READ_BYTES=5
+        let mut reply = [0u8; 80];
+        let mut len = 80usize;
+        let kr = unsafe {
+            IOConnectCallStructMethod(conn, 2, req.as_ptr().cast(), 80, reply.as_mut_ptr().cast(), &mut len)
+        };
+        if kr != 0 || len != 80 || reply[40] != 0 {
+            return None; // reply.result != 0（含 0x84 key 不存在）
+        }
+        if pass == 0 {
+            info_size = u32::from_le_bytes([reply[28], reply[29], reply[30], reply[31]]);
+            info_type = u32::from_le_bytes([reply[32], reply[33], reply[34], reply[35]]);
+            if info_size == 0 || info_size > 32 {
+                return None;
+            }
+            req[28..32].copy_from_slice(&info_size.to_le_bytes());
+            req[32..36].copy_from_slice(&info_type.to_le_bytes());
+        } else {
+            let mut bytes = [0u8; 32];
+            bytes[..info_size as usize].copy_from_slice(&reply[48..48 + info_size as usize]);
+            return Some((info_size, info_type, bytes));
+        }
+    }
+    None
+}
+
+fn smc_decode(dtype: u32, bytes: &[u8]) -> Option<f64> {
+    let t = dtype.to_be_bytes(); // 4-char 大端，如 "flt "
+    let b0 = bytes[0];
+    let b1 = *bytes.get(1).unwrap_or(&0);
+    if t == *b"flt " {
+        Some(f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as f64)
+    } else if t == *b"ui8 " {
+        Some(b0 as f64)
+    } else if t == *b"ui16" {
+        Some((((b0 as u16) << 8) | b1 as u16) as f64)
+    } else if t == *b"ui32" {
+        Some(u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as f64)
+    } else if t == *b"sp78" {
+        Some((((b0 as u16) << 8) | b1 as u16) as f64 / 256.0)
+    } else if t == *b"fpe2" || t == *b"fp2e" {
+        Some((256.0 * b0 as f64 + b1 as f64) / 4.0)
+    } else {
+        None
+    }
 }
 
 fn try_smc_fans(clients: &Clients) {
-    // 走 lib 的 iokit ffi（依赖边让 build.rs 的 IOKit framework 链接传播到本 bin）
-    use vitalsd::ffi::iokit::{IOConnectCallStructMethod, IOServiceNameMatching, IOServiceOpen};
-    let names: [&[u8]; 3] = [b"SMCEndpoint1\0", b"AppleSMC\0", b"AppleSMCKeysEndpoint\0"];
-    let keys: [[u8; 4]; 3] = [*b"F0Ac", *b"F1Ac", *b"F2Ac"];
-    for name in names {
-        let svc = unsafe { IOServiceNameMatching(name.as_ptr() as *const i8) };
-        if svc == 0 {
-            continue;
-        }
-        let mut conn: u32 = 0;
-        let kr = unsafe { IOServiceOpen(svc, 0, 0, &mut conn) };
-        if kr != 0 {
-            continue;
-        }
-        let mut rpms: Vec<u32> = Vec::new();
-        for (ki, key) in keys.iter().enumerate() {
-            let mut found: Option<u32> = None;
-            for sel in 0..8u32 {
-                let mut inp = SmcKeyIn { key: *key, pad: [0; 76] };
-                let mut out = [0u8; 80];
-                let mut sz: usize = 80;
-                let kr2 = unsafe {
-                    IOConnectCallStructMethod(
-                        conn,
-                        sel,
-                        (&inp as *const SmcKeyIn).cast::<std::ffi::c_void>(),
-                        std::mem::size_of::<SmcKeyIn>(),
-                        out.as_mut_ptr().cast::<std::ffi::c_void>(),
-                        &mut sz,
-                    )
-                };
-                if kr2 != 0 {
-                    continue;
-                }
-                // 响应里找 plausible rpm：f32 LE 或 u32 LE，0 < rpm < 8000
-                for off in [8usize, 12, 16, 24] {
-                    if off + 4 > sz.min(80) {
-                        continue;
-                    }
-                    let f = f32::from_le_bytes([out[off], out[off + 1], out[off + 2], out[off + 3]]);
-                    if f > 0.0 && f < 8000.0 {
-                        found = Some(f as u32);
-                        break;
-                    }
-                    let u = u32::from_le_bytes([out[off], out[off + 1], out[off + 2], out[off + 3]]);
-                    if u > 0 && u < 8000 {
-                        found = Some(u);
-                        break;
-                    }
-                }
-                if found.is_some() {
-                    break;
-                }
-            }
-            if let Some(r) = found {
-                rpms.push(r);
-            } else if ki == 0 {
-                break; // 第一个 key 都读不到 → 这条路不通
-            }
-        }
-        if rpms.is_empty() {
-            continue;
-        }
-        let mut fans = Vec::new();
-        for (i, r) in rpms.iter().enumerate() {
-            fans.push(serde_json::json!({ "name": format!("Fan {}", i), "rpm": r, "inferred": false }));
-        }
-        broadcast(clients, &format!("{}\n", serde_json::json!({ "type": "fans", "fans": fans })));
+    use vitalsd::ffi::iokit::{io_matching_services, mach_task_self, IOServiceOpen};
+    // Stats 路径：IOServiceMatching("AppleSMC") → mach_task_self + type 0 open（probe6 证实可开，
+    // 而 NULL task 在 macOS 27 上给 0xE00002C2）。
+    let svcs = io_matching_services("AppleSMC");
+    if svcs.is_empty() {
         return;
     }
+    let task = unsafe { mach_task_self() };
+    let mut conn: u32 = 0;
+    let mut opened = false;
+    for &svc in &svcs {
+        let mut c: u32 = 0;
+        if unsafe { IOServiceOpen(svc, task, 0, &mut c) } == 0 {
+            conn = c;
+            opened = true;
+            break;
+        }
+    }
+    if !opened {
+        return;
+    }
+    // 探测 F0Ac..F3Ac。经典两步读在 macOS 27 上失效（sel 2 → invalid argument，方法表被重构），
+    // 读不到就返回，风扇交回温度推断曲线。
+    let mut fans = Vec::new();
+    for i in 0..4u8 {
+        let key: [u8; 4] = [b'F', b'0' + i, b'A', b'c'];
+        if let Some((_, dtype, bytes)) = smc_read_key(conn, &key) {
+            if let Some(rpm) = smc_decode(dtype, &bytes) {
+                if rpm > 0.0 && rpm < 10000.0 {
+                    fans.push(serde_json::json!({
+                        "name": format!("Fan {}", i),
+                        "rpm": rpm as u32,
+                        "inferred": false
+                    }));
+                }
+            }
+        }
+    }
+    if fans.is_empty() {
+        return;
+    }
+    broadcast(clients, &format!("{}\n", serde_json::json!({ "type": "fans", "fans": fans })));
 }
 
 fn spawn_powermetrics(clients: &Clients) {

@@ -12,8 +12,9 @@
 - 文稿 §4 说 SMC key 表按 SoC 代际（M1/M2/M3/M4），但没给具体表；本机是 M3 Max（Mac15,9），Stats 的表也未覆盖 macOS 27。
 - **处理**：按文稿"key 表做成 toml 数据文件"的决策，在本机实测枚举 SMC key，生成 `server/data/smc_keys.toml`（按 SoC 标识分段），运行时按 `hw.model` 匹配。新机器缺表时降级为"—"并在诊断卡提示。
 
-## P3 · macOS 27.3 上私有 API 可用性未验证 ❓实测中
+## P3 · macOS 27.3 上私有 API 可用性未验证 ✅已决（补23）
 - IOReport / AppleSMC 在 macOS 27 (Tahoe 后继) 上是否仍如文稿假设般可用，需本机实测。实测结果记入日志；若某通道缺失，按文稿降级策略卡片显示 "—"。
+- **实测结论**：IOReport 值 API 已死（功耗走 powermetrics）；AppleSMC **可用但 ABI 与 Stats 不同**——macOS 27 真实客户端是 80 字节 Message（command@42/result@40/bytes@48），Stats 的 84 字节 SMCKeyData_t 错位 → 0xE00002C2。root helper 两遍读（GET_KEY_INFO→READ_BYTES）已通，风扇真实 rpm（补23，`server/proto/fanrpm.c`）。
 
 ## P4 · Tauri 托盘在 macOS 26+ 的系统限制 ❓已知风险，按文稿办
 - 文稿 §9 已列此风险（Stats 同样遇到，需系统设置允许菜单栏项）。按文稿：文档说明即可，不另做处理。

@@ -128,11 +128,13 @@
 
 ### 特权助手：root LaunchDaemon + unix socket（补22，2026-12-29）
 
-macOS 27 实测：IOReport 值 API 已死、Generation-4 AppleSMCClient 对用户进程 `IOServiceOpen` 直接拒绝（0xE00002C2）——深度指标（功耗/频率/GPU 利用率/ANE/风扇 rpm）在用户态拿不到。iStat Menus 7 的做法（本机已验证）：**root LaunchDaemon**（`com.bjango.istatmenus.daemon`）在 root 上下文读 SMC + 跑 powermetrics，无权限菜单栏 App 连它。Vitals 采用同款架构：
+macOS 27 实测：IOReport 值 API 已死、Generation-4 AppleSMCClient 对用户进程 `IOServiceOpen` 直接拒绝（0xE00002C2）——深度指标（功耗/频率/GPU 利用率/ANE/风扇 rpm）在用户态拿不到。iStat Menus 7 的做法（本机已验证）：**root LaunchDaemon**（`com.bjango.istatmenus.daemon`）在 root 上下文读 SMC + 跑 powermetrics，无权限菜单栏 App 连它。Vitals 采用同款架构。
+
+**补23 突破（SMC 真实风扇 rpm 已通）**：root 上下文 `IOServiceOpen(AppleSMC, mach_task_self(), 0)` 其实**成功**——之前 0xE00002C2 不是 open 被拒，而是 Stats 的 84 字节 `SMCKeyData_t` 布局与 macOS 27 真实客户端 ABI 不符。真实布局是 **80 字节 Message**（`key@0, version[6]@4, limits[4]@12, info{size@28,type@32,attrs@36}, result@40, status@41, command@42, index@44, bytes[32]@48`；Stats 多一个 `padding:UInt16` 导致 command/result/bytes 全错位）。读法：selector 2（SMC_METHOD），**两遍**——pass0 `command=9 GET_KEY_INFO` 取 `info.size/type` 回填请求，pass1 `command=5 READ_BYTES` 取 `bytes`；校验 `kr==0 && len==80 && result==0`。解码 `flt `(4B float LE)/`ui8 `/`fpe2`(=(256·b0+b1)/4)。原型 `server/proto/fanrpm.c`（用户提供的 ABI，本机实测 M3 Max `FNum=2 F0Ac≈1356 F1Ac≈1480 RPM`）。
 
 - **`vitals-helper`**（独立 bin，随 App bundle Resources 分发）：root LaunchDaemon（`com.vitals.helper`，RunAtLoad + KeepAlive）。
   - spawn `powermetrics --samplers cpu_power,gpu_power,ane_power -i 1000` 流式读 stdout，逐行广播 `{"pm":"…"}`；
-  - 每 5s 尝试 SMC v4 入口（`SMCEndpoint1` / `AppleSMC` / `AppleSMCKeysEndpoint` open + selector 0–7 sweep 读 F0Ac/F1Ac/F2Ac）；通 → 广播 `{"fans":[{name,rpm,inferred:false}]}`；
+  - 每 5s 读 SMC 风扇：open `AppleSMC` + 80 字节 Message 两遍读（GET_KEY_INFO→READ_BYTES，selector 2）取 `FNum`/`F0Ac..FnAc`；通 → 广播 `{"type":"fans","fans":[{name,rpm,inferred:false}]}`（补23 已实测通，真实 rpm）；
   - socket `/var/run/vitals-helper.sock`（0666，多客户端广播，newline-delimited JSON）。
 - **App 侧**：power 采集器优先连 socket（`{"pm"}` 喂现有 parse_line；`{"fans"}` 覆盖温度推断为真实 rpm）；socket 不在 → 回落 `sudo -n powermetrics` 子进程（现状）。
 - **安装**：About「采集器诊断」一键安装 → osascript 管理员弹窗一次：二进制拷 `/Library/PrivilegedHelperTools/vitals-helper` + 写 `/Library/LaunchDaemons/com.vitals.helper.plist` + `launchctl bootstrap`。装完零弹窗、零 sudoers 依赖。

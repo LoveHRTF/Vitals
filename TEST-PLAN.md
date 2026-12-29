@@ -214,6 +214,7 @@
 | T15-23 | 无 smartctl 降级 | 卸 smartmontools 重启 vitalsd：SSD 卡 model/自评仍在（system_profiler 档），数字字段"—"，诊断卡提示安装 | M |
 | T15-24 | 时间位移对比 | 展开视图"对比上一周期"→ 每序列多一条虚线（上一同长窗口）；关 toggle 消失 | A |
 | T15-25 | 挂载外置盘/disk image | 逐盘卡出现该盘（如 disk4 = 16TB TM 备份 image）：IO/容量显示，SMART 无则 "—" | M |
+| T15-26 | SMC 真实风扇 RPM（补23） | helper 装好后 snapshot `fans[].inferred==false` 且 rpm 在合理区间（800–6000，idle 量级）；与 `server/proto/fanrpm` 直读值同量级（±15%）；风扇卡 UI 显示真实 rpm 非温度推断 | A |
 
 ---
 

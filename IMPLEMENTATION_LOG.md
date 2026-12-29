@@ -5,6 +5,23 @@
 
 ---
 
+## 2026-12-29（第十七轮·补23）· SMC 真实风扇 RPM 打通：80 字节 Message ABI（build 2026-12-29Y）
+
+用户提供了 `fanrpm.c`（另一套 AppleSMCClient ABI 的完整 C 程序），实测本机（M3 Max）`FNum=2 F0Ac≈1356 F1Ac≈1480 RPM`，并在 Surface Pro 9 上交叉验证跑通。据此破解 macOS 27 SMC 读路径：
+
+- **根因**：补22 的 0xE00002C2 不是 root open 被拒——root 上下文 `IOServiceOpen(AppleSMC, mach_task_self(), 0)` 一直成功。是 **Stats 的 84 字节 `SMCKeyData_t` 布局错了**：真实客户端是 **80 字节 Message**——`key@0, version[6]@4, limits[4]@12, info{size@28,type@32,attrs@36}, result@40, status@41, command@42, index@44, bytes[32]@48`。Stats 在 keyInfo 后多塞了 `padding: UInt16`，command/result/bytes 全错位（Stats: command@44/result@42/bytes@52/总 84）。
+- **读法**：selector 2（SMC_METHOD），两遍——pass0 `command=9 GET_KEY_INFO` 从 reply 取 `info.size/type` 回填 request；pass1 `command=5 READ_BYTES` 取 `reply.bytes[0..size]`。校验 `kr==KERN_SUCCESS && len==80 && reply.result==0`。
+- **解码**：`flt `(size 4) = float LE memcpy；`ui8 `(1)；`fpe2`(2) = (256·b0+b1)/4.0。
+- **落地**（`server/src/bin/vitals-helper.rs`）：`smc_read_key` 重写为 80 字节两遍协议（`[u8;80]` 手工拼包 + `IOConnectCallStructMethod`）；`smc_decode` 按 dtype FourCC 分派；`try_smc_fans` open AppleSMC → 读 `FNum` → 探 `F0Ac..F3Ac` → 广播 `{"type":"fans","fans":[{name,rpm,inferred:false}]}`（rpm ∈ (0,10000) 才广播）。
+- **踩坑**：`[*b"F", ...]` 解引用类型不对 → `[b'F', b'0'+i, b'A', b'c']` + 显式 `[u8;4]`；TCC 拦 root shell 读 ~/Documents → 二进制先 stage 到 /tmp 再 osascript admin cp；workspace target 路径（`target/release/vitals-helper`，非 server/target）。
+- **部署验证**：重装 helper（pid 82356）后 socket 直接广播真实 fans `{"inferred":false,"rpm":1350/1447}`；但 Vitals.app（8787）的 run_helper 连接在 `launchctl kickstart -k` 换 socket 后失效，snapshot 一度仍 inferred——**重启 Vitals.app 后恢复**，snapshot 显示 `Fan 0: 1344 rpm / Fan 1: 1481 rpm, inferred:false` ✅。
+
+原型留存 `server/proto/fanrpm.c`。DESIGN.md「特权助手」节同步（80 字节 ABI + 两遍读法）。
+
+遗留：helper socket 被 kickstart 重建后，App 侧 run_helper 要等 60s 重连或重启才吃到 fans（power 卡同理）——下轮考虑 socket 断线即时重连/重订阅。
+
+---
+
 ## 2026-12-29（第十七轮·补22）· 特权助手：root LaunchDaemon + unix socket（build 2026-12-29X）
 
 按 DESIGN「特权助手」节实施（iStat Menus 同款架构，本机已验证其 root daemon 存在）：
