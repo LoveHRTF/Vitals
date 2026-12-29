@@ -466,12 +466,30 @@ export function ExpandedView() {
   // useMemo 稳定 identity：否则每次渲染新数组 → ChartBlockView 创建 effect（deps 含 annotations）重跑 → uPlot 重建
   const inRange = useMemo(() => annotations.filter((a) => a.ts >= from - 1 && a.ts <= to + 1), [annotations, from, to])
   if (!expanded) return null
-  const blocks = CARD_CHARTS[expanded] ?? []
+  // 逐盘卡展开（id = disk-<bsd>）：该盘 IO 图（d0/d1 有历史列）+ 全盘 SMART 表 + 容量
+  const diskMatch = expanded.startsWith('disk-') ? expanded.slice(5) : null
+  const diskDevices = snapshot?.disk.devices ?? []
+  const diskIdx = diskMatch ? diskDevices.findIndex((d) => d.name === diskMatch) : -1
+  const blocks: ChartBlock[] = diskMatch
+    ? [
+        {
+          title: `${diskMatch} IO`,
+          series:
+            diskIdx >= 0 && diskIdx < 2
+              ? [
+                  { name: `disk.d${diskIdx}_read_mbs`, label: '读', color: BLUE, unit: 'MB/s', fmt: fmtMbs },
+                  { name: `disk.d${diskIdx}_write_mbs`, label: '写', color: GREEN, unit: 'MB/s', fmt: fmtMbs },
+                ]
+              : [],
+          height: 200,
+        },
+      ]
+    : CARD_CHARTS[expanded] ?? []
   // 导出序列名（R2.3 功能 #4）：本卡全部图序列；无图卡给兜底
   const exportNames = (() => {
     const names = blocks.flatMap((b) => b.series.map((s) => s.name))
     if (expanded === 'proc') return ['cpu.proc_count', 'cpu.util']
-    if (expanded === 'capacity') return ['disk.read_mbs', 'disk.write_mbs']
+    if (diskMatch) return names.length ? names : ['disk.read_mbs', 'disk.write_mbs']
     return [...new Set(names)]
   })()
 
@@ -503,7 +521,7 @@ export function ExpandedView() {
         <div className="close-row">
           <button className="icon-btn" onClick={() => setExpanded(null)}>✕</button>
         </div>
-        <h2>{CARD_TITLES[expanded] ?? expanded}</h2>
+        <h2>{diskMatch ? `${diskMatch} 磁盘` : CARD_TITLES[expanded] ?? expanded}</h2>
         <div className="modal-sub">
           {new Date(from * 1000).toLocaleString()} → {new Date(to * 1000).toLocaleString()}
           {timeMode.kind === 'live' && '（默认 1h，选顶栏预设可切换）'}
@@ -530,8 +548,9 @@ export function ExpandedView() {
         {expanded === 'battery' && <Timeline kind="battery" from={from} to={to} />}
 
         {expanded === 'proc' && <ProcessTable />}
-        {expanded === 'ssd' && <SsdTable />}
-        {expanded === 'capacity' && <CapacityInfo />}
+        {(diskMatch || expanded === 'ssd') && <SsdTable />}
+        {diskMatch && diskIdx >= 0 && <DiskCapacityInfo dev={diskDevices[diskIdx]} />}
+        {!diskMatch && expanded === 'capacity' && <CapacityInfo />}
 
         {prompt && (
           <div className="prompt-overlay" onClick={() => setPrompt(null)}>
@@ -651,6 +670,29 @@ function CapacityInfo() {
       <div className="kv"><span className="k">已用</span><span className="v">{used.toFixed(0)} GB（{((used / d.storage_total_gb) * 100).toFixed(1)}%）</span></div>
       <div className="kv"><span className="k">可用</span><span className="v">{(d.storage_free_gb ?? 0).toFixed(0)} GB</span></div>
       <div className="hint">容量历史不入 SQLite（每日快照未建）；IO 历史见磁盘卡展开。</div>
+    </div>
+  )
+}
+
+/// 逐盘容量（展开视图）：IOMedia Size + 根卷 used/free（仅内置盘有）
+function DiskCapacityInfo({ dev }: { dev: { name: string; size_gb?: number; vol_used_gb?: number | null; vol_free_gb?: number | null } }) {
+  const size = dev.size_gb ?? 0
+  return (
+    <div style={{ marginTop: 12 }}>
+      <div className="section-title">容量（{dev.name}）</div>
+      {size > 0 ? (
+        <>
+          <div className="kv"><span className="k">整盘容量</span><span className="v">{size >= 1000 ? `${(size / 1000).toFixed(2)} TB` : `${size.toFixed(0)} GB`}</span></div>
+          {dev.vol_used_gb != null && dev.vol_free_gb != null && (
+            <>
+              <div className="kv"><span className="k">根卷已用</span><span className="v">{dev.vol_used_gb.toFixed(0)} GB（{((dev.vol_used_gb / size) * 100).toFixed(1)}%）</span></div>
+              <div className="kv"><span className="k">根卷可用</span><span className="v">{dev.vol_free_gb.toFixed(0)} GB</span></div>
+            </>
+          )}
+        </>
+      ) : (
+        <div className="hint">容量未知（IOMedia 无 Size 属性）</div>
+      )}
     </div>
   )
 }

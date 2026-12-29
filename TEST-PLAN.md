@@ -187,14 +187,14 @@
 
 | ID | 用户动作 / 场景 | 期望结果 | 自动化 |
 |----|-----------------|----------|--------|
-| T15-01 | 打开 Monitor | 13 卡全渲染：cpu/mem/gpu/temp/power/ane/disk/net/battery/fan/**ssd/capacity/proc** | A |
+| T15-01 | 打开 Monitor | 卡全渲染：cpu/mem/gpu/temp/power/ane/**disk-\<bsd\>（逐盘，内置+外置全显示）**/net/battery/fan/proc；legacy disk/ssd/capacity 三卡已并入逐盘卡 | A |
 | T15-02 | 看 CPU 卡副行 | load 1/5/15 + P/E 集群频率（GHz）+ 进程/线程总数；降频时出"降频中" | A |
 | T15-03 | 看内存卡 | 堆叠分解条（App/Wired/压缩/缓存）段数 ≥3；副行压力/swap/page-in | A |
 | T15-04 | 看网格底部 | 常驻逐核热力行 = 核数格（本机 16），颜色随利用率 | A |
-| T15-05 | Live 观察 3s | CPU 大数字与 Live 时钟逐秒动（回归 T2-05） | A |
+| T15-05 | Live 观察 3s + 顶栏默认 | 顶栏默认只有图标（无 .time-presets）；About 开启"顶栏时间控件"后 Live 徽章+预设出现；CPU 大数字与 Live 时钟逐秒动（回归 T2-05） | A |
 | T15-06 | 看网络卡副行 | per-interface 分解（en0 ↓/↑）+ Wi-Fi 行（RSSI/信道/速率）+ TCP 连接数 | A |
 | T15-07 | 看风扇/电池卡 | 风扇全量列表（或"静音"）；电池健康 %（对照系统设置）+ 充放电 W + 剩余时间 | A |
-| T15-08 | 点 SSD 卡展开 | 逐盘 SMART 表（disk0/型号/温度/健康/读写 TB/通电 h/介质错误/自评）+ 温度图；数值与 `smartctl -j` 一致 | A+H |
+| T15-08 | 点逐盘卡（disk0） | 卡副行含 型号/温度/健康/读写 TB/通电 h/容量；展开 = 该盘 IO 图 + 全盘 SMART 表 + 容量段；数值与 `smartctl -j` 一致 | A+H |
 | T15-09 | 点进程卡展开 | 进程 Top 表（PID/名称/CPU/内存/读写）；与 `top -l 2` 头部进程量级一致 | A+H |
 | T15-10 | 卡片 ⋯ 菜单 → 隐藏 ANE → 全部恢复 | ANE 卡消失再回来；刷新后保持（config 持久化） | A |
 | T15-11 | About 改温度阈值 88 → 重载 | 阈值持久化 = 88；告警按新阈值触发（配合 T15-19） | A |
@@ -211,6 +211,7 @@
 | T15-22 | sudo 降级矩阵 | 关 powermetrics sudo：功耗卡"—"、GPU 利用率"—"、频率"—"；其余卡（SSD/进程/Wi-Fi/电池健康）不受影响 | A |
 | T15-23 | 无 smartctl 降级 | 卸 smartmontools 重启 vitalsd：SSD 卡 model/自评仍在（system_profiler 档），数字字段"—"，诊断卡提示安装 | M |
 | T15-24 | 时间位移对比 | 展开视图"对比上一周期"→ 每序列多一条虚线（上一同长窗口）；关 toggle 消失 | A |
+| T15-25 | 挂载外置盘/disk image | 逐盘卡出现该盘（如 disk4 = 16TB TM 备份 image）：IO/容量显示，SMART 无则 "—" | M |
 
 ---
 

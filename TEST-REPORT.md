@@ -283,3 +283,14 @@ P0 用例（T1 全部、T2-01/02/05、T4-01、T5-01/04/05、T6-01/02、T8-01/02/
 - 电池健康走 system_profiler（300s 慢 tick），非 IORegistry 键（P16）。
 - TM 行需 Full Disk Access（P18）；Wi-Fi SSID 需定位权限（P19）。
 - SSD 告警无 5min 持续窗（P20）。
+
+## R2 补2 执行记录（2026-12-29 · build 2026-12-29A · 用户反馈：逐盘卡 + 顶栏精简）
+
+| ID | 结果 | 说明 |
+|----|------|------|
+| T15-01（改） | ✅ | disk-disk0 在；legacy disk/ssd/capacity 三卡不在；disk4（16TB TM 备份 disk image）也成卡 |
+| T15-05（改） | ✅ | 默认无 .time-presets；About 开启后出现；Live 时钟跳；连跑两遍确定性过（测试起点重置 config） |
+| T15-08（改） | ✅ | disk0 卡副行 = 写速率 · APPLE SSD AP1024Z · 31-33°C · 健康 98% · 读 73.8/写 57.9 TB · 1147 h · 根卷 995/1001 GB；展开 = IO 图 + SMART 表 + 容量段 |
+| T15-25 | ⚠️ | disk4 卡渲染在（容量 16.0 TB、IO 0）；SMART 无数据显 "—"（disk image 无 SMART 属正常）；活体外置 USB 盘未测（本机无外置盘可插） |
+
+**套件：46/46 过（两遍），0 JS 错误。** 套件状态泄漏修复：T15-05 起点显式 POST toolbar_time_controls=false + reload。

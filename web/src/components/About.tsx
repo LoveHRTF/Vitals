@@ -176,6 +176,10 @@ export function About() {
           <span>暴露到局域网</span>
           <Toggle on={cfg?.lan_enabled ?? false} onChange={(v) => patch({ lan_enabled: v })} />
         </div>
+        <div className="switch-row">
+          <span>顶栏时间控件（Live 徽章 + 预设 + 自定义区间）</span>
+          <Toggle on={cfg?.toolbar_time_controls ?? false} onChange={(v) => patch({ toolbar_time_controls: v })} />
+        </div>
         <div className="kv">
           <span className="k">端口</span>
           <span className="v">

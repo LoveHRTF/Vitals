@@ -5,6 +5,24 @@
 
 ---
 
+## 2026-12-29（第十六轮补2）· 逐盘卡 + 顶栏默认精简（build 2026-12-29A）
+
+用户：1) 磁盘要显示所有内置+外置盘，每盘所有信息集中一张卡；2) 顶栏默认只留图标，其他设置里选择性开启。
+
+**逐盘卡**：
+- 服务端 `disk.rs`：driver BFS 找整盘 IOMedia 时顺带读 `Size` → `DiskDevIo.size_gb`（十进制 GB）；根卷 statfs("/") 的 used/free 挂第一块盘（`vol_used_gb/vol_free_gb`）；空名设备（空 SD 槽）不进卡。
+- 前端：原 disk/ssd/capacity 三卡合并为**每盘一卡**（id `disk-<bsd>`，内置 disk0 + 外置/挂载盘全显示——本机 disk0 内置 NVMe 1000.2GB + disk4 挂载的 16TB TM 备份 disk image）。卡内容：主数字 = 读速率（动态单位），副行 = 写速率 · 型号 · 温度 · 健康 % · 读/写 TB · 通电 h · 容量（根卷 used/total 或整盘 size）。sparkline = disk.d0/d1 历史列（第三块盘起无历史列，仅实时值）。
+- 排序：DEFAULT_ORDER 的 `disk` token 渲染时展开为逐盘卡 id；旧配置里的 ssd/capacity 丢弃。隐藏/排序菜单同享。
+- 展开视图：`disk-<bsd>` → 该盘 IO 图（d0/d1 列）+ 全盘 SMART 表 + 该盘容量段（DiskCapacityInfo）。
+
+**顶栏精简**：
+- config 增 `toolbar_time_controls`（默认 false）。TopBar 时间控件（Live 徽章 + 预设 + 自定义区间）仅 Monitor 视图且开启时渲染；默认只剩品牌 + 事件/hub/about 图标。About「服务与访问」加开关。
+- 用户开完后切历史模式照旧（时间模式与 WS 推流解耦，关控件不影响 live 刷新）。
+
+测试：r2_ui_test 46/46（连跑两遍确定性通过）；T15-01 断言 disk-disk0 在、legacy 三卡不在；T15-05 断言默认无 .time-presets + 设置开启后出现 + 时钟跳；T15-08 断言逐盘卡副行含型号/健康/温度/TB/容量 + 展开 SMART 表/IO 图/容量段。
+
+---
+
 ## 2026-12-28（第十六轮补）· R2 首启白屏 = shell 导航太早（build 2026-12-28R2 修复）
 
 用户：打开之后主界面纯白，什么都没有。

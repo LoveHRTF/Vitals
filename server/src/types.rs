@@ -128,6 +128,14 @@ pub struct DiskDevIo {
     pub name: String,
     pub read_mbs: f64,
     pub write_mbs: f64,
+    /// 整盘容量 GB（IOMedia Size，十进制；0 = 未知）
+    #[serde(default)]
+    pub size_gb: f64,
+    /// 根卷（"/"）used/free GB——只挂在第一块盘（内置盘承载根卷惯例）
+    #[serde(default)]
+    pub vol_used_gb: Option<f64>,
+    #[serde(default)]
+    pub vol_free_gb: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]

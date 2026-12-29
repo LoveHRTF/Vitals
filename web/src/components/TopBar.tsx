@@ -10,8 +10,10 @@ function toLocalInput(ts: number): string {
 }
 
 export function TopBar() {
-  const { view, setView, timeMode, setTimeMode, goLive, wsConnected, hosts, host, setHost, frames } = useStore()
+  const { view, setView, timeMode, setTimeMode, goLive, wsConnected, hosts, host, setHost, frames, config } = useStore()
   const [showCustom, setShowCustom] = useState(false)
+  // 用户反馈 2026-12-28：顶栏默认只留图标（品牌+事件/hub/about），时间控件在设置里开
+  const showTime = view === 'monitor' && (config?.toolbar_time_controls ?? false)
 
   const isLive = timeMode.kind === 'live'
   const range = currentRange(timeMode)
@@ -25,8 +27,8 @@ export function TopBar() {
     <div className="topbar">
       <span className="brand">Vitals<span className="dot">.</span></span>
 
-      {/* 时间控制只在 Monitor 视图有意义（About/Hub 用不到） */}
-      {view === 'monitor' && (<>
+      {/* 时间控制只在 Monitor 视图 + 设置开启时显示（About/Hub 用不到） */}
+      {showTime && (<>
       <span
         className={`live-badge ${isLive && wsConnected ? '' : 'off'}`}
         onClick={() => { if (!isLive) goLive() }}

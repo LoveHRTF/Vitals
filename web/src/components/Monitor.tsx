@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '../api'
 import { currentRange, useStore } from '../store'
-import type { Frame, Snapshot } from '../types'
+import type { DiskDevIo, Frame, Snapshot } from '../types'
 import { Card, MemBreakdownBar } from './Card'
 import type { SparkPoint } from './Sparkline'
 import {
@@ -114,8 +114,9 @@ const fmtRpm = (v: number) => `${v.toFixed(0)} rpm`
 
 const THERMAL_LABEL: Record<string, string> = { nominal: '正常', fair: '偏高', serious: '严重', critical: '危急' }
 
-// 默认卡序（R2.1 功能 #2：config.card_order 覆盖，hidden_cards 隐藏）
-const DEFAULT_ORDER = ['cpu', 'mem', 'gpu', 'temp', 'power', 'ane', 'disk', 'net', 'battery', 'fan', 'ssd', 'capacity', 'proc']
+// 默认卡序（R2.1 功能 #2：config.card_order 覆盖，hidden_cards 隐藏）。
+// 'disk' 是占位 token：渲染时展开为逐盘卡（disk-<bsd>，内置+外置全显示，每盘一卡含全部信息）。
+const DEFAULT_ORDER = ['cpu', 'mem', 'gpu', 'temp', 'power', 'ane', 'disk', 'net', 'battery', 'fan', 'proc']
 
 // ---- 组件 ----
 
@@ -205,15 +206,11 @@ export function Monitor() {
   const fans = cur?.fans ?? []
   const fan = fans[0] ?? null
   const ssds = cur?.ssds ?? []
-  const ssdTemp = ssds.reduce((m: number | null, s) => (s.temp_c != null ? (m == null ? s.temp_c : Math.max(m, s.temp_c)) : m), null)
-  const ssd0 = ssds[0] ?? null
   const thermal = cur?.thermal ?? 'nominal'
   const processes = cur?.processes ?? []
   const topProc = processes[0] ?? null
   const wifi = cur?.wifi ?? null
   const tcp = cur?.tcp ?? 0
-  const storageTotal = snap?.device.storage_total_gb ?? 0
-  const storageFree = snap?.device.storage_free_gb ?? 0
 
   const tempAlert = cpuTemp != null && th != null && cpuTemp >= th.temp_c
   const pkgTotal = (pkgW ?? 0) + (gpuPower ?? 0) + (anePower ?? 0)
@@ -233,12 +230,16 @@ export function Monitor() {
 
   // ---- 卡片排序/隐藏（R2.1 功能 #2）----
   const hidden = new Set(config?.hidden_cards ?? [])
+  // 'disk' token 展开为逐盘卡 id（disk-<bsd>）；旧配置里的 ssd/capacity 卡已并入逐盘卡，丢弃
+  const diskIds = (cur?.disk.devices ?? []).map((d) => `disk-${d.name}`)
+  const expandOrder = (ids: string[]) =>
+    ids.flatMap((id) => (id === 'disk' ? diskIds : id === 'ssd' || id === 'capacity' ? [] : [id]))
   const ordered = useMemo(() => {
     const cfgOrder = (config?.card_order ?? []).filter((id) => DEFAULT_ORDER.includes(id))
     const rest = DEFAULT_ORDER.filter((id) => !cfgOrder.includes(id))
     return [...cfgOrder, ...rest]
   }, [config?.card_order])
-  const visible = ordered.filter((id) => !hidden.has(id))
+  const visible = expandOrder(ordered).filter((id) => !hidden.has(id))
 
   const patchCards = (next: { hidden_cards?: string[]; card_order?: string[] }) => {
     api.setConfig(next).then(setConfig).catch(() => {})
@@ -362,22 +363,7 @@ export function Monitor() {
         xDomain={xDomain} onClick={() => open('ane')} onMenu={menuFor('ane')}
       />
     ),
-    disk: (
-      <Card
-        key="disk" id="disk" title="磁盘" icon={<IconDisk />}
-        value={rateParts(diskR).v} unit={rateParts(diskR).u}
-        sub={
-          <>
-            写 {fmtRate(diskW)}
-            {(cur?.disk.devices ?? []).length > 0 && (
-              <> · {(cur?.disk.devices ?? []).map((d) => `${d.name || '盘'} ↓${fmtRate(d.read_mbs)} ↑${fmtRate(d.write_mbs)}`).join(' · ')}</>
-            )}
-          </>
-        }
-        points={points['disk.read_mbs']} color={BLUE} formatValue={fmtRate}
-        xDomain={xDomain} onClick={() => open('disk')} onMenu={menuFor('disk')}
-      />
-    ),
+    // 逐盘卡由 diskCard() 动态生成（id = disk-<bsd>），不在此表内
     net: (
       <Card
         key="net" id="net" title="网络" icon={<IconNet />}
@@ -428,29 +414,6 @@ export function Monitor() {
         xDomain={xDomain} onClick={() => open('fan')} onMenu={menuFor('fan')}
       />
     ),
-    ssd: (
-      <Card
-        key="ssd" id="ssd" title="SSD" icon={<IconDisk />}
-        value={ssdTemp != null ? ssdTemp.toFixed(0) : null} unit="°C"
-        sub={
-          ssd0
-            ? <>{ssd0.model} · 健康 {ssd0.pct_used != null ? (100 - ssd0.pct_used).toFixed(0) : '—'}%{ssd0.poh != null && <> · {ssd0.poh.toFixed(0)} h</>}{ssds.length > 1 && <> · {ssds.length} 块</>}</>
-            : <span>{snap?.device.storage_total_gb ? '无 SMART 数据（装 smartmontools）' : '—'}</span>
-        }
-        points={points['ssd.temp_c']} color={GREEN} formatValue={fmtC}
-        alert={ssdAlert}
-        xDomain={xDomain} onClick={() => open('ssd')} onMenu={menuFor('ssd')}
-      />
-    ),
-    capacity: (
-      <Card
-        key="capacity" id="capacity" title="磁盘容量" icon={<IconDisk />}
-        value={storageFree > 0 ? storageFree.toFixed(0) : null} unit="GB 可用"
-        sub={storageTotal > 0 ? <span>共 {storageTotal.toFixed(0)} GB · 已用 {(((storageTotal - storageFree) / storageTotal) * 100).toFixed(0)}%</span> : null}
-        color={BLUE}
-        xDomain={xDomain} onClick={() => open('capacity')} onMenu={menuFor('capacity')}
-      />
-    ),
     proc: (
       <Card
         key="proc" id="proc" title="进程" icon={<IconCpu />}
@@ -460,6 +423,39 @@ export function Monitor() {
         xDomain={xDomain} onClick={() => open('proc')} onMenu={menuFor('proc')}
       />
     ),
+  }
+
+  // 逐盘卡（用户反馈 2026-12-28：内置+外置全显示，每盘所有信息集中一卡）：
+  // IO 读写 + SMART（型号/温度/健康/读写 TB/通电 h）+ 容量（IOMedia Size；根卷 used 挂第一块盘）
+  const diskCard = (d: DiskDevIo, idx: number) => {
+    const ssd = ssds.find((s) => s.bsd === d.name) ?? null
+    const hist = idx === 0 ? points['disk.d0_read_mbs'] : idx === 1 ? points['disk.d1_read_mbs'] : []
+    const alert =
+      (ssd?.pct_used ?? 0) >= 90 || (ssd?.critical_warning ?? 0) !== 0 || (ssd?.media_errors ?? 0) > 0 || (ssd?.temp_c ?? 0) >= 80
+    return (
+      <Card
+        key={d.name} id={`disk-${d.name}`} title={d.name} icon={<IconDisk />}
+        value={rateParts(d.read_mbs).v} unit={`${rateParts(d.read_mbs).u} ↓`}
+        sub={
+          <>
+            ↑ {fmtRate(d.write_mbs)}
+            {ssd?.model && <> · {ssd.model}</>}
+            {ssd?.temp_c != null && <> · {ssd.temp_c.toFixed(0)} °C</>}
+            {ssd?.pct_used != null && <> · 健康 {(100 - ssd.pct_used).toFixed(0)}%</>}
+            {ssd?.tb_read != null && ssd.tb_written != null && <> · 读 {ssd.tb_read.toFixed(1)} / 写 {ssd.tb_written.toFixed(1)} TB</>}
+            {ssd?.poh != null && <> · {ssd.poh.toFixed(0)} h</>}
+            {d.size_gb != null && d.size_gb > 0 && (
+              d.vol_used_gb != null
+                ? <> · 根卷 {d.vol_used_gb.toFixed(0)}/{d.size_gb.toFixed(0)} GB</>
+                : <> · {d.size_gb >= 1000 ? `${(d.size_gb / 1000).toFixed(1)} TB` : `${d.size_gb.toFixed(0)} GB`}</>
+            )}
+          </>
+        }
+        points={hist} color={BLUE} formatValue={fmtRate}
+        alert={alert}
+        xDomain={xDomain} onClick={() => open(`disk-${d.name}`)} onMenu={menuFor(`disk-${d.name}`)}
+      />
+    )
   }
 
   // 自定义序列卡（R2.3 元功能）
@@ -482,7 +478,16 @@ export function Monitor() {
       </div>
 
       <div className="grid-small">
-        {visible.filter((id) => id !== 'cpu' && id !== 'mem').map((id) => CARDS[id])}
+        {visible
+          .filter((id) => id !== 'cpu' && id !== 'mem')
+          .map((id) => {
+            if (id.startsWith('disk-')) {
+              const idx = diskIds.indexOf(id)
+              const d = cur?.disk.devices?.[idx]
+              return d ? diskCard(d, idx) : null
+            }
+            return CARDS[id] ?? null
+          })}
         {customCards}
       </div>
 

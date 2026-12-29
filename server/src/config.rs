@@ -55,6 +55,9 @@ pub struct Config {
     /// 自定义序列卡（R2.3 元功能：series picker，值如 "cpu.load1"）
     #[serde(default)]
     pub custom_series: Vec<String>,
+    /// 顶栏时间控件（Live 徽章 + 预设 + 自定义区间）默认关，设置里开（用户反馈 2026-12-28）
+    #[serde(default)]
+    pub toolbar_time_controls: bool,
 }
 
 impl Default for Config {
@@ -71,6 +74,7 @@ impl Default for Config {
             notify: NotifyChannels::default(),
             alert_silence_until: 0,
             custom_series: Vec::new(),
+            toolbar_time_controls: false,
         }
     }
 }

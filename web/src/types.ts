@@ -44,7 +44,12 @@ export interface MemMetrics {
   pagein_ps?: number; pageout_ps?: number
   bw_read_gbs?: number | null; bw_write_gbs?: number | null
 }
-export interface DiskDevIo { name: string; read_mbs: number; write_mbs: number }
+export interface DiskDevIo {
+  name: string; read_mbs: number; write_mbs: number
+  size_gb?: number
+  vol_used_gb?: number | null
+  vol_free_gb?: number | null
+}
 export interface DiskMetrics { read_mbs: number; write_mbs: number; devices?: DiskDevIo[] }
 export interface IfaceMetrics {
   rx_mbs: number; tx_mbs: number
@@ -137,6 +142,7 @@ export interface ConfigResponse {
   notify?: { webhook?: string; bark?: string; ntfy?: string }
   alert_silence_until?: number
   custom_series?: string[]
+  toolbar_time_controls?: boolean
 }
 
 export interface HubHost {
