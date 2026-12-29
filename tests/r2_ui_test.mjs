@@ -290,10 +290,22 @@ ok('resize live preview (card follows cursor)', await page.evaluate(() => {
   const h = parseFloat(c?.style.height ?? '0')
   return h > 210 && h < 420
 }), await page.evaluate(() => document.querySelector('[data-card="temp"]')?.getAttribute('style')))
+// 补16：占位指导——拖中虚线框（落档尺寸）+ 档位号角标
+ok('resize guide placeholder visible', await page.evaluate(() => {
+  const g = document.querySelector('.resize-guide')
+  const t = document.querySelector('.resize-tip')
+  return !!g && getComputedStyle(g).display !== 'none' && parseFloat(g.style.height || '0') > 0 && !!t && ['小', '大', '特大'].includes(t.textContent ?? '')
+}), await page.evaluate(() => document.querySelector('.resize-tip')?.textContent))
 await page.mouse.up()
 await page.waitForTimeout(800)
+ok('guide removed after drop', await page.evaluate(() => !document.querySelector('.resize-guide') && !document.querySelector('.resize-tip')))
 ok('temp → tall tier', await page.evaluate(() => document.querySelector('[data-card="temp"]')?.closest('.grid-item')?.className.includes('size-tall')))
-// 补15：定高——同档卡片高度一致，不随内容变
+// 补15/16：定高——小卡与矮宽卡（大）同高，同档一致，不随内容变
+ok('small height == big height', await page.evaluate(() => {
+  const s = Math.round(document.querySelector('[data-card="power"]')?.getBoundingClientRect().height ?? 0)
+  const b = Math.round(document.querySelector('[data-card="gpu"]')?.getBoundingClientRect().height ?? 0)
+  return s === b && s > 0
+}))
 ok('fixed heights within tier', await page.evaluate(() => {
   const hs = ['power', 'fan', 'proc'].map((id) => Math.round(document.querySelector(`[data-card="${id}"]`)?.getBoundingClientRect().height ?? 0))
   return hs.every((h) => h === hs[0]) && hs[0] > 0

@@ -99,7 +99,8 @@ body {
 /* 大小档位（补14）：小=1列；大=2列；特大=2列×2行。
    补15：卡高固定（不随内容变高变矮）——小/大/特大三档定高，sub 单行截断，
    sparkline flex 填充剩余高度，行高一致不再跳动 */
-:root { --card-h-sm: 172px; --card-h-big: 202px; --grid-gap: 14px; }
+/* 补16：小卡与矮宽卡（大）同高 202px */
+:root { --card-h-sm: 202px; --card-h-big: 202px; --grid-gap: 14px; }
 .grid { gap: var(--grid-gap); }
 .grid-item.size-small > .card { height: var(--card-h-sm); }
 .grid-item.size-big > .card { height: var(--card-h-big); }
@@ -132,6 +133,17 @@ body {
   cursor: nwse-resize; opacity: 0; transition: opacity 0.15s;
   border-right: 2px solid var(--text2); border-bottom: 2px solid var(--text2);
   border-radius: 0 0 3px 0;
+}
+/* 补16：缩放占位指导——虚线框=松手落档尺寸，角标=当前档位名 */
+.resize-guide {
+  position: fixed; z-index: 70; pointer-events: none; display: none;
+  border: 2px dashed var(--green); border-radius: var(--radius);
+  background: rgba(52, 211, 153, 0.06);
+}
+.resize-tip {
+  position: fixed; z-index: 71; pointer-events: none; display: none;
+  background: var(--card); border: 1px solid var(--green); color: var(--green);
+  border-radius: 6px; padding: 2px 8px; font-size: 12px; font-weight: 600;
 }
 .card:hover .card-resize { opacity: 0.7; }
 .card-resize:hover { opacity: 1 !important; border-color: var(--green); }

@@ -333,6 +333,7 @@ export function Monitor() {
     id: string; el: HTMLDivElement; card: HTMLElement
     startX: number; startY: number; tier: number
     w0: number; h0: number; w1: number; w2: number; h1: number; h2: number; h3: number
+    guide: HTMLDivElement; tip: HTMLDivElement
   } | null>(null)
   const configSizesRef = useRef<Record<string, number>>({})
   configSizesRef.current = config?.card_sizes ?? {}
@@ -345,10 +346,18 @@ export function Monitor() {
     const grid = item.parentElement
     const gridW = grid ? grid.getBoundingClientRect().width : r.width
     const colW = (gridW - 3 * 14) / 4
+    // 补16：占位指导——虚线框（落档尺寸）+ 档位号角标，拖完移除
+    const guide = document.createElement('div')
+    guide.className = 'resize-guide'
+    document.body.appendChild(guide)
+    const tip = document.createElement('div')
+    tip.className = 'resize-tip'
+    document.body.appendChild(tip)
     resizeState.current = {
       id, el: item, card, startX: e.clientX, startY: e.clientY, tier: sizeOf(id),
       w0: r.width, h0: r.height, w1: colW, w2: colW * 2 + 14,
-      h1: 172, h2: 202, h3: 202 * 2 + 14,
+      h1: 202, h2: 202, h3: 202 * 2 + 14,
+      guide, tip,
     }
   }
   useEffect(() => {
@@ -367,6 +376,19 @@ export function Monitor() {
         const wide = w >= (rs.w1 + rs.w2) / 2
         const tallH = h >= rs.h2 + 60
         rs.tier = wide ? (tallH ? 2 : 1) : (tallH ? 2 : 0)
+        // 补16：占位指导——虚线框画在卡片槽位上（=松手落档尺寸），角标跟随光标显档位名
+        const slot = rs.el.getBoundingClientRect()
+        const tw = rs.tier >= 1 ? rs.w2 : rs.w1
+        const th = rs.tier >= 2 ? rs.h3 : rs.h2
+        rs.guide.style.display = 'block'
+        rs.guide.style.left = `${slot.left}px`
+        rs.guide.style.top = `${slot.top}px`
+        rs.guide.style.width = `${tw.toFixed(0)}px`
+        rs.guide.style.height = `${th}px`
+        rs.tip.style.display = 'block'
+        rs.tip.style.left = `${e.clientX + 14}px`
+        rs.tip.style.top = `${e.clientY + 14}px`
+        rs.tip.textContent = ['小', '大', '特大'][rs.tier]
         return
       }
       if (dragSrc.current) {
@@ -400,6 +422,8 @@ export function Monitor() {
         rs.card.style.width = ''
         rs.card.style.height = ''
         rs.card.style.transition = ''
+        rs.guide.remove()
+        rs.tip.remove()
         prevRects.current.set(rs.id, liveRect)
         lastDragEnd.current = Date.now()
         if (rs.tier !== (configSizesRef.current[rs.id] ?? DEFAULT_SIZES[rs.id] ?? 0)) {
