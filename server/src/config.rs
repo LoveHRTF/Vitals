@@ -55,8 +55,9 @@ pub struct Config {
     /// 自定义序列卡（R2.3 元功能：series picker，值如 "cpu.load1"）
     #[serde(default)]
     pub custom_series: Vec<String>,
-    /// 顶栏时间控件（Live 徽章 + 预设 + 自定义区间）默认关，设置里开（用户反馈 2026-12-28）
-    #[serde(default)]
+    /// 顶栏时间控件（Live 徽章 + 预设 + 自定义区间）默认开（用户反馈 2026-12-29：
+    /// "选择时间段的没让我默认关掉"）；设置里可关。
+    #[serde(default = "default_true")]
     pub toolbar_time_controls: bool,
     /// 菜单栏托盘读数（"CPU 42% · MEM 18G" 文字）默认关，设置里开（用户反馈 2026-12-29）
     #[serde(default)]
@@ -77,10 +78,14 @@ impl Default for Config {
             notify: NotifyChannels::default(),
             alert_silence_until: 0,
             custom_series: Vec::new(),
-            toolbar_time_controls: false,
+            toolbar_time_controls: true,
             tray_readout: false,
         }
     }
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn gen_token() -> String {

@@ -40,27 +40,35 @@ console.log('== T-R2-04 常驻逐核热力行 ==')
 const coreCells = await page.evaluate(() => document.querySelectorAll('.core-strip .core-cell').length)
 ok('16 core cells', coreCells === 16, `got ${coreCells}`)
 
-console.log('== T-R2-05 live 每秒刷新 + 顶栏默认精简 ==')
-// 确定性起点：重置 toolbar 控件为关（上一轮测试可能已开）
-await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ toolbar_time_controls: false }) }))
+console.log('== T-R2-05 live 每秒刷新 + 顶栏时间控件 ==')
+// 确定性起点：重置 toolbar 控件为开（默认态）
+await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ toolbar_time_controls: true }) }))
 await page.reload({ waitUntil: 'domcontentloaded' })
 await page.waitForTimeout(2500)
-// 顶栏默认只有图标：无时间控件（用户反馈 2026-12-28）
-ok('topbar time controls hidden by default', await page.evaluate(() => !document.querySelector('.time-presets')))
+// 顶栏默认带时间控件（用户反馈 2026-12-29：没让默认关）+ 图标
+ok('topbar time controls visible by default', await page.evaluate(() => !!document.querySelector('.time-presets')))
 ok('topbar icons present', await page.evaluate(() => [...document.querySelectorAll('.icon-btn')].length >= 3))
-// 设置里开启后出现
+// 设置里可关再开
 await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
 await page.waitForTimeout(800)
 ok('tray readout toggle in About', await page.evaluate(() => [...document.querySelectorAll('.switch-row')].some((r) => r.textContent.includes('菜单栏托盘读数'))))
-await page.evaluate(() => {
+const toggleTime = () => page.evaluate(() => {
   const rows = [...document.querySelectorAll('.switch-row')]
   const row = rows.find((r) => r.textContent.includes('顶栏时间控件'))
   row?.querySelector('.toggle')?.click()
 })
+await toggleTime() // 关
 await page.waitForTimeout(800)
 await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
 await page.waitForTimeout(600)
-ok('time controls appear after enable', await page.evaluate(() => !!document.querySelector('.time-presets')))
+ok('time controls hide after disable', await page.evaluate(() => !document.querySelector('.time-presets')))
+await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
+await page.waitForTimeout(800)
+await toggleTime() // 再开
+await page.waitForTimeout(800)
+await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
+await page.waitForTimeout(600)
+ok('time controls reappear after enable', await page.evaluate(() => !!document.querySelector('.time-presets')))
 const v1 = await page.evaluate(() => document.querySelector('[data-card="cpu"] .card-value')?.textContent)
 await page.waitForTimeout(2500)
 const v2 = await page.evaluate(() => document.querySelector('[data-card="cpu"] .card-value')?.textContent)
