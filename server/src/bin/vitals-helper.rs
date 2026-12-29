@@ -125,7 +125,8 @@ fn try_smc_fans(clients: &Clients) {
         let key: [u8; 4] = [b'F', b'0' + i, b'A', b'c'];
         if let Some((_, dtype, bytes)) = smc_read_key(conn, &key) {
             if let Some(rpm) = smc_decode(dtype, &bytes) {
-                if rpm > 0.0 && rpm < 10000.0 {
+                // 0.0 是真实读数（低温零转速模式），不能滤掉——否则风扇一停转 UI 就冻结在旧值。
+                if rpm >= 0.0 && rpm < 10000.0 {
                     fans.push(serde_json::json!({
                         "name": format!("Fan {}", i),
                         "rpm": rpm as u32,

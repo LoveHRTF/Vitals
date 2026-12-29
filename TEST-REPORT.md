@@ -479,4 +479,5 @@ P0 用例（T1 全部、T2-01/02/05、T4-01、T5-01/04/05、T6-01/02、T8-01/02/
 | fanrpm 原型 | ✅ | 用户提供的 `fanrpm.c` 本机直读 `FNum=2 F0Ac≈1356 F1Ac≈1480 RPM`；Surface Pro 9 交叉验证跑通；留存 `server/proto/fanrpm.c` |
 | helper 集成 | ✅ | vitals-helper 重写 smc_read_key（80B 两遍）+ smc_decode（flt/ui8/fpe2）；socket 广播 `{"type":"fans","fans":[{"inferred":false,"rpm":1350/1447}]}` |
 | T15-26 | ✅ | 重启 Vitals.app 后 snapshot：`Fan 0: 1344 rpm / Fan 1: 1481 rpm, inferred:false`——与 fanrpm 直读同量级（idle ±5%）；风扇卡真实 rpm |
+| T15-26 补24 | ✅ | 零转速模式：45°C idle 风扇实际停转，fanrpm 直读 0.0；修 helper `rpm>0` 过滤（0 被滤致 UI 冻结旧值 1350）→ snapshot `rpm:0, inferred:false`，UI 显示"静音"，与直读一致 |
 | 已知遗留 | ⚠️ | helper socket 被 kickstart 重建后 App 侧 run_helper 连接失效，需 60s 重连或重启 App 才吃到 fans/power——下轮做断线即时重连 |
