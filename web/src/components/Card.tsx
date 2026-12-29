@@ -20,9 +20,11 @@ export interface CardProps {
   onClick?: () => void
   /// 卡片菜单回调（R2.1 功能 #2；排序走拖拽，菜单只剩隐藏）
   onMenu?: { hide: () => void }
+  /// 右下角大小调整拖拽起点（用户反馈 2026-12-29：档位 小/大/特大）
+  onResizeStart?: (e: React.MouseEvent) => void
 }
 
-export function Card({ id, title, icon, value, unit, sub, points = [], color, threshold, alert, big, formatValue, xDomain, onClick, onMenu }: CardProps) {
+export function Card({ id, title, icon, value, unit, sub, points = [], color, threshold, alert, big, formatValue, xDomain, onClick, onMenu, onResizeStart }: CardProps) {
   const [menuOpen, setMenuOpen] = useState(false)
   return (
     <div className={`card ${big ? 'big' : 'small'} ${alert ? 'alert' : ''}`} onClick={onClick} data-card={id}>
@@ -46,6 +48,14 @@ export function Card({ id, title, icon, value, unit, sub, points = [], color, th
       </div>
       <div className="card-sub">{sub}</div>
       <Sparkline points={points} color={alert ? 'var(--red)' : color} height={big ? 64 : 44} threshold={threshold} formatValue={formatValue} xDomain={xDomain} />
+      {onResizeStart && (
+        <span
+          className="card-resize"
+          title="拖拽调整大小（小 / 大 / 特大）"
+          onMouseDown={onResizeStart}
+          onClick={(e) => e.stopPropagation()}
+        />
+      )}
     </div>
   )
 }

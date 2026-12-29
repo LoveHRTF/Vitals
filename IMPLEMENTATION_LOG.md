@@ -5,6 +5,21 @@
 
 ---
 
+## 2026-12-29（第十六轮补14）· 卡片大小档位：右下角拖拽调整（build 2026-12-29M）
+
+用户：加调整卡片大小的功能。档位不是自由像素，是相对 UI 的几档；现有档位都对，加一档：和现在最宽的一样宽、高度是现在最高的两倍。调整时 drag and drop 右下角，右下角要有可拖拽标记。
+
+**档位系统**（config.card_sizes: Record<id, 0|1|2>，服务端 Config/ConfigPatch/config_response 同步加字段）：
+- 0 = 小（1 列，现状）；1 = 大（2 列，现状 cpu/mem/gpu）；**2 = 特大（新增：2 列宽 × 跨 2 网格行，高≈普通卡两倍**，sparkline `flex:1` 占满多出高度）。
+- 缺省：DEFAULT_SIZES = {cpu:1, mem:1, gpu:1}，其余 0；config 可逐卡覆盖。
+- Card `big` prop 改为随档位（sizeOf ≥ 1），网格类 size-small/size-big/size-tall 由档位驱动。
+
+**右下角手柄**：`.card-resize` L 形角标（position:absolute，hover 显现 0.7、悬停变绿），title"拖拽调整大小"。mousedown（stopPropagation，不触发卡片拖动/展开）→ 全局 mousemove 按拖距实时预览档位（<25px 小 / <100px 大 / ≥100px 特大，直接改 grid-item 的 grid-column/grid-row 内联 span）→ mouseup 落定：清预览、持久化 `card_sizes`（与现值相同则不 POST）。
+
+测试 T15-17：手柄存在、默认档位、拖中实时预览 span、temp→特大、特大高≈2×小卡（>1.7 倍）、reload 持久、拖回小档；78/78 过（一次时序 flake 后三连绿）；click_tour 干净。
+
+---
+
 ## 2026-12-29（第十六轮补13）· FLIP 门控：修滚动上下跳 + 拖动乱飞（build 2026-12-29L）
 
 用户：一打开滑动时卡片上下跳来跳去；拖动时被拖的卡片到处乱飞。

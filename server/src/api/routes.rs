@@ -266,6 +266,7 @@ struct ConfigPatch {
     autostart: Option<bool>,
     hidden_cards: Option<Vec<String>>,
     card_order: Option<Vec<String>>,
+    card_sizes: Option<std::collections::HashMap<String, u8>>,
     notify: Option<crate::config::NotifyChannels>,
     alert_silence_until: Option<i64>,
     custom_series: Option<Vec<String>>,
@@ -296,6 +297,7 @@ fn config_response(state: &Arc<AppState>) -> axum::response::Response {
         "build": crate::BUILD_ID,
         "hidden_cards": cfg.hidden_cards,
         "card_order": cfg.card_order,
+        "card_sizes": cfg.card_sizes,
         "notify": cfg.notify,
         "alert_silence_until": cfg.alert_silence_until,
         "custom_series": cfg.custom_series,
@@ -352,6 +354,9 @@ async fn post_config(
         }
         if let Some(co) = patch.card_order {
             cfg.card_order = co;
+        }
+        if let Some(cs) = patch.card_sizes {
+            cfg.card_sizes = cs;
         }
         if let Some(n) = patch.notify {
             cfg.notify = n.clone();

@@ -96,13 +96,16 @@ body {
    指针事件自实现（补11：WKWebView HTML5 DnD 不可靠），user-select:none 防拖时选中文字 */
 .grid-item { min-width: 0; display: flex; user-select: none; -webkit-user-select: none; }
 .grid-item > .card { flex: 1; }
-.grid-item.big-item { grid-column: span 2; }
+/* 大小档位（补14）：小=1列；大=2列；特大=2列×2行（高≈普通卡两倍，sparkline 占满多出高度） */
+.grid-item.size-big { grid-column: span 2; }
+.grid-item.size-tall { grid-column: span 2; grid-row: span 2; }
+.grid-item.size-tall .card .spark { flex: 1; height: auto !important; min-height: 150px; }
 /* 补12：被拖卡浮起跟随光标（内联 transform/zIndex 由 JS 控制），原槽位留空 */
 .grid-item.dragging > .card { box-shadow: 0 12px 28px rgba(0,0,0,0.5); cursor: grabbing; }
 .grid-item.drag-over > .card { border-color: var(--green); box-shadow: 0 0 0 1px var(--green); }
 @media (max-width: 900px) {
   .grid { grid-template-columns: repeat(2, 1fr); }
-  .grid-item.big-item { grid-column: span 2; }
+  .grid-item.size-big, .grid-item.size-tall { grid-column: span 2; }
 }
 
 /* ---- 卡片 ---- */
@@ -115,7 +118,17 @@ body {
   transition: border-color 0.15s;
   display: flex; flex-direction: column; gap: 6px;
   min-width: 0;
+  position: relative; /* 右下角大小调整手柄定位 */
 }
+/* 大小调整手柄（补14）：右下角 L 形标记，hover 显现，拖拽换档 */
+.card-resize {
+  position: absolute; right: 4px; bottom: 4px; width: 10px; height: 10px;
+  cursor: nwse-resize; opacity: 0; transition: opacity 0.15s;
+  border-right: 2px solid var(--text2); border-bottom: 2px solid var(--text2);
+  border-radius: 0 0 3px 0;
+}
+.card:hover .card-resize { opacity: 0.7; }
+.card-resize:hover { opacity: 1 !important; border-color: var(--green); }
 .card:hover { border-color: var(--text2); }
 .card .card-head { display: flex; align-items: center; gap: 8px; }
 .card .card-icon { width: 18px; height: 18px; flex: none; }

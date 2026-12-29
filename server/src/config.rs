@@ -46,6 +46,10 @@ pub struct Config {
     /// 卡片顺序（缺省按内置顺序；名字集合与 hidden_cards 同域）
     #[serde(default)]
     pub card_order: Vec<String>,
+    /// 卡片大小档位（用户反馈 2026-12-29：右下角拖拽调整；0=小 1=大(2列) 2=特大(2列×2倍高)）
+    /// 缺省空 → 前端按内置默认（cpu/mem/gpu=1）
+    #[serde(default)]
+    pub card_sizes: std::collections::HashMap<String, u8>,
     /// 告警通知渠道（R2.3 Feature #6）
     #[serde(default)]
     pub notify: NotifyChannels,
@@ -75,6 +79,7 @@ impl Default for Config {
             autostart: false,
             hidden_cards: Vec::new(),
             card_order: Vec::new(),
+            card_sizes: std::collections::HashMap::new(),
             notify: NotifyChannels::default(),
             alert_silence_until: 0,
             custom_series: Vec::new(),

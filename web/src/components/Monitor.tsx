@@ -119,7 +119,10 @@ const THERMAL_LABEL: Record<string, string> = { nominal: '正常', fair: '偏高
 // 用户反馈 2026-12-29：删 ANE 卡（功率并在功耗卡副行）；GPU 升大卡；风扇紧跟功耗；
 // 电池/风扇条件显示（无电池/无风扇机型不占位）。
 const DEFAULT_ORDER = ['cpu', 'mem', 'gpu', 'power', 'temp', 'fan', 'disk', 'net', 'battery', 'proc']
-const BIG_CARDS = new Set(['cpu', 'mem', 'gpu'])
+// 卡片大小档位（用户反馈 2026-12-29）：0=小(1列) 1=大(2列) 2=特大(2列×2倍高)；
+// 默认 cpu/mem/gpu=大，其余=小；config.card_sizes 可覆盖（右下角拖拽调整）。
+const SIZE_CLASSES = ['size-small', 'size-big', 'size-tall']
+const DEFAULT_SIZES: Record<string, number> = { cpu: 1, mem: 1, gpu: 1 }
 
 // ---- 组件 ----
 
@@ -252,7 +255,13 @@ export function Monitor() {
     // 条件卡（用户反馈 2026-12-29）：电池仅当真有电池；风扇仅当真有风扇（fanless 机型服务端不合成）
     .filter((id) => (id !== 'battery' || batt != null) && (id !== 'fan' || fans.length > 0))
 
-  const patchCards = (next: { hidden_cards?: string[]; card_order?: string[] }) => {
+  // 大小档位：config 覆盖 > 内置默认 > 小
+  const sizeOf = (id: string) => {
+    const v = config?.card_sizes?.[id]
+    return v != null ? Math.min(2, Math.max(0, Math.floor(v))) : (DEFAULT_SIZES[id] ?? 0)
+  }
+
+  const patchCards = (next: { hidden_cards?: string[]; card_order?: string[]; card_sizes?: Record<string, number> }) => {
     api.setConfig(next).then(setConfig).catch(() => {})
   }
   const menuFor = (id: string) => ({
@@ -312,10 +321,29 @@ export function Monitor() {
   patchCardsRef.current = patchCards
   const setOrderOptRef = useRef(setOrderOpt)
   setOrderOptRef.current = setOrderOpt
+  // 大小调整（补14）：右下角手柄拖拽，档位 0/1/2 按拖距吸附；拖动中直接改 span 做实时预览
+  const resizeState = useRef<{ id: string; el: HTMLDivElement; startX: number; startY: number; tier: number } | null>(null)
+  const configSizesRef = useRef<Record<string, number>>({})
+  configSizesRef.current = config?.card_sizes ?? {}
+  const resizeFor = (id: string) => (e: React.MouseEvent) => {
+    e.stopPropagation()
+    const item = itemRefs.current.get(id)
+    if (!item) return
+    resizeState.current = { id, el: item, startX: e.clientX, startY: e.clientY, tier: sizeOf(id) }
+  }
   useEffect(() => {
     // 全局 mousemove：起拖判定不能只靠源卡上的事件——快速拖拽时 mousedown 后
     // 第一个 move 可能直接落在目标卡上（补11）。
     const move = (e: MouseEvent) => {
+      const rs = resizeState.current
+      if (rs) {
+        const d = Math.max(e.clientX - rs.startX, e.clientY - rs.startY)
+        const tier = d < 25 ? 0 : d < 100 ? 1 : 2
+        rs.tier = tier
+        rs.el.style.gridColumn = tier >= 1 ? 'span 2' : ''
+        rs.el.style.gridRow = tier >= 2 ? 'span 2' : ''
+        return
+      }
       if (dragSrc.current) {
         // 浮卡跟随光标（transform 不影响布局，原位置留空槽）
         const f = dragFloat.current
@@ -338,6 +366,18 @@ export function Monitor() {
       }
     }
     const up = (e: MouseEvent) => {
+      // 大小调整落定：清预览内联样式 → 持久化档位
+      const rs = resizeState.current
+      if (rs) {
+        resizeState.current = null
+        rs.el.style.gridColumn = ''
+        rs.el.style.gridRow = ''
+        lastDragEnd.current = Date.now()
+        if (rs.tier !== (configSizesRef.current[rs.id] ?? DEFAULT_SIZES[rs.id] ?? 0)) {
+          patchCardsRef.current({ card_sizes: { ...configSizesRef.current, [rs.id]: rs.tier } })
+        }
+        return
+      }
       const src = dragSrc.current
       dragPending.current = null
       if (!src) return
@@ -392,7 +432,7 @@ export function Monitor() {
   const CARDS: Record<string, ReactNode> = {
     cpu: (
       <Card
-        key="cpu" id="cpu" big title="CPU" icon={<IconCpu />}
+        key="cpu" id="cpu" big={sizeOf('cpu') >= 1} title="CPU" icon={<IconCpu />}
         value={(cpuUtil * 100).toFixed(0)} unit="%"
         sub={
           <>
@@ -406,12 +446,12 @@ export function Monitor() {
           </>
         }
         points={points['cpu.util']} color={GREEN} formatValue={fmtPct}
-        xDomain={xDomain} onClick={() => open('cpu')} onMenu={menuFor('cpu')}
+        xDomain={xDomain} onClick={() => open('cpu')} onMenu={menuFor('cpu')} onResizeStart={resizeFor('cpu')}
       />
     ),
     mem: (
       <Card
-        key="mem" id="mem" big title="统一内存" icon={<IconMem />}
+        key="mem" id="mem" big={sizeOf('mem') >= 1} title="统一内存" icon={<IconMem />}
         value={memUsed.toFixed(1)} unit={`/ ${memTotal.toFixed(0)} GB`}
         sub={
           <>
@@ -433,19 +473,19 @@ export function Monitor() {
         }
         points={points['mem.used_gb']} color={GREEN} formatValue={fmtGb}
         alert={pressAlert}
-        xDomain={xDomain} onClick={() => open('mem')} onMenu={menuFor('mem')}
+        xDomain={xDomain} onClick={() => open('mem')} onMenu={menuFor('mem')} onResizeStart={resizeFor('mem')}
       />
     ),
     gpu: (
       <Card
-        key="gpu" id="gpu" big title="GPU" icon={<IconGpu />}
+        key="gpu" id="gpu" big={sizeOf('gpu') >= 1} title="GPU" icon={<IconGpu />}
         value={gpuUtil != null ? gpuUtil.toFixed(0) : null} unit="%"
         sub={
           // 用户反馈 2026-12-29：删降级警告文案（"需 powermetrics（sudo）"等）
           gpuPower != null ? <>{gpuPower.toFixed(1)} W{gpuTemp != null && <> · {gpuTemp.toFixed(0)} °C</>}</> : gpuTemp != null ? <>{gpuTemp.toFixed(0)} °C</> : null
         }
         points={points['gpu.power_w']} color={GREEN} formatValue={fmtW}
-        xDomain={xDomain} onClick={() => open('gpu')} onMenu={menuFor('gpu')}
+        xDomain={xDomain} onClick={() => open('gpu')} onMenu={menuFor('gpu')} onResizeStart={resizeFor('gpu')}
       />
     ),
     temp: (
@@ -460,7 +500,7 @@ export function Monitor() {
         }
         points={points['cpu.temp_c']} color={AMBER} threshold={th?.temp_c ?? null} formatValue={fmtC}
         alert={tempAlert}
-        xDomain={xDomain} onClick={() => open('temp')} onMenu={menuFor('temp')}
+        xDomain={xDomain} onClick={() => open('temp')} onMenu={menuFor('temp')} onResizeStart={resizeFor('temp')}
       />
     ),
     power: (
@@ -474,7 +514,7 @@ export function Monitor() {
         }
         points={points['cpu.package_w']} color={GREEN} threshold={th?.package_w ?? null} formatValue={fmtW}
         alert={powerAlert}
-        xDomain={xDomain} onClick={() => open('power')} onMenu={menuFor('power')}
+        xDomain={xDomain} onClick={() => open('power')} onMenu={menuFor('power')} onResizeStart={resizeFor('power')}
       />
     ),
     // 逐盘卡由 diskCard() 动态生成（id = disk-<bsd>），不在此表内
@@ -500,7 +540,7 @@ export function Monitor() {
           </>
         }
         points={points['net.rx_mbs']} color={BLUE} formatValue={fmtRate}
-        xDomain={xDomain} onClick={() => open('net')} onMenu={menuFor('net')}
+        xDomain={xDomain} onClick={() => open('net')} onMenu={menuFor('net')} onResizeStart={resizeFor('net')}
       />
     ),
     battery: (
@@ -519,7 +559,7 @@ export function Monitor() {
             : null
         }
         points={points['batt.pct']} color={GREEN} formatValue={(v) => `${(v * 100).toFixed(0)}%`}
-        xDomain={xDomain} onClick={() => open('battery')} onMenu={menuFor('battery')}
+        xDomain={xDomain} onClick={() => open('battery')} onMenu={menuFor('battery')} onResizeStart={resizeFor('battery')}
       />
     ),
     fan: (
@@ -532,7 +572,7 @@ export function Monitor() {
             : null
         }
         points={points['fan.rpm']} color={GREEN} formatValue={fmtRpm}
-        xDomain={xDomain} onClick={() => open('fan')} onMenu={menuFor('fan')}
+        xDomain={xDomain} onClick={() => open('fan')} onMenu={menuFor('fan')} onResizeStart={resizeFor('fan')}
       />
     ),
     proc: (
@@ -541,7 +581,7 @@ export function Monitor() {
         value={procCount > 0 ? String(procCount) : null} unit="个"
         sub={topProc ? <span>Top: {topProc.name} {topProc.cpu_pct.toFixed(1)}% · {topProc.mem_mb.toFixed(0)} MB</span> : <span>—</span>}
         points={points['cpu.proc_count']} color={GREEN} formatValue={(v) => v.toFixed(0)}
-        xDomain={xDomain} onClick={() => open('proc')} onMenu={menuFor('proc')}
+        xDomain={xDomain} onClick={() => open('proc')} onMenu={menuFor('proc')} onResizeStart={resizeFor('proc')}
       />
     ),
   }
@@ -574,7 +614,7 @@ export function Monitor() {
         }
         points={hist} color={BLUE} formatValue={fmtRate}
         alert={alert}
-        xDomain={xDomain} onClick={() => open(`disk-${d.name}`)} onMenu={menuFor(`disk-${d.name}`)}
+        xDomain={xDomain} onClick={() => open(`disk-${d.name}`)} onMenu={menuFor(`disk-${d.name}`)} onResizeStart={resizeFor(`disk-${d.name}`)}
       />
     )
   }
@@ -610,7 +650,7 @@ export function Monitor() {
             <div
               key={id}
               ref={(el) => { if (el) itemRefs.current.set(id, el); else itemRefs.current.delete(id) }}
-              className={`grid-item ${BIG_CARDS.has(id) ? 'big-item' : ''}${dragOver === id && dragging !== id ? ' drag-over' : ''}${dragging === id ? ' dragging' : ''}`}
+              className={`grid-item ${SIZE_CLASSES[sizeOf(id)]}${dragOver === id && dragging !== id ? ' drag-over' : ''}${dragging === id ? ' dragging' : ''}`}
               {...dragProps(id)}
             >
               {node}

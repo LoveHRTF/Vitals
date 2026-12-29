@@ -58,7 +58,7 @@ ok('16 core cells', coreCells === 16, `got ${coreCells}`)
 
 console.log('== T-R2-05 live 每秒刷新 + 顶栏时间控件 ==')
 // 确定性起点：重置 toolbar 控件为开（默认态）
-await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ toolbar_time_controls: true, card_order: [], hidden_cards: [] }) }))
+await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ toolbar_time_controls: true, card_order: [], hidden_cards: [], card_sizes: {} }) }))
 await page.reload({ waitUntil: 'domcontentloaded' })
 await page.waitForTimeout(2500)
 // 顶栏默认带时间控件（用户反馈 2026-12-29：没让默认关）+ 图标
@@ -267,6 +267,46 @@ ok('order persists after reload', orderReload.join(',') === orderAfter.join(',')
 await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ card_order: [] }) }))
 await page.reload({ waitUntil: 'domcontentloaded' })
 await page.waitForTimeout(2000)
+
+console.log('== T-R2-17 卡片大小档位（右下角拖拽）==')
+ok('resize handle present', await page.evaluate(() => !!document.querySelector('[data-card="temp"] .card-resize')))
+ok('default tiers', await page.evaluate(() => {
+  const cls = (id) => document.querySelector(`[data-card="${id}"]`)?.closest('.grid-item')?.className ?? ''
+  return cls('cpu').includes('size-big') && cls('temp').includes('size-small')
+}))
+// 拖右下角 +150px → 特大档（2 列 × 2 行）
+const tHandle = await page.locator('[data-card="temp"] .card-resize').boundingBox()
+await page.mouse.move(tHandle.x + tHandle.width / 2, tHandle.y + tHandle.height / 2)
+await page.mouse.down()
+await page.mouse.move(tHandle.x + 150, tHandle.y + 150, { steps: 8 })
+await page.waitForTimeout(150)
+ok('resize live preview (span set during drag)', await page.evaluate(() => {
+  const it = document.querySelector('[data-card="temp"]')?.closest('.grid-item')
+  return it?.style.gridColumn === 'span 2' && it?.style.gridRow === 'span 2'
+}))
+await page.mouse.up()
+await page.waitForTimeout(800)
+ok('temp → tall tier', await page.evaluate(() => document.querySelector('[data-card="temp"]')?.closest('.grid-item')?.className.includes('size-tall')))
+const tallH = await page.evaluate(() => document.querySelector('[data-card="temp"]')?.getBoundingClientRect().height ?? 0)
+const smallH = await page.evaluate(() => document.querySelector('[data-card="power"]')?.getBoundingClientRect().height ?? 0)
+ok('tall ≈ 2× small height', tallH > smallH * 1.7, `${tallH} vs ${smallH}`)
+await page.reload({ waitUntil: 'domcontentloaded' })
+await page.waitForTimeout(2500)
+ok('size persists after reload', await page.evaluate(() => document.querySelector('[data-card="temp"]')?.closest('.grid-item')?.className.includes('size-tall')))
+// 拖回 -120px → 小档（tall 卡手柄可能在视口外，先滚进来）
+await page.locator('[data-card="temp"] .card-resize').scrollIntoViewIfNeeded()
+await page.waitForTimeout(200)
+const h2 = await page.locator('[data-card="temp"] .card-resize').boundingBox()
+await page.mouse.move(h2.x + h2.width / 2, h2.y + h2.height / 2)
+await page.mouse.down()
+await page.mouse.move(h2.x - 120, h2.y - 120, { steps: 8 })
+await page.mouse.up()
+await page.waitForTimeout(800)
+ok('temp → small again', await page.evaluate(() => document.querySelector('[data-card="temp"]')?.closest('.grid-item')?.className.includes('size-small')))
+// 清理（确定性）
+await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ card_sizes: {} }) }))
+await page.reload({ waitUntil: 'domcontentloaded' })
+await page.waitForTimeout(1500)
 
 console.log('== T-R2-15 无 JS 错误 ==')
 const realErrors = errors.filter((e) => !e.includes('favicon') && !e.includes('net::ERR'))
