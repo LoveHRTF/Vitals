@@ -6,13 +6,14 @@ Mac 硬件监控 Dashboard（Strata 风格）：单个 Rust 二进制 `vitalsd`�
 
 ## 功能
 
-- **Monitor 页**：CPU / 统一内存 2 张大卡 + GPU / 温度 / 功耗 / ANE / 磁盘 / 网络 / 电池 / 风扇 8 张小卡，手写 SVG sparkline；点击卡片展开 uPlot 范围图（拖拽 zoom、shift+drag 平移、双击重置、共享 crosshair、阈值线、min/max/mean legend、Cmd+click 加注释、zoom 回写顶栏时间范围）。
+- **Monitor 页**：CPU / 统一内存 2 张大卡 + GPU / 温度 / 功耗 / ANE / 磁盘 / 网络 / 电池 / 风扇 / SSD / 磁盘容量 / 进程 11 张小卡，手写 SVG sparkline；内存卡带 App/Wired/压缩/缓存分解条，网格底部常驻逐核热力行；卡片 ⋯ 菜单可隐藏/排序（持久化）；About 可加自定义序列迷你卡。点击卡片展开 uPlot 范围图（拖拽 zoom、shift+drag 平移、双击重置、共享 crosshair、阈值线、min/max/mean legend、Cmd+click 加注释、zoom 回写顶栏时间范围、导出 CSV/JSON、"对比上一周期"虚线叠绘）；进程/SSD 展开为逐行表格。
 - **逐核热力图**：16 核（E0-3 / P0-11，E-first 映射实测）× 时间canvas，绿色 ramp。
 - **全局时间栏**：Live（WS 1Hz 推流）+ 5m/15m/1h/6h/24h/7d/30d 预设 + 自定义区间；历史分级保留（1s×24h / 1min×90d / 5min×1y，SQLite + 自动 compaction）。
-- **告警**：温度 / 内存压力 / package 功耗三指标状态机，原生通知 + 图表垂直线标注。
-- **About 页**：This Mac 设备信息；服务与访问（LAN 地址 + token 一键复制、mDNS `_vitals._tcp`、开机自启、端口改）；采集器诊断（每个 collector 状态 + vitalsd 自监控 CPU/RSS）。
-- **Hub 模式**：多台 Mac 各自跑 `vitalsd --agent` 上报 hub，单页多机总览。
-- **API**：`/api/v1/snapshot` `/device` `/history` `/annotations` `/config` `/collectors`、WS `/api/v1/stream`（1Hz）、`/metrics`（Prometheus）。token 鉴权（loopback 豁免）。
+- **告警**：温度 / 内存压力 / package 功耗 / SSD 温度 / SSD 健康 / 电池健康 / CPU 节流 七指标状态机，原生通知 + webhook/Bark/ntfy 渠道 + 静默窗口 + 图表垂直线标注；事件页合并时间线（告警/手动/系统）。
+- **About 页**：This Mac 设备信息（含刷新率/FileVault/Time Machine/USB）；阈值编辑；通知渠道；服务与访问（LAN 地址 + token 一键复制、mDNS `_vitals._tcp`、开机自启、端口改）；采集器诊断（每个 collector 状态 + vitalsd 自监控 CPU/RSS）。
+- **托盘**：菜单栏快速读数 "CPU 42% · MEM 18G"（2s 刷新）+ 菜单（打开/LAN/自启/退出）；内嵌 server 崩溃自愈重启循环。
+- **Hub 模式**：多台 Mac 各自跑 `vitalsd --agent` 上报 hub，单页多机总览 + 多机同图序列对比。
+- **API**：`/api/v1/snapshot` `/device` `/history` `/export` `/annotations` `/config` `/collectors`、WS `/api/v1/stream`（1Hz）、`/metrics`（Prometheus）。token 鉴权（loopback 豁免）。
 
 ## 构建
 
@@ -76,8 +77,16 @@ serve 端会把 `/api/v1/hub/*` 代理到 hub（`--hub-url` 可改，默认 `htt
 | 磁盘/网络 | IOBlockStorageDriver / getifaddrs 差分 | ✅ |
 | 电池 | IOPSCopyPowerSourcesList | ✅（循环计数键缺失→null） |
 | package/GPU/ANE 功耗 | powermetrics（sudo） | ⚠️ 需 sudo |
-| GPU/ANE 利用率 | IOReport AGXAcceleratorG15X | ❌ open 即 0xE00002C7，显示 "—" |
-| 风扇 | SMC | ❌ macOS 27 SMC 死路，显示 "—" |
+| GPU 利用率 | powermetrics GPU HW active residency（sudo） | ⚠️ 需 sudo；无 sudo 显示 "—" |
+| ANE 利用率 | — | ❌ macOS 27 无路径（IOReport AGX open 即 0xE00002C7） |
+| CPU P/E 集群频率 | powermetrics cpu_power（sudo） | ⚠️ 需 sudo |
+| 内存带宽 | powermetrics bandwidth sampler | ❌ macOS 27 无此 sampler |
+| 电池健康 | system_profiler SPPowerDataType "Maximum Capacity"（300s） | ✅（IORegistry 键族已移入 BatteryData blob） |
+| SSD 温度/健康 | smartctl -j（可选依赖，60s） | ✅ 零 sudo；无 smartctl 降级 system_profiler 档 |
+| Wi-Fi 链路 | CoreWLAN CWWiFiClient | ⚠️ SSID 需定位权限，RSSI/信道/速率不受限 |
+| 风扇 | SMC 死路 → CPU 温度+热压力推断曲线 | ⚠️ idle 0 rpm 真实；高负载为估算 |
+| 进程表 | proc_listpids + proc_pid_rusage(v6) | ✅（2s 节流 top 12） |
+| TCP 连接数 | lsof -iTCP -sTCP:ESTABLISHED（10s） | ✅（netstat 非 tty 下 TCP 表为空） |
 
 ## 目录
 

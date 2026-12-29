@@ -5,6 +5,61 @@
 
 ---
 
+## 2026-12-28（第十六轮）· FEATURE-ROADMAP R2 全量实现（build 2026-12-28R2，v0.5.0）
+
+依据 `FEATURE-ROADMAP.md` v0.1，R2.1/R2.2/R2.3 三批一次做完。
+
+### 服务端（vitalsd）
+
+**新采集器（4 个）**：
+- `collectors/thermal.rs`：NSProcessInfo.thermalState（objc_msgSend 裸 FFI：objc_getClass/sel_registerName/msgSend），nominal/fair/serious/critical。build.rs 补 `-framework Foundation`/`-framework CoreWLAN`。
+- `collectors/proc.rs`：进程 Top 表。proc_listpids(PROC_ALL_PIDS) → proc_pid_rusage(v6)（ri_user/system_time → cpu_pct，rest[14]/[15] → 磁盘读写，ri_phys_footprint → 内存）+ proc_name；2s 节流 + TOP_N=12；进程总数 = pid 计数，线程总数 = sysctl kern.num_threads。
+- `collectors/ssd.rs`：每块 SSD SMART。物理盘枚举 = `diskutil list` 里 `(physical)` 行的 disk\d+（排除 sN 分区）；`smartctl -j -a diskN` 60s 慢 tick；nvme_smart_health_information_log → 温度/percentage_used/available_spare/data_units(×1000×512→TB)/power_on_hours/media_errors/critical_warning + model/serial/fw/overall。**实测坑**：健康 NVMe 上 smartctl 退出码 = 4（prefail 阈值语义），但 JSON 完整 → 只认 stdout 不认退出码。无 smartctl 降级 `system_profiler SPNVMeDataType`。
+- `collectors/wifi.rs`：CoreWLAN CWWiFiClient（objc FFI）。**实测坑**：类方法选择器是 `sharedWiFiClient` 不是 `sharedClient`（调错选择器 = ObjC 异常穿 Rust 帧 = "Rust cannot catch foreign exceptions" abort）；transmitRate 返回 double 在 arm64 d0 寄存器，isize 读法拿垃圾 → 同符号 transmute 成 `fn(...) -> f64`。5s 慢 tick。SSID 需定位权限，无权限 → 空串（UI 显示"(未授权SSID)"，RSSI/信道/速率仍可读）。
+
+**扩展采集器**：
+- `power.rs`：PowerState 增 freq_p_mhz/freq_e_mhz（"P0/P1/E-Cluster HW active frequency"，P 取两簇大值）、gpu_util（"GPU HW active residency %"——README 降级表里的 ❌ 变 ⚠️）、throttled（"CPU Speed Limit" 行，新采样块头重置）。parse_line 重构为就地更新 + 单元测试。
+- `batt.rs`：health_pct（**实测**：IORegistry AppleSmartBattery 节点没有 DesignCapacity/AppleRawMaxCapacity——全在 BatteryData 二进制 blob 里；改 `system_profiler SPPowerDataType` 的 "Maximum Capacity: 91%"，300s 异步刷新缓存不阻塞 tick）、rate_w（IOPS Amperage×Voltage）、time_min（TimeToEmpty/TimeToFull/TimeRemaining）。
+- `disk.rs`：逐盘 IO。IOBlockStorageDriver 差分按 service 保留 prev；**BSD 名实测**：整盘 IOMedia（"APPLE SSD AP1024Z Media"）是 driver 的**孩子**（不是祖先，祖先链是 NS_01→AppleANS3…→RTBuddy…）→ BFS 下行 ≤3 级找 disk\d+。SD 卡槽无卡 → 空名。
+- `net.rs`：if_data 增 ierrors@24/oerrors@32/collisions@36/iqdrops@56 差分（swift dump 逐偏移校准，与 netstat -ib 对照）→ rx/tx_err_ps/rx/tx_drop_ps。TCP 连接数：**实测 macOS 27 非 tty（管道）下 netstat 的 TCP 表为空**（只剩 kevt 行），`script` 包 pty 在子进程上下文也不稳定 → 改 `lsof -nP -iTCP -sTCP:ESTABLISHED`（0.06s，用户进程视角）。
+- `mem.rs`：app_gb（internal_page_count）/cache_gb（external）/purgeable_gb/purgeable、pagein_ps/pageout_ps（vm_statistics64 pageins/pageouts 差分）。内存带宽：macOS 27 powermetrics **没有** bandwidth sampler（"unrecognized sampler"），IOReport 值 API 已死 → bw 字段恒 None（P14）。
+- `device.rs`：refresh_hz（CGDisplayCopyDisplayMode→GetRefreshRate，实测 120Hz）、filevault（fdesetup status）、tm_latest（tmutil latestbackup，**需 Full Disk Access**，失败 → None）、usb_devices（SPUSBDataType -json ProductName 递归）。
+- `mod.rs`：CollectorSet 挂 proc/ssd/wifi；SampledParts 增 thermal/ssds/processes/wifi/proc_count/thread_count/tcp；load_avg() = libc getloadavg。
+
+**存储**：`store/db.rs` 三张 samples 表各 +18 列（load1/5/15、freq_p/e、throttled、proc/thread count、app/cache/purgeable/wired、pagein/out、thermal、ssd_temp/pct_used、batt_health/rate、disk d0/d1 r/w）；旧库走 ALTER TABLE 迁移（duplicate column 忽略，幂等）。`ring.rs` frame_value + DEFAULT_SERIES 同步。
+
+**告警**：alerts.rs 状态机 3 → 7 指标：+ ssd.temp_c（≥70 warn / ≥80 crit）、ssd.health（pct_used≥90 warn / ≥95 crit / critical_warning≠0 crit / media_errors>0 warn）、batt.health（<80 warn / <70 crit）、cpu.throttle（Speed Limit 或 thermalState=critical → warn）。静默窗口（alert_silence_until：只记 annotation/广播，不弹通知）。通知渠道 webhook/Bark/ntfy（curl POST，零新依赖）。
+
+**配置**：config.rs + hidden_cards/card_order/notify{webhook,bark,ntfy}/alert_silence_until/custom_series；routes.rs ConfigPatch/config_response 同步；**新端点** `GET /api/v1/export?series&from&to&format=csv|json&filename`（CSV = ts + 每序列一列）。
+
+**其他**：hub.rs Snapshot 装配同步；重启自动注释（uptime<1h → kind=service annotation，ROADMAP 功能 #10）；版本 0.4.0 → 0.5.0。
+
+### 前端（web）
+
+- `types.ts` 全量镜像新字段；`api.ts` + exportUrl。
+- `Monitor.tsx`：13 卡（+SSD/磁盘容量/进程）；CPU 副行 load+P/E 频率+进程/线程数+降频标记；内存卡堆叠分解条（App/Wired/压缩/缓存，MemBreakdownBar）；温度卡热状态；GPU 卡利用率上主数字；磁盘卡逐盘副行；网络卡 per-interface 分解 + Wi-Fi 行 + TCP 数；风扇卡全量列表；电池卡健康/速率/剩余时间；**卡片 ⋯ 菜单（隐藏/上移/下移）持久化 config**；常驻逐核热力行（16 格 color-mix）；自定义序列卡（config.custom_series → 迷你卡）。
+- `Card.tsx` + ⋯ 菜单；`styles.css` + 菜单/分解条/热力行/chip/事件行/表格样式。
+- `ExpandedChart.tsx`：cpu +负载/频率块；mem +分解/换页块；temp +热状态块；gpu +利用率；disk +逐盘块；battery +健康/速率块；**导出 CSV/JSON 按钮**；**对比上一周期**（虚线叠绘，追加 D）；进程 Top 表 / SSD 逐盘 SMART 表 / 容量信息（展开视图内嵌表格组件）。
+- `Events.tsx`（新）：annotations + alerts 合并时间线，kind 过滤（全部/告警/手动/系统）+ 24h/7d/30d；TopBar + 事件按钮；store view +'events'。
+- `About.tsx`：阈值编辑（temp/package，onBlur 持久化）；通知渠道三输入；静默 1h 按钮；FileVault/TM/刷新率/USB 行；自定义序列 chip picker；版本 0.5.0。
+- `HubView.tsx`：**多机同图对比**（HostCompare：序列选择 + host 多选 → uPlot 每机一条，30s 刷新，追加功能 #7）。
+
+### Tauri shell（app）
+
+- 托盘快速读数（功能 #3）：`TrayIconBuilder::with_id("vitals-tray")` + 2s 轮询 snapshot → `tray.set_title("CPU 42% · MEM 18G")`（TrayIcon: Clone，移进更新线程）。
+- 内嵌 server 崩溃自愈（追加 E）：run_serve 包重启循环（Err → 2s 后重 spawn；Ok=ctrl_c 正常退）。
+
+### 实测记录（本机 Mac15,9 / macOS 27.3.1）
+
+- snapshot 全字段活：thermal=nominal、ssds=[disk0 APPLE SSD AP1024Z 31°C 2% used 73.8/57.9 TB]、processes=12、wifi={rssi -43, ch48, 720Mbps, ssid ""}、tcp=40、load=[3.48,3.58,3.33]、freq_p=3997/freq_e=2525 MHz、gpu.util=12.8%、batt health=91%、mem app/cache/purgeable=20.8/15.3/3.8 GB、disk devices=[disk0, "", disk4]。
+- history 新序列 536 点/10min，非空 ~456（前 80s 为 app 重启空窗）。
+- export CSV/JSON 200；阈值 45 压测：cpu.temp_c critical annotation 触发 + 恢复各一条（7 指标状态机活）；hub 代理 hosts/snapshot 正常。
+- Playwright `tests/r2_ui_test.mjs`：**42/42 过**（13 卡、CPU 副行、分解条、16 格热力行、live 刷新、per-iface/Wi-Fi/TCP、风扇/电池、SSD 卡+表、进程表+导出、隐藏/恢复、阈值持久化（88 重载后仍在）、通知渠道+静默、事件页、自定义卡、无 JS 错误）。
+- 回归：`tests/click_tour.mjs` TOUR COMPLETE no death（14 els）。
+- 已知降级：tmutil 需 Full Disk Access（TM 行 "—"）；WiFi SSID 需定位权限；内存带宽无路径（P14）；netstat TCP 表非 tty 空（P15）。
+
+---
+
 ## 2026-12-28（第十五轮）· 删掉所有冗长平台声明（build 2026-12-28Y）
 
 用户："macOS 27 无路径"、"idle 正常"这类无用的声明全删掉。

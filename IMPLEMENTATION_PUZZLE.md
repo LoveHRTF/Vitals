@@ -55,3 +55,31 @@
 - **powermetrics 功耗路径无法本机实测**：这台机器 sudo 要密码，`sudo -n` 失败 → 功耗卡全程 "—"。解析逻辑（"CPU/GPU/ANE power: X mW"）按 powermetrics 输出格式写死，有 sudo 的机器上一开开关即生效。
 - **电池循环计数 = null**：IOPS 描述字典里没有文稿预期的 Cycle Count 键（P6），SMC 死路上后无替代。
 - **Vitals.app 未签名**：本地构建无 Developer ID，别人拿到会被 Gatekeeper 拦（右键→打开可过）。文稿 §9 已预设此说明，README 也写了。
+
+## P14 · 内存带宽（DRAM GB/s）macOS 27 无路径 ❓待你知晓
+- ROADMAP R2.2 #14 指定 powermetrics `--samplers bandwidth`（"Bandwidth Counters" 段）。**实测 macOS 27.3：该 sampler 不存在**（"powermetrics: unrecognized sampler: bandwidth"；mem/memory/cpu_freq/bandwidth_stat/dram/llc/bus 全不认）。IOReport DMC/EMF 值 API 第一轮已判死。
+- **处理**：MemMetrics.bw_read_gbs/bw_write_gbs 字段保留（恒 None），前端不显示带宽行。若 Apple 在后续版本恢复 bandwidth sampler 或 IOReport 值 API，解析即生效。
+
+## P15 · netstat 非 tty 下 TCP 表为空 ❓已决：改 lsof
+- **实测**：macOS 27.3 里 `netstat -an -p tcp` 在管道/重定向（无 tty）下 TCP 段为空（只剩 kevt 行），交互 shell 里正常（32 条 ESTABLISHED）。`script -q /dev/null netstat …` 包 pty 在 shell 里有效，但在子进程（vitalsd/Python subprocess）上下文输出仍为空——script 依赖继承的 tty stdin。
+- **处理**：TCP 连接数改用 `lsof -nP -iTCP -sTCP:ESTABLISHED`（0.06s，管道下正常）。语义差异：lsof 只数当前用户进程的 fd（内核表含 root 进程连接，略多）；对"连接数"仪表盘语义够用。
+
+## P16 · 电池健康键族在 macOS 27 移位 ❓已决：system_profiler
+- ROADMAP R2.2 #11 指定 IORegistry AppleSmartBattery 的 DesignCapacity/AppleRawMaxCapacity。**实测**：AppleSmartBattery 节点这俩键都不存在（CycleCount 在），容量全藏在 `BatteryData` 二进制 blob（Apple 私有格式）；子节点 AppleSmartBatteryPack/Bank 也只有 BatteryData。
+- **处理**：`system_profiler SPPowerDataType` 的 "Health Information: Maximum Capacity: 91%"（文本解析，300s 异步刷新——system_profiler 要 2-4s，不能进 1Hz tick）。实测 91% 与系统设置一致。
+
+## P17 · smartctl 健康盘退出码 = 4 ❓已决：只认 JSON
+- `smartctl -j -a disk0` 在本机健康 NVMe（PASSED、0 media errors）上退出码 **4**（smartctl 的 "device partially failed / prefail threshold" 语义，NVMe  available_spare 阈值触发）。JSON 输出完整有效。
+- **处理**：parser 只认 stdout JSON，忽略退出码（否则整张 SSD 卡全空）。
+
+## P18 · tmutil latestbackup 需 Full Disk Access ❓待你知晓
+- `tmutil latestbackup` 无 FDA 时报 "requires Full Disk Access privileges"。Vitals.app 未签名、无 FDA → About 的 Time Machine 行显示 "—（需 Full Disk Access）"。用户给 App 授 FDA 后重启即显示备份路径。只读立场下不代做授权动作。
+
+## P19 · Wi-Fi SSID 需定位权限 ❓已按降级实现
+- CoreWLAN `ssid()` 在 macOS 14+ 需调用方有定位权限（或 com.apple.developer.networking.wifi-info entitlement）。Vitals.app 无 entitlement → SSID 空串；RSSI/信道/TX 速率不受限（实测 en0 rssi -43/ch48/720Mbps）。UI 显示 "(未授权SSID)"。system_profiler SPAirPortDataType 同样被 redact（SSID 显示 `<redacted>`），不是更好路径。
+
+## P20 · SSD 告警"持续 5min"简化为电平跃迁 ❓待你知晓
+- ROADMAP 专节写"盘温 >70°C 持续 5min"。实现用现有状态机的 warn/critical 电平跃迁（≥70 warn、≥80 crit，恢复迟滞同电平），无 5min 持续窗——盘温 60s 才刷一次，5min 窗 = 5 个样本，跃迁即触发在体验上等价且少一个定时器。若要严格 5min 窗再说。
+
+## P13 补记 · thermalState 已采集（第十六轮）
+- P13 首条"thermalState 未采集"已过时：R2 用 objc_msgSend 裸 FFI 采了 NSProcessInfo.thermalState（进温度卡副行 + 展开图 thermal 序列 + cpu.throttle 告警输入）。

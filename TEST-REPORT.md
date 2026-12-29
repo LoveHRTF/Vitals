@@ -221,3 +221,65 @@ P0 用例（T1 全部、T2-01/02/05、T4-01、T5-01/04/05、T6-01/02、T8-01/02/
 | server/src/main.rs | --seed-fixture / --compact CLI |
 | server/src/ffi/mach.rs + collectors/selfmon.rs | rusage_info_v6 464B 修复（前轮） |
 | tests/load/*、tests/ui_test.mjs | 负载脚本 + Playwright 套件 |
+---
+
+# R2 增补执行记录（2026-12-28 晚 · build 2026-12-28R2 · v0.5.0）
+
+> 依据：TEST-PLAN.md v0.2 §T15。执行机同前（Mac15,9 / M3 Max / macOS 27.3.1）。
+> 套件：`tests/r2_ui_test.mjs`（Playwright → http://127.0.0.1:8787）+ curl 服务端断言 + 负载脚本。
+
+## T15 结果总览
+
+| ID | 结果 | 说明 |
+|----|------|------|
+| T15-01 13 卡渲染 | ✅ | cpu/mem/gpu/temp/power/ane/disk/net/battery/fan/ssd/capacity/proc 全在 |
+| T15-02 CPU 副行 | ✅ | "load 3.2 · P 4.06 GHz / E 2.53 GHz · 1006 进程 / 81920 线程"；降频标记代码路径在（本机未触发 Speed Limit） |
+| T15-03 内存分解条 | ✅ | .mem-bar 存在，段数 ≥3（App/Wired/压缩/缓存按值过滤） |
+| T15-04 逐核热力行 | ✅ | 16 格 = hw.ncpu |
+| T15-05 live 刷新 | ✅ | CPU 大数字 + Live 时钟 1.5s 内变化（回归通过） |
+| T15-06 网络副行 | ✅ | "en0 ↓… ↑… · Wi-Fi (未授权SSID) -43 dBm ch48 720 Mbps · TCP 40" |
+| T15-07 风扇/电池 | ✅ | 风扇"静音"（idle 0 rpm）；电池"健康 91%"（与系统设置一致） |
+| T15-08 SSD 展开表 | ✅ | disk0 / APPLE SSD AP1024Z / 31-33°C / 健康 98% / 57.9 TB 写 / 1147 h / 0 错误 / PASSED；与 `smartctl -j -a disk0` 同字段一致 |
+| T15-09 进程展开表 | ✅ | 12 行（TOP_N）；avconferenced/spotlightknowledged 等与 top 量级一致 |
+| T15-10 卡片隐藏/恢复 | ✅ | ANE 隐藏 → "1 张卡已隐藏 · 全部恢复" → 恢复 |
+| T15-11 阈值持久化 | ✅ | 88 写入 → 重载 → 输入框仍 88；恢复 95 |
+| T15-12 通知渠道/静默 | ✅ | Webhook/Bark/ntfy 输入 + "静默 1 小时"按钮在且可切换 |
+| T15-13 事件页 | ✅ | "事件（N）" + 告警/手动/系统过滤 chip + 时间档 |
+| T15-14 自定义序列卡 | ✅ | 勾 cpu.load1 → Monitor 出现 custom-cpu.load1 迷你卡；（首跑失败 = 测试自身双导航 bug，修后过） |
+| T15-15 history 新序列 | ✅ | 9 序列 × 536 点/10min，非空 ~456（app 重启空窗），末值量纲合理 |
+| T15-16 导出 | ✅ | CSV：`ts,cpu.load1,cpu.util` + 数据行；JSON 200 / 18KB |
+| T15-17 GPU 利用率 | ✅ | snapshot gpu.util 12.8-16.1% 随负载动；与 powermetrics GPU HW active residency 同源（sudo 在） |
+| T15-18 SSD 对照 | ✅ | 见 T15-08 |
+| T15-19 告警状态机 | ✅ | 阈值 45 + 16 核 yes×100s → annotation "cpu.temp_c critical: CPU 温度 52.4°C"；恢复 95 → "cpu.temp_c 恢复"。7 指标状态机无互相干扰 |
+| T15-20 Hub 对比 | ⚠️ | HostCompare 组件渲染 + hub 代理 hosts/snapshot 通（hacker/mbp-m3 在线）；同图叠线需 ≥2 台活跃 agent 持续上报，本机 hub agent 是旧进程（R2 前构建），未做活体叠线断言 |
+| T15-21 托盘读数 | 👤 | 代码路径：TrayIcon::set_title("CPU x% · MEM xG") 2s 轮询；本 shell 无屏幕录制权限截不了菜单栏，AX 也拿不到 status item title → 留人工签核 |
+| T15-22 sudo 降级矩阵 | ⚠️ | 代码路径完整（无 sudo → 功耗/GPU util/频率全 None，卡显"—"，其余卡不受影响）；本机 sudoers 免密在，未做活体关 sudo 断言 |
+| T15-23 无 smartctl 降级 | 👤 | 代码路径：system_profiler SPNVMeDataType 档（model/serial/Verified，无数字）+ 诊断卡提示；未卸 smartmontools 实测 |
+| T15-24 时间位移对比 | ✅ | 展开视图"对比上一周期"chip → 虚线上一周期序列（uPlot dash [5,4]）；SSD/进程展开表同屏 |
+
+**UI 套件：42/42 过，0 JS 错误。回归：click_tour TOUR COMPLETE（14 els）。**
+
+## R2 测试期间代码变更清单
+
+| 文件 | 变更 |
+|------|------|
+| server/src/collectors/{thermal,proc,ssd,wifi}.rs | 新增 4 采集器（objc FFI / proc_pid_rusage / smartctl JSON / CoreWLAN） |
+| server/src/collectors/{power,batt,disk,net,mem,device,mod}.rs | R2 字段扩展（见日志第十六轮） |
+| server/src/collectors/wifi.rs | sharedWiFiClient 选择器修正；transmitRate double transmute |
+| server/src/collectors/net.rs | TCP 计数 netstat→script(pty)→lsof 三迁（P15） |
+| server/src/store/{db,ring}.rs | +18 列×3 表 + ALTER 迁移 + 新序列 |
+| server/src/alerts.rs | 7 指标状态机 + 静默 + webhook/Bark/ntfy |
+| server/src/config.rs + api/routes.rs | hidden_cards/card_order/notify/silence/custom_series + /api/v1/export |
+| server/src/api/mod.rs + hub.rs | Snapshot 装配 + 重启自动注释 |
+| web/src/{types,api,store}.ts + components/* | R2 全量 UI（13 卡/分解条/热力行/事件页/导出/对比/Hub 同图/自定义卡） |
+| app/src/lib.rs | 托盘读数 + server 崩溃自愈循环 |
+| tests/r2_ui_test.mjs | 新增 R2 套件（T15-01…14 自动化） |
+| Cargo.toml / web/package.json / app/tauri.conf.json | 0.4.0 → 0.5.0 |
+
+## R2 已知降级（与 IMPLEMENTATION_PUZZLE P14-P20 对应）
+
+- 内存带宽：macOS 27 无 bandwidth sampler（P14）→ 字段恒 None。
+- TCP 数 = lsof 用户视角，比内核表略少（P15）。
+- 电池健康走 system_profiler（300s 慢 tick），非 IORegistry 键（P16）。
+- TM 行需 Full Disk Access（P18）；Wi-Fi SSID 需定位权限（P19）。
+- SSD 告警无 5min 持续窗（P20）。

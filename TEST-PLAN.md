@@ -1,6 +1,6 @@
 # Vitals 集成测试计划（用户视角）
 
-> 版本 v0.1 · 2026-12-28 · 配套 DESIGN.md v0.4
+> 版本 v0.2 · 2026-12-28（T15 R2 增补） · 配套 DESIGN.md v0.4
 > 原则：每个用例都从**用户动作**出发（"我打开 App / 我在另一台电脑上 / 我跑了个 dd"），断言用户能观察到的结果；不测内部函数，测 journeys。
 
 ---
@@ -177,6 +177,40 @@
 | T14-02 | 翻配置目录 | token 只在 Keychain，无明文 | A |
 | T14-03 | `lsof -i` 看绑定 | 默认仅 127.0.0.1；开关后 0.0.0.0 | A |
 | T14-04 | 看 SPA 响应头 |  sane CSP，无 inline-eval | A |
+
+---
+
+## T15 R2 面板与功能（FEATURE-ROADMAP v0.1，2026-12-28 增补）
+
+> 自动化脚本：`tests/r2_ui_test.mjs`（Playwright，T15-01…14）+ curl 服务端断言（T15-15…20）。
+> 交叉验证源：`smartctl -j -a disk0`、`system_profiler SPPowerDataType`、`top -l 2`、`powermetrics --samplers cpu_power,gpu_power`、`lsof -iTCP -sTCP:ESTABLISHED`、`diskutil list`。
+
+| ID | 用户动作 / 场景 | 期望结果 | 自动化 |
+|----|-----------------|----------|--------|
+| T15-01 | 打开 Monitor | 13 卡全渲染：cpu/mem/gpu/temp/power/ane/disk/net/battery/fan/**ssd/capacity/proc** | A |
+| T15-02 | 看 CPU 卡副行 | load 1/5/15 + P/E 集群频率（GHz）+ 进程/线程总数；降频时出"降频中" | A |
+| T15-03 | 看内存卡 | 堆叠分解条（App/Wired/压缩/缓存）段数 ≥3；副行压力/swap/page-in | A |
+| T15-04 | 看网格底部 | 常驻逐核热力行 = 核数格（本机 16），颜色随利用率 | A |
+| T15-05 | Live 观察 3s | CPU 大数字与 Live 时钟逐秒动（回归 T2-05） | A |
+| T15-06 | 看网络卡副行 | per-interface 分解（en0 ↓/↑）+ Wi-Fi 行（RSSI/信道/速率）+ TCP 连接数 | A |
+| T15-07 | 看风扇/电池卡 | 风扇全量列表（或"静音"）；电池健康 %（对照系统设置）+ 充放电 W + 剩余时间 | A |
+| T15-08 | 点 SSD 卡展开 | 逐盘 SMART 表（disk0/型号/温度/健康/读写 TB/通电 h/介质错误/自评）+ 温度图；数值与 `smartctl -j` 一致 | A+H |
+| T15-09 | 点进程卡展开 | 进程 Top 表（PID/名称/CPU/内存/读写）；与 `top -l 2` 头部进程量级一致 | A+H |
+| T15-10 | 卡片 ⋯ 菜单 → 隐藏 ANE → 全部恢复 | ANE 卡消失再回来；刷新后保持（config 持久化） | A |
+| T15-11 | About 改温度阈值 88 → 重载 | 阈值持久化 = 88；告警按新阈值触发（配合 T15-19） | A |
+| T15-12 | About 通知渠道/静默 | webhook/Bark/ntfy 三输入可存；"静默 1 小时"按钮切换状态 | A |
+| T15-13 | 顶栏事件按钮 | 事件页：annotations+alerts 合并时间线，kind 过滤（告警/手动/系统）+ 时间档 | A |
+| T15-14 | About 勾自定义序列 cpu.load1 | Monitor 网格追加迷你卡（实时值+sparkline）；取消勾即消失 | A |
+| T15-15 | `curl /api/v1/history?series=cpu.load1,cpu.freq_p_mhz,mem.app_gb,mem.wired_gb,ssd.temp_c,thermal,disk.d0_read_mbs,batt.health_pct,gpu.util` | 每序列有点、末值非 null、量纲合理（load≈核数量级、freq_p 1000-4100、health≤100） | A |
+| T15-16 | `curl /api/v1/export?series=cpu.util,cpu.load1&format=csv` / `format=json` | CSV 头 = ts+序列名、行带数据；JSON 200 | A |
+| T15-17 | GPU 利用率对照 | snapshot gpu.util ≈ powermetrics "GPU HW active residency"（±5%）；无 sudo 时 = null 且卡显"—" | A+H |
+| T15-18 | SSD 数值对照 | snapshot ssds[0] 的 temp/pct_used/tb_read/tb_written/poh 与 `smartctl -j -a disk0` 同次采样一致 | A |
+| T15-19 | 阈值调低 + `cpu_spin.sh 16 100` | annotations 出现 cpu.temp_c critical → 恢复阈值后出现"恢复"；7 指标状态机不互相干扰 | A |
+| T15-20 | hub 多机同图对比 | HubView HostCompare：选序列+勾主机 → 每机一条线；数据来自 /api/v1/hub/history | A+H |
+| T15-21 | 托盘读数 | 菜单栏 Vitals 项显示 "CPU x% · MEM xG"，2s 刷新，与 snapshot 一致 | M（无屏幕录制权限时人工签核） |
+| T15-22 | sudo 降级矩阵 | 关 powermetrics sudo：功耗卡"—"、GPU 利用率"—"、频率"—"；其余卡（SSD/进程/Wi-Fi/电池健康）不受影响 | A |
+| T15-23 | 无 smartctl 降级 | 卸 smartmontools 重启 vitalsd：SSD 卡 model/自评仍在（system_profiler 档），数字字段"—"，诊断卡提示安装 | M |
+| T15-24 | 时间位移对比 | 展开视图"对比上一周期"→ 每序列多一条虚线（上一同长窗口）；关 toggle 消失 | A |
 
 ---
 
