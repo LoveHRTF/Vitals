@@ -27,11 +27,13 @@ export interface CardProps {
   /// 补17：多序列 sparkline（CPU 分类型/逐核心模式）+ 固定纵轴
   multi?: SparkSeries[]
   yDomain?: [number, number]
+  /// 补18：双图模式——卡内左右两张独立 sparkline（各带类型标签），>1 项时替代单图
+  charts?: { label: string; color: string; series: SparkSeries[] }[]
 }
 
 type MenuCb = { hide: () => void; items?: { label: string; active?: boolean; onClick: () => void }[] }
 
-export function Card({ id, title, icon, value, unit, sub, extra, points = [], color, threshold, alert, big, formatValue, xDomain, onClick, onMenu, onResizeStart, multi, yDomain }: CardProps) {
+export function Card({ id, title, icon, value, unit, sub, extra, points = [], color, threshold, alert, big, formatValue, xDomain, onClick, onMenu, onResizeStart, multi, yDomain, charts }: CardProps) {
   const [menuOpen, setMenuOpen] = useState(false)
   return (
     <div className={`card ${big ? 'big' : 'small'} ${alert ? 'alert' : ''}`} onClick={onClick} data-card={id}>
@@ -61,7 +63,18 @@ export function Card({ id, title, icon, value, unit, sub, extra, points = [], co
       </div>
       <div className="card-sub">{sub}</div>
       {extra && <div className="card-extra">{extra}</div>}
-      <Sparkline points={points} color={alert ? 'var(--red)' : color} height={big ? 64 : 44} threshold={threshold} formatValue={formatValue} xDomain={xDomain} multi={multi} yDomain={yDomain} />
+      {charts && charts.length > 1 ? (
+        <div className="card-charts">
+          {charts.map((c, i) => (
+            <div className="card-chart" key={i}>
+              <span className="card-chart-label" style={{ color: c.color }}>● {c.label}</span>
+              <Sparkline points={[]} color={c.color} height={big ? 64 : 44} formatValue={formatValue} xDomain={xDomain} multi={c.series} yDomain={yDomain} />
+            </div>
+          ))}
+        </div>
+      ) : (
+        <Sparkline points={points} color={alert ? 'var(--red)' : color} height={big ? 64 : 44} threshold={threshold} formatValue={formatValue} xDomain={xDomain} multi={multi} yDomain={yDomain} />
+      )}
       {onResizeStart && (
         <span
           className="card-resize"

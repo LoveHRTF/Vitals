@@ -359,30 +359,50 @@ await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b)
 await page.waitForTimeout(600)
 await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ log_retention_days: 7 }) }))
 
-console.log('== T-R2-19 CPU 显示模式（补17：total/type/core，固定 Y 0-100%）==')
-const cpuLineCount = () => page.evaluate(() => [...document.querySelectorAll('[data-card="cpu"] .spark-plot svg path')].filter((p) => p.getAttribute('fill') === 'none').length)
+console.log('== T-R2-19 CPU 显示模式（补17/18：total/type 双图/core-type 双图/core-all 单图）==')
+const cpuLinesIn = (scope) => page.evaluate((sel) => [...document.querySelectorAll(`${sel} .spark-plot svg path`)].filter((p) => p.getAttribute('fill') === 'none').length, scope)
 const cpuYAxis = () => page.evaluate(() => document.querySelector('[data-card="cpu"] .spark-yaxis')?.textContent ?? '')
+const setMode = async (label) => {
+  await page.hover('[data-card="cpu"]')
+  // 菜单可能已开（上一步读文案时开着）——btn 是 toggle，只在关着时点
+  const open = await page.evaluate(() => !!document.querySelector('.card-menu-pop'))
+  if (!open) {
+    await page.click('[data-card="cpu"] .card-menu-btn')
+    await page.waitForTimeout(250)
+  }
+  await page.evaluate((lb) => { [...document.querySelectorAll('.card-menu-pop button')].find((b) => b.textContent.includes(lb))?.click() }, label)
+  await page.waitForTimeout(1500)
+}
 await page.hover('[data-card="cpu"]')
 await page.click('[data-card="cpu"] .card-menu-btn')
 await page.waitForTimeout(250)
 const cpuMenuTxt = await page.evaluate(() => document.querySelector('.card-menu-pop')?.textContent ?? '')
-ok('cpu menu has 3 modes', cpuMenuTxt.includes('总利用率') && cpuMenuTxt.includes('分核心类型') && cpuMenuTxt.includes('逐核心'), cpuMenuTxt)
-await page.evaluate(() => { [...document.querySelectorAll('.card-menu-pop button')].find((b) => b.textContent.includes('分核心类型'))?.click() })
-await page.waitForTimeout(1500)
-ok('type mode: P/E two lines', (await cpuLineCount()) === 2, `lines=${await cpuLineCount()}`)
+ok('cpu menu has 4 modes', cpuMenuTxt.includes('总利用率') && cpuMenuTxt.includes('分核心类型') && cpuMenuTxt.includes('逐核心·分类型') && cpuMenuTxt.includes('逐核心·全部'), cpuMenuTxt)
+// 菜单毛玻璃：半透明底 + backdrop blur
+ok('menu frosted glass', await page.evaluate(() => {
+  const el = document.querySelector('.card-menu-pop')
+  if (!el) return false
+  const cs = getComputedStyle(el)
+  return cs.backdropFilter !== 'none' || cs.webkitBackdropFilter !== 'none'
+}))
+// type：两张独立图，各 1 条线（P/E 均值）
+await setMode('分核心类型')
+ok('type mode: two charts', await page.evaluate(() => document.querySelectorAll('[data-card="cpu"] .card-charts .card-chart').length === 2))
+ok('type mode: 1 line per chart', (await cpuLinesIn('[data-card="cpu"] .card-charts .card-chart:nth-child(1)')) === 1 && (await cpuLinesIn('[data-card="cpu"] .card-charts .card-chart:nth-child(2)')) === 1)
 ok('cpu y-axis fixed 0-100 (type)', /100/.test(await cpuYAxis()) && /0/.test(await cpuYAxis()), await cpuYAxis())
-// 切逐核心：16 条线（4E+12P）
-await page.hover('[data-card="cpu"]')
-await page.click('[data-card="cpu"] .card-menu-btn')
-await page.waitForTimeout(250)
-await page.evaluate(() => { [...document.querySelectorAll('.card-menu-pop button')].find((b) => b.textContent.includes('逐核心'))?.click() })
-await page.waitForTimeout(1500)
-ok('core mode: 16 per-core lines', (await cpuLineCount()) === 16, `lines=${await cpuLineCount()}`)
-ok('cpu y-axis fixed 0-100 (core)', /100/.test(await cpuYAxis()), await cpuYAxis())
-// 持久化：reload 后仍逐核心
+// core-type：两张图，P 图 12 线 + E 图 4 线
+await setMode('逐核心·分类型')
+ok('core-type: two charts', await page.evaluate(() => document.querySelectorAll('[data-card="cpu"] .card-charts .card-chart').length === 2))
+ok('core-type: P chart 12 lines', (await cpuLinesIn('[data-card="cpu"] .card-charts .card-chart:nth-child(1)')) === 12, `lines=${await cpuLinesIn('[data-card="cpu"] .card-charts .card-chart:nth-child(1)')}`)
+ok('core-type: E chart 4 lines', (await cpuLinesIn('[data-card="cpu"] .card-charts .card-chart:nth-child(2)')) === 4, `lines=${await cpuLinesIn('[data-card="cpu"] .card-charts .card-chart:nth-child(2)')}`)
+// core-all：单图 16 线
+await setMode('逐核心·全部')
+ok('core-all: single chart 16 lines', (await page.evaluate(() => document.querySelectorAll('[data-card="cpu"] .card-charts').length)) === 0 && (await cpuLinesIn('[data-card="cpu"] .spark')) === 16, `lines=${await cpuLinesIn('[data-card="cpu"] .spark')}`)
+ok('cpu y-axis fixed 0-100 (core-all)', /100/.test(await cpuYAxis()), await cpuYAxis())
+// 持久化：reload 后仍逐核心·全部
 await page.reload({ waitUntil: 'domcontentloaded' })
 await page.waitForTimeout(2500)
-ok('core mode persists after reload', (await cpuLineCount()) === 16, `lines=${await cpuLineCount()}`)
+ok('core-all persists after reload', (await cpuLinesIn('[data-card="cpu"] .spark')) === 16, `lines=${await cpuLinesIn('[data-card="cpu"] .spark')}`)
 // 回 total（确定性）
 await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cpu_display_mode: 'total' }) }))
 await page.reload({ waitUntil: 'domcontentloaded' })

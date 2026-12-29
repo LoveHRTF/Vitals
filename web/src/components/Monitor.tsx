@@ -176,51 +176,73 @@ export function Monitor() {
     const l = 68 - (idx / n) * 33 // 同类型内按核序号递减亮度以区分
     return `hsl(${isE ? 217 : 158} ${isE ? 72 : 55}% ${l.toFixed(0)}%)`
   }
-  const cpuMulti = useMemo<SparkSeries[] | undefined>(() => {
-    if (cpuMode === 'total' || coreN === 0) return undefined
-    if (cpuMode === 'type') {
-      const pPts: SparkPoint[] = []
-      const ePts: SparkPoint[] = []
-      if (isLive) {
-        for (const f of frames) {
-          const pc = f.cpu.per_core ?? []
-          if (!pc.length) continue
-          const t = f.ts_ms / 1000
-          ePts.push({ t, v: avgPct(pc.slice(0, eCount)) })
-          pPts.push({ t, v: avgPct(pc.slice(eCount)) })
-        }
-      } else {
-        const byTs = new Map<number, { e: number[]; p: number[] }>()
-        for (const [k, arr] of Object.entries(hist ?? {})) {
-          if (!k.startsWith('cpu.core.')) continue
-          const i = parseInt(k.slice('cpu.core.'.length), 10)
-          if (isNaN(i)) continue
-          for (const [t, v] of arr) {
-            let row = byTs.get(t)
-            if (!row) { row = { e: [], p: [] }; byTs.set(t, row) }
-            ;(i < eCount ? row.e : row.p).push(v * 100)
-          }
-        }
-        for (const t of [...byTs.keys()].sort((a, b) => a - b)) {
-          const row = byTs.get(t)!
-          if (row.p.length) pPts.push({ t, v: row.p.reduce((a, b) => a + b, 0) / row.p.length })
-          if (row.e.length) ePts.push({ t, v: row.e.reduce((a, b) => a + b, 0) / row.e.length })
+  // 补18 四模式：total 单图；type 双图（P/E 类型均值各一张）；core-type 双图（同类型逐核重合一张）；
+  // core-all 单图全核重合。'core' 为旧值，按 core-all 处理。
+  const mode = cpuMode === 'core' ? 'core-all' : cpuMode
+  const { cpuCharts, cpuMulti } = useMemo(() => {
+    if (mode === 'total' || coreN === 0) return { cpuCharts: undefined as undefined, cpuMulti: undefined as undefined }
+    // 逐核点序列（live = WS 帧；hist = cpu.core.<i> blob）
+    const perCorePts: SparkPoint[][] = []
+    for (let i = 0; i < coreN; i++) {
+      perCorePts.push(isLive
+        ? frames.map((f) => ({ t: f.ts_ms / 1000, v: (f.cpu.per_core?.[i] ?? 0) * 100 }))
+        : (hist?.[`cpu.core.${i}`] ?? []).map(([t, v]) => ({ t, v: v * 100 })))
+    }
+    // 类型均值（type 双图用）
+    const pPts: SparkPoint[] = []
+    const ePts: SparkPoint[] = []
+    if (isLive) {
+      for (const f of frames) {
+        const pc = f.cpu.per_core ?? []
+        if (!pc.length) continue
+        const t = f.ts_ms / 1000
+        ePts.push({ t, v: avgPct(pc.slice(0, eCount)) })
+        pPts.push({ t, v: avgPct(pc.slice(eCount)) })
+      }
+    } else {
+      const byTs = new Map<number, { e: number[]; p: number[] }>()
+      for (const [k, arr] of Object.entries(hist ?? {})) {
+        if (!k.startsWith('cpu.core.')) continue
+        const i = parseInt(k.slice('cpu.core.'.length), 10)
+        if (isNaN(i)) continue
+        for (const [t, v] of arr) {
+          let row = byTs.get(t)
+          if (!row) { row = { e: [], p: [] }; byTs.set(t, row) }
+          ;(i < eCount ? row.e : row.p).push(v * 100)
         }
       }
-      return [
-        { points: pPts, color: '#10b981', label: 'P' },
-        { points: ePts, color: '#3b82f6', label: 'E' },
-      ]
+      for (const t of [...byTs.keys()].sort((a, b) => a - b)) {
+        const row = byTs.get(t)!
+        if (row.p.length) pPts.push({ t, v: row.p.reduce((a, b) => a + b, 0) / row.p.length })
+        if (row.e.length) ePts.push({ t, v: row.e.reduce((a, b) => a + b, 0) / row.e.length })
+      }
     }
-    const out: SparkSeries[] = []
-    for (let i = 0; i < coreN; i++) {
-      const pts: SparkPoint[] = isLive
-        ? frames.map((f) => ({ t: f.ts_ms / 1000, v: (f.cpu.per_core?.[i] ?? 0) * 100 }))
-        : (hist?.[`cpu.core.${i}`] ?? []).map(([t, v]) => ({ t, v: v * 100 }))
-      out.push({ points: pts, color: coreColor(i), label: i < eCount ? `E${i}` : `P${i - eCount}` })
+    const pCoreSeries = perCorePts.slice(eCount).map((pts, i) => ({ points: pts, color: coreColor(eCount + i), label: `P${i}` }))
+    const eCoreSeries = perCorePts.slice(0, eCount).map((pts, i) => ({ points: pts, color: coreColor(i), label: `E${i}` }))
+    if (mode === 'type') {
+      return {
+        cpuCharts: [
+          { label: `P ×${pCount}`, color: '#10b981', series: [{ points: pPts, color: '#10b981' }] },
+          { label: `E ×${eCount}`, color: '#3b82f6', series: [{ points: ePts, color: '#3b82f6' }] },
+        ],
+        cpuMulti: undefined,
+      }
     }
-    return out
-  }, [cpuMode, frames, hist, isLive, coreN, eCount, pCount]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (mode === 'core-type') {
+      return {
+        cpuCharts: [
+          { label: `P ×${pCount}`, color: '#10b981', series: pCoreSeries },
+          { label: `E ×${eCount}`, color: '#3b82f6', series: eCoreSeries },
+        ],
+        cpuMulti: undefined,
+      }
+    }
+    // core-all：单图全核重合
+    return {
+      cpuCharts: undefined,
+      cpuMulti: perCorePts.map((pts, i) => ({ points: pts, color: coreColor(i), label: i < eCount ? `E${i}` : `P${i - eCount}` })),
+    }
+  }, [mode, frames, hist, isLive, coreN, eCount, pCount]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const snap: Snapshot | null = snapshot
   const th = config?.thresholds
@@ -333,13 +355,15 @@ export function Monitor() {
   const menuFor = (id: string) => {
     const base = { hide: () => patchCards({ hidden_cards: [...hidden, id] }) }
     if (id !== 'cpu') return base
-    // 补17：CPU 显示模式切换（DESIGN「CPU 卡显示模式」）
+    // 补17/18：CPU 显示模式切换（DESIGN「CPU 卡显示模式」）
+    const mode = cpuMode === 'core' ? 'core-all' : cpuMode
     return {
       ...base,
       items: [
-        { label: '总利用率', active: cpuMode === 'total', onClick: () => patchCards({ cpu_display_mode: 'total' }) },
-        { label: '分核心类型 P/E', active: cpuMode === 'type', onClick: () => patchCards({ cpu_display_mode: 'type' }) },
-        { label: '逐核心', active: cpuMode === 'core', onClick: () => patchCards({ cpu_display_mode: 'core' }) },
+        { label: '总利用率', active: mode === 'total', onClick: () => patchCards({ cpu_display_mode: 'total' }) },
+        { label: '分核心类型（双图 P/E）', active: mode === 'type', onClick: () => patchCards({ cpu_display_mode: 'type' }) },
+        { label: '逐核心·分类型（双图）', active: mode === 'core-type', onClick: () => patchCards({ cpu_display_mode: 'core-type' }) },
+        { label: '逐核心·全部（单图）', active: mode === 'core-all', onClick: () => patchCards({ cpu_display_mode: 'core-all' }) },
       ],
     }
   }
@@ -578,7 +602,7 @@ export function Monitor() {
           </>
         }
         points={points['cpu.util'].map((p) => ({ t: p.t, v: p.v * 100 }))} color={GREEN} formatValue={(v) => `${v.toFixed(0)}%`}
-        multi={cpuMulti} yDomain={[0, 100]}
+        multi={cpuMulti} charts={cpuCharts} yDomain={[0, 100]}
         xDomain={xDomain} onClick={() => open('cpu')} onMenu={menuFor('cpu')} onResizeStart={resizeFor('cpu')}
       />
     ),

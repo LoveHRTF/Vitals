@@ -366,7 +366,7 @@ async fn post_config(
             cfg.log_retention_days = rd.max(1);
         }
         if let Some(m) = patch.cpu_display_mode {
-            if ["total", "type", "core"].contains(&m.as_str()) {
+            if ["total", "type", "core", "core-type", "core-all"].contains(&m.as_str()) {
                 cfg.cpu_display_mode = m;
             }
         }

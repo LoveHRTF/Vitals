@@ -9,6 +9,9 @@
   --amber: #d97706;
   --blue: #3b82f6;
   --red: #ef4444;
+  /* 补18：--bg2 此前只被引用没被定义 → 菜单/空槽全透明；补半透明毛玻璃菜单底 */
+  --bg2: #1d2025;
+  --menu-bg: rgba(29, 32, 37, 0.85);
   --radius: 16px;
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "PingFang SC", "Helvetica Neue", Arial, sans-serif;
   --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -21,6 +24,8 @@
     --border: #e3e5e8;
     --text: #1a1c1e;
     --text2: #5f6368;
+    --bg2: #eceef0;
+    --menu-bg: rgba(240, 242, 244, 0.85);
   }
 }
 
@@ -134,6 +139,12 @@ body {
   border-right: 2px solid var(--text2); border-bottom: 2px solid var(--text2);
   border-radius: 0 0 3px 0;
 }
+/* 补18：双图模式（分类型 / 逐核心·分类型）——卡内左右两张独立 sparkline */
+.card-charts { flex: 1 1 auto; min-height: 0; display: flex; gap: 12px; }
+.card-chart { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.card-chart-label { font-size: 10px; font-weight: 600; letter-spacing: 0.2px; }
+.card-chart .spark { flex: 1 1 auto; min-height: 0; height: auto !important; }
+
 /* 补16：缩放占位指导——虚线框=松手落档尺寸，角标=当前档位名 */
 .resize-guide {
   position: fixed; z-index: 70; pointer-events: none; display: none;
@@ -317,10 +328,14 @@ button { font-family: var(--font); }
 .card-menu-btn { opacity: 0; font-size: 14px; line-height: 1; padding: 2px 6px; }
 .card:hover .card-menu-btn { opacity: 0.6; }
 .card-menu-btn:hover { opacity: 1 !important; }
+/* 补18：毛玻璃菜单底（半透明 + backdrop blur），不再全透明叠字 */
 .card-menu-pop {
   position: absolute; right: 0; top: 100%; z-index: 30;
-  background: var(--bg2); border: 1px solid var(--border); border-radius: 8px;
-  display: flex; flex-direction: column; min-width: 96px; padding: 4px;
+  background: var(--menu-bg);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  backdrop-filter: blur(14px) saturate(1.4);
+  border: 1px solid var(--border); border-radius: 8px;
+  display: flex; flex-direction: column; min-width: 132px; padding: 4px;
   box-shadow: 0 6px 20px rgba(0,0,0,0.35);
 }
 .card-menu-pop button {
