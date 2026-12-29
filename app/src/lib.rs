@@ -106,8 +106,23 @@ pub fn run() {
                     }
                 }
             });
-            // 等 server 起来
-            std::thread::sleep(std::time::Duration::from_millis(600));
+            // 等 server 端口就绪再导航。R2 起 device_info() 含 system_profiler SPUSBDataType /
+            // tmutil / fdesetup / SPHardwareDataType，首包要 6-12s；旧的固定 sleep 600ms 导航
+            // 必然 connection refused → WKWebView 白屏且不自动重试（用户见纯白主界面）。
+            {
+                use std::net::{SocketAddr, TcpStream};
+                let addr: SocketAddr = format!("127.0.0.1:{}", port).parse().expect("valid addr");
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+                loop {
+                    if TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(300)).is_ok() {
+                        break;
+                    }
+                    if std::time::Instant::now() > deadline {
+                        break; // 30s 还没起来也导航，让 webview 自己撞错误页
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                }
+            }
 
             // 导航到实际端口 + 缓存粉碎查询串。WKWebView 用持久 data store，旧 index.html
             // 曾被缓存为 max-age=3600（fresh），重启 app 仍从缓存喂旧前端——这就是"只有 CPU
