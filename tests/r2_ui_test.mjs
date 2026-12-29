@@ -28,6 +28,12 @@ ok('ANE card removed', !cards.includes('ane'), cards.join(','))
 ok('GPU is big card', await page.evaluate(() => document.querySelector('[data-card="gpu"]')?.classList.contains('big')))
 ok('fan sits next to power', cards.indexOf('fan') === cards.indexOf('power') + 1, cards.join(','))
 ok('CPU big', await page.evaluate(() => document.querySelector('[data-card="cpu"]')?.classList.contains('big')))
+const bigWidths = await page.evaluate(() => {
+  const w = (id) => document.querySelector(`[data-card="${id}"]`)?.getBoundingClientRect().width ?? 0
+  return { cpu: w('cpu'), mem: w('mem'), gpu: w('gpu') }
+})
+ok('GPU same width as CPU', Math.abs(bigWidths.gpu - bigWidths.cpu) < 2, JSON.stringify(bigWidths))
+ok('big cards keep half-width (not squeezed to thirds)', bigWidths.cpu > 500, JSON.stringify(bigWidths))
 
 console.log('== T-R2-02 CPU 副行（load/频率/进程数）==')
 const cpuSub = await page.evaluate(() => document.querySelector('[data-card="cpu"] .card-sub')?.textContent ?? '')
