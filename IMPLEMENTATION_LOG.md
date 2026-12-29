@@ -5,6 +5,19 @@
 
 ---
 
+## 2026-12-29（第十六轮补5）· ANE 卡删除 + GPU 大卡 + 电池/风扇条件显示（build 2026-12-29D）
+
+用户：把 ANE 的功耗卡片删掉，把 GPU 的卡片大小调整到和 CPU 一样，电池只有在电脑上有电池时候才显示，风扇只有在有风扇的时候才显示，并且放到功耗边上。
+
+改：
+- **ANE 卡删除**：`Monitor.tsx` CARDS 去掉 ane 条目 + IconAne 引入移除。ANE 功耗不丢——仍在功耗卡副行（cpu/gpu/ane W）与功耗展开图（ane.power_w）。
+- **GPU 大卡**：新增 `BIG_CARDS = {cpu, mem, gpu}`，grid-big/grid-small 按此划分；`.grid-big` minmax 340px。GPU 值 = 占用率 %（powermetrics residency），副行功耗+温度。
+- **电池条件显示**：`batt != null` 才进可见卡列表（无电池台式机自动隐藏）。
+- **风扇条件显示 + 位置**：`fans.length > 0` 才显示；DEFAULT_ORDER 中 fan 紧跟 power。服务端 `collectors/mod.rs` 加 fanless 守卫：`device.model.starts_with("MacBookAir")` 不再合成 2 个假风扇（diag 显示 "fanless (MacBook Air)"），非 fanless 机型 SMC 缺失时仍按温度推断合成。
+- 测试 T15-01 期望卡列表去掉 ane、新增断言：GPU big、CPU big、fan 紧跟 power、无 ane 卡；T15-10 隐藏对象 ANE→temp（ANE 已不存在）。53/53 过；click_tour 回归干净。
+
+---
+
 ## 2026-12-29（第十六轮补4）· 顶栏时间段选择恢复默认开（build 2026-12-29C）
 
 用户："你怎么把最上方的选择时间段的给改没了？这个我没让你默认关掉吧？"

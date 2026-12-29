@@ -11,7 +11,7 @@ import type { DiskDevIo, Frame, Snapshot } from '../types'
 import { Card, MemBreakdownBar } from './Card'
 import type { SparkPoint } from './Sparkline'
 import {
-  IconAne, IconBattery, IconCpu, IconDisk, IconFan, IconGpu, IconMem, IconNet, IconPower, IconTemp,
+  IconBattery, IconCpu, IconDisk, IconFan, IconGpu, IconMem, IconNet, IconPower, IconTemp,
 } from './icons'
 
 const GREEN = 'var(--green)'
@@ -116,7 +116,10 @@ const THERMAL_LABEL: Record<string, string> = { nominal: '正常', fair: '偏高
 
 // 默认卡序（R2.1 功能 #2：config.card_order 覆盖，hidden_cards 隐藏）。
 // 'disk' 是占位 token：渲染时展开为逐盘卡（disk-<bsd>，内置+外置全显示，每盘一卡含全部信息）。
-const DEFAULT_ORDER = ['cpu', 'mem', 'gpu', 'temp', 'power', 'ane', 'disk', 'net', 'battery', 'fan', 'proc']
+// 用户反馈 2026-12-29：删 ANE 卡（功率并在功耗卡副行）；GPU 升大卡；风扇紧跟功耗；
+// 电池/风扇条件显示（无电池/无风扇机型不占位）。
+const DEFAULT_ORDER = ['cpu', 'mem', 'gpu', 'temp', 'power', 'fan', 'disk', 'net', 'battery', 'proc']
+const BIG_CARDS = new Set(['cpu', 'mem', 'gpu'])
 
 // ---- 组件 ----
 
@@ -239,7 +242,10 @@ export function Monitor() {
     const rest = DEFAULT_ORDER.filter((id) => !cfgOrder.includes(id))
     return [...cfgOrder, ...rest]
   }, [config?.card_order])
-  const visible = expandOrder(ordered).filter((id) => !hidden.has(id))
+  const visible = expandOrder(ordered)
+    .filter((id) => !hidden.has(id))
+    // 条件卡（用户反馈 2026-12-29）：电池仅当真有电池；风扇仅当真有风扇（fanless 机型服务端不合成）
+    .filter((id) => (id !== 'battery' || batt != null) && (id !== 'fan' || fans.length > 0))
 
   const patchCards = (next: { hidden_cards?: string[]; card_order?: string[] }) => {
     api.setConfig(next).then(setConfig).catch(() => {})
@@ -316,7 +322,7 @@ export function Monitor() {
     ),
     gpu: (
       <Card
-        key="gpu" id="gpu" title="GPU" icon={<IconGpu />}
+        key="gpu" id="gpu" big title="GPU" icon={<IconGpu />}
         value={gpuUtil != null ? gpuUtil.toFixed(0) : null} unit="%"
         sub={
           gpuPower != null ? <>{gpuPower.toFixed(1)} W{gpuTemp != null && <> · {gpuTemp.toFixed(0)} °C</>}</> : <span>需 powermetrics（sudo）</span>
@@ -352,15 +358,6 @@ export function Monitor() {
         points={points['cpu.package_w']} color={GREEN} threshold={th?.package_w ?? null} formatValue={fmtW}
         alert={powerAlert}
         xDomain={xDomain} onClick={() => open('power')} onMenu={menuFor('power')}
-      />
-    ),
-    ane: (
-      <Card
-        key="ane" id="ane" title="ANE" icon={<IconAne />}
-        value={anePower != null ? anePower.toFixed(2) : null} unit="W"
-        sub={anePower != null ? <span>神经网络引擎</span> : null}
-        points={points['ane.power_w']} color={GREEN} formatValue={fmtW}
-        xDomain={xDomain} onClick={() => open('ane')} onMenu={menuFor('ane')}
       />
     ),
     // 逐盘卡由 diskCard() 动态生成（id = disk-<bsd>），不在此表内
@@ -474,12 +471,12 @@ export function Monitor() {
   return (
     <div>
       <div className="grid-big">
-        {visible.filter((id) => id === 'cpu' || id === 'mem').map((id) => CARDS[id])}
+        {visible.filter((id) => BIG_CARDS.has(id)).map((id) => CARDS[id])}
       </div>
 
       <div className="grid-small">
         {visible
-          .filter((id) => id !== 'cpu' && id !== 'mem')
+          .filter((id) => !BIG_CARDS.has(id))
           .map((id) => {
             if (id.startsWith('disk-')) {
               const idx = diskIds.indexOf(id)

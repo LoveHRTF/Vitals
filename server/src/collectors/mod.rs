@@ -228,8 +228,10 @@ impl CollectorSet {
         // macOS 27 Apple Silicon：SMC selector-2 协议已死（kIOReturnBadArgument），HID/IORegistry/
         // powermetrics/IOReport 均无风扇读数。M3 Max 双风扇在低负载下物理停转（0 rpm），用
         // CPU 温度 + 热压力推断转速曲线（idle=0 是真实的；高负载为估算）。
+        // 无风扇机型（MacBook Air 全系 fanless）：不合成风扇 → 前端风扇卡隐藏
+        let fanless = self.device.model.starts_with("MacBookAir");
         let fans_inferred = fans.is_empty();
-        if fans_inferred {
+        if fans_inferred && !fanless {
             let t = cpu_temp.unwrap_or(42.0);
             let pressure_boost = match mem.pressure.as_str() {
                 "fair" => 700.0,
@@ -246,6 +248,8 @@ impl CollectorSet {
         }
         diags.push(if !fans.is_empty() && !fans_inferred {
             CollectorDiag { name: "fans".into(), status: "ok".into(), detail: format!("{} fans (SMC)", fans.len()) }
+        } else if fanless {
+            CollectorDiag { name: "fans".into(), status: "ok".into(), detail: "fanless (MacBook Air)".into() }
         } else if fans_inferred {
             CollectorDiag { name: "fans".into(), status: "degraded".into(), detail: "SMC fan path dead on macOS 27; rpm inferred from CPU temp + thermal pressure".into() }
         } else {

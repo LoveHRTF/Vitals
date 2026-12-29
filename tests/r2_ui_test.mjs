@@ -21,9 +21,13 @@ await page.waitForTimeout(3000)
 
 console.log('== T-R2-01 卡片渲染（逐盘卡）==')
 const cards = await page.evaluate(() => [...document.querySelectorAll('[data-card]')].map((c) => c.dataset.card))
-const expected = ['cpu', 'mem', 'gpu', 'temp', 'power', 'ane', 'disk-disk0', 'net', 'battery', 'fan', 'proc']
+const expected = ['cpu', 'mem', 'gpu', 'temp', 'power', 'fan', 'disk-disk0', 'net', 'battery', 'proc']
 for (const id of expected) ok(`card ${id}`, cards.includes(id), `got: ${cards.join(',')}`)
 ok('no legacy disk/ssd/capacity cards', !cards.includes('disk') && !cards.includes('ssd') && !cards.includes('capacity'), cards.join(','))
+ok('ANE card removed', !cards.includes('ane'), cards.join(','))
+ok('GPU is big card', await page.evaluate(() => document.querySelector('[data-card="gpu"]')?.classList.contains('big')))
+ok('fan sits next to power', cards.indexOf('fan') === cards.indexOf('power') + 1, cards.join(','))
+ok('CPU big', await page.evaluate(() => document.querySelector('[data-card="cpu"]')?.classList.contains('big')))
 
 console.log('== T-R2-02 CPU 副行（load/频率/进程数）==')
 const cpuSub = await page.evaluate(() => document.querySelector('[data-card="cpu"] .card-sub')?.textContent ?? '')
@@ -118,19 +122,19 @@ await page.evaluate(() => { const b = document.querySelector('.modal-backdrop');
 await page.waitForTimeout(400)
 
 console.log('== T-R2-10 卡片隐藏/恢复 ==')
-await page.hover('[data-card="ane"]')
+await page.hover('[data-card="temp"]')
 await page.waitForTimeout(200)
-await page.click('[data-card="ane"] .card-menu-btn')
+await page.click('[data-card="temp"] .card-menu-btn')
 await page.waitForTimeout(200)
 await page.evaluate(() => { [...document.querySelectorAll('.card-menu-pop button')].find((b) => b.textContent.includes('隐藏'))?.click() })
 await page.waitForTimeout(800)
 const cardsAfterHide = await page.evaluate(() => [...document.querySelectorAll('[data-card]')].map((c) => c.dataset.card))
-ok('ane hidden', !cardsAfterHide.includes('ane'), cardsAfterHide.join(','))
+ok('temp hidden', !cardsAfterHide.includes('temp'), cardsAfterHide.join(','))
 ok('restore hint', await page.evaluate(() => !!document.body.textContent.match(/\d+ 张卡已隐藏/)))
 await page.evaluate(() => { [...document.querySelectorAll('.link-btn')].find((b) => b.textContent.includes('全部恢复'))?.click() })
 await page.waitForTimeout(800)
 const cardsRestored = await page.evaluate(() => [...document.querySelectorAll('[data-card]')].map((c) => c.dataset.card))
-ok('ane restored', cardsRestored.includes('ane'), cardsRestored.join(','))
+ok('temp restored', cardsRestored.includes('temp'), cardsRestored.join(','))
 
 console.log('== T-R2-11 阈值编辑持久化（About）==')
 await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })

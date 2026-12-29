@@ -294,3 +294,15 @@ P0 用例（T1 全部、T2-01/02/05、T4-01、T5-01/04/05、T6-01/02、T8-01/02/
 | T15-25 | ⚠️ | disk4 卡渲染在（容量 16.0 TB、IO 0）；SMART 无数据显 "—"（disk image 无 SMART 属正常）；活体外置 USB 盘未测（本机无外置盘可插） |
 
 **套件：46/46 过（两遍），0 JS 错误。** 套件状态泄漏修复：T15-05 起点显式 POST toolbar_time_controls=false + reload。
+
+## R2 补5 执行记录（2026-12-29 · build 2026-12-29D · 用户反馈：ANE 卡删除 + GPU 大卡 + 电池/风扇条件显示）
+
+| ID | 结果 | 说明 |
+|----|------|------|
+| T15-01（改） | ✅ | 期望卡列表去掉 ane；新增断言：GPU 在 grid-big（big 类）、CPU big、fan 紧跟 power、无 ane 卡 |
+| T15-07 | ✅ | 风扇卡渲染（本机 Mac15,9 有风扇，SMC 缺失下温度推断合成 2 风扇）；电池健康 91% 副行在 |
+| T15-10（改） | ✅ | 隐藏对象 ANE→temp：temp 卡消失 → "1 张卡已隐藏 · 全部恢复" → 恢复 |
+| 条件显示逻辑 | ✅（代码路径） | battery 仅 `batt != null` 显示、fan 仅 `fans.length > 0` 显示；本机二者皆在故只验证渲染侧。服务端 fanless 守卫：MacBookAir 机型不合成假风扇（本机非 fanless，合成路径照常） |
+| click_tour 回归 | ✅ | TOUR COMPLETE, no death |
+
+**套件：53/53 过，0 JS 错误。** ANE 功耗数据未丢：功耗卡副行 + 功耗展开图 ane.power_w 仍在。

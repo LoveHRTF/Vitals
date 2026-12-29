@@ -187,7 +187,7 @@
 
 | ID | 用户动作 / 场景 | 期望结果 | 自动化 |
 |----|-----------------|----------|--------|
-| T15-01 | 打开 Monitor | 卡全渲染：cpu/mem/gpu/temp/power/ane/**disk-\<bsd\>（逐盘，内置+外置全显示）**/net/battery/fan/proc；legacy disk/ssd/capacity 三卡已并入逐盘卡 | A |
+| T15-01 | 打开 Monitor | 卡全渲染：cpu/mem/gpu/temp/power/fan/**disk-\<bsd\>（逐盘，内置+外置全显示）**/net/battery/proc；legacy disk/ssd/capacity 三卡已并入逐盘卡；**补5：ane 卡已删（GPU 升大卡、fan 紧跟 power）；battery/fan 仅在有电池/有风扇时显示** | A |
 | T15-02 | 看 CPU 卡副行 | load 1/5/15 + P/E 集群频率（GHz）+ 进程/线程总数；降频时出"降频中" | A |
 | T15-03 | 看内存卡 | 堆叠分解条（App/Wired/压缩/缓存）段数 ≥3；副行压力/swap/page-in | A |
 | T15-04 | 看网格底部 | 常驻逐核热力行 = 核数格（本机 16），颜色随利用率 | A |
@@ -196,7 +196,7 @@
 | T15-07 | 看风扇/电池卡 | 风扇全量列表（或"静音"）；电池健康 %（对照系统设置）+ 充放电 W + 剩余时间 | A |
 | T15-08 | 点逐盘卡（disk0） | 卡副行含 型号/温度/健康/读写 TB/通电 h/容量；展开 = 该盘 IO 图 + 全盘 SMART 表 + 容量段；数值与 `smartctl -j` 一致 | A+H |
 | T15-09 | 点进程卡展开 | 进程 Top 表（PID/名称/CPU/内存/读写）；与 `top -l 2` 头部进程量级一致 | A+H |
-| T15-10 | 卡片 ⋯ 菜单 → 隐藏 ANE → 全部恢复 | ANE 卡消失再回来；刷新后保持（config 持久化） | A |
+| T15-10 | 卡片 ⋯ 菜单 → 隐藏任一小卡（补5 起用 temp，ANE 卡已删）→ 全部恢复 | 该卡消失再回来；刷新后保持（config 持久化） | A |
 | T15-11 | About 改温度阈值 88 → 重载 | 阈值持久化 = 88；告警按新阈值触发（配合 T15-19） | A |
 | T15-12 | About 通知渠道/静默 | webhook/Bark/ntfy 三输入可存；"静默 1 小时"按钮切换状态 | A |
 | T15-13 | 顶栏事件按钮 | 事件页：annotations+alerts 合并时间线，kind 过滤（告警/手动/系统）+ 时间档 | A |
