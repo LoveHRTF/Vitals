@@ -15,6 +15,14 @@ pub struct PowerState {
     pub cpu_w: Option<f64>,
     pub gpu_w: Option<f64>,
     pub ane_w: Option<f64>,
+    /// P 簇 HW active frequency（MHz，P0/P1 取大）
+    pub freq_p_mhz: Option<f64>,
+    /// E 簇 HW active frequency（MHz）
+    pub freq_e_mhz: Option<f64>,
+    /// GPU HW active residency %（= GPU 利用率，macOS 27 唯一路径）
+    pub gpu_util: Option<f64>,
+    /// CPU Speed Limit 出现 → 正在降频
+    pub throttled: bool,
     pub updated_ms: i64,
     pub available: bool,
     pub detail: String,
@@ -136,17 +144,8 @@ async fn run_powermetrics(state: &Arc<Mutex<PowerState>>) -> anyhow::Result<()> 
     loop {
         match reader.next_line().await {
             Ok(Some(line)) => {
-                if let Some((cpu, gpu, ane)) = parse_line(&line) {
-                    let mut s = state.lock().unwrap();
-                    if let Some(v) = cpu {
-                        s.cpu_w = Some(v);
-                    }
-                    if let Some(v) = gpu {
-                        s.gpu_w = Some(v);
-                    }
-                    if let Some(v) = ane {
-                        s.ane_w = Some(v);
-                    }
+                let mut s = state.lock().unwrap();
+                if parse_line(&mut s, &line) {
                     s.updated_ms = chrono::Utc::now().timestamp_millis();
                     s.available = true;
                 }
@@ -157,33 +156,105 @@ async fn run_powermetrics(state: &Arc<Mutex<PowerState>>) -> anyhow::Result<()> 
     }
 }
 
-/// 解析 powermetrics 行 → (cpu_w, gpu_w, ane_w) 的 Some/None 增量
-fn parse_line(line: &str) -> Option<(Option<f64>, Option<f64>, Option<f64>)> {
-    let mW = |s: &str| -> Option<f64> {
-        // "CPU power: 1234 mW" / "GPU power: 56 mW" / "ANE power: 7 mW"
-        let idx = s.find(" mW")?;
-        let num_str = s[..idx].rsplit(|c: char| !c.is_ascii_digit() && c != '.' && c != '-').next()?;
-        num_str.parse::<f64>().ok().map(|v| v / 1000.0)
-    };
-    let mut cpu = None;
-    let mut gpu = None;
-    let mut ane = None;
-    // 实测 macOS 27 输出是 "CPU Power: 3233 mW"（大写 P）——大小写不敏感匹配
+/// 冒号后取第一个数（"X: 1234 MHz" / "X:   5.90%" / "X: 3233 mW"）
+fn num_after_colon(s: &str) -> Option<f64> {
+    let idx = s.find(':')?;
+    let rest = &s[idx + 1..];
+    let num_str: String = rest
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit() && *c != '-' && *c != '.')
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    num_str.parse::<f64>().ok()
+}
+
+/// 解析一行 powermetrics 输出，就地更新 state。返回是否有有效字段被写入。
+/// 实测 macOS 27 输出 "CPU Power: 3233 mW"（大写 P）——全部大小写不敏感。
+fn parse_line(s: &mut PowerState, line: &str) -> bool {
     let lower = line.to_ascii_lowercase();
+    // 新采样块开始 → 重置节流标志（"CPU Speed Limit" 只在降频时出现）
+    if lower.contains("sampled system activity") {
+        s.throttled = false;
+        return false;
+    }
     if lower.contains("cpu power:") {
-        cpu = mW(line);
-    } else if lower.contains("gpu power:") {
-        gpu = mW(line);
-    } else if lower.contains("ane power:") {
-        ane = mW(line);
-    } else if lower.contains("combined power") {
-        // "Combined Power (CPU + GPU + ANE): X mW" — 不用，自己加
-        return None;
-    } else {
-        return None;
+        if let Some(v) = num_after_colon(line) {
+            s.cpu_w = Some(v / 1000.0);
+            return true;
+        }
+        return false;
     }
-    if cpu.is_none() && gpu.is_none() && ane.is_none() {
-        return None;
+    if lower.contains("gpu power:") {
+        if let Some(v) = num_after_colon(line) {
+            s.gpu_w = Some(v / 1000.0);
+            return true;
+        }
+        return false;
     }
-    Some((cpu, gpu, ane))
+    if lower.contains("ane power:") {
+        if let Some(v) = num_after_colon(line) {
+            s.ane_w = Some(v / 1000.0);
+            return true;
+        }
+        return false;
+    }
+    if lower.contains("combined power") {
+        return false; // 不用聚合值，自己加
+    }
+    if lower.contains("e-cluster hw active frequency:") {
+        if let Some(v) = num_after_colon(line) {
+            s.freq_e_mhz = Some(v);
+            return true;
+        }
+        return false;
+    }
+    if lower.contains("p0-cluster hw active frequency:") || lower.contains("p1-cluster hw active frequency:") {
+        if let Some(v) = num_after_colon(line) {
+            s.freq_p_mhz = Some(s.freq_p_mhz.map_or(v, |old| old.max(v)));
+            return true;
+        }
+        return false;
+    }
+    if lower.contains("gpu hw active residency:") {
+        if let Some(v) = num_after_colon(line) {
+            s.gpu_util = Some(v);
+            return true;
+        }
+        return false;
+    }
+    if lower.contains("speed limit") {
+        s.throttled = true;
+        return true;
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_power_freq_residency_throttle() {
+        let mut s = PowerState::default();
+        assert!(parse_line(&mut s, "*** Sampled system activity (Mon Dec 28 2026) (1011ms elapsed) ***"));
+        assert!(parse_line(&mut s, "E-Cluster HW active frequency: 1806 MHz"));
+        assert_eq!(s.freq_e_mhz, Some(1806.0));
+        assert!(parse_line(&mut s, "P0-Cluster HW active frequency: 3453 MHz"));
+        assert!(parse_line(&mut s, "P1-Cluster HW active frequency: 3270 MHz"));
+        assert_eq!(s.freq_p_mhz, Some(3453.0));
+        assert!(parse_line(&mut s, "CPU Power: 999 mW"));
+        assert_eq!(s.cpu_w, Some(0.999));
+        assert!(parse_line(&mut s, "GPU Power: 71 mW"));
+        assert_eq!(s.gpu_w, Some(0.071));
+        assert!(parse_line(&mut s, "ANE Power: 0 mW"));
+        assert_eq!(s.ane_w, Some(0.0));
+        assert!(parse_line(&mut s, "GPU HW active residency:   5.90% (338 MHz: 5.7% ...)"));
+        assert_eq!(s.gpu_util, Some(5.9));
+        assert!(!s.throttled);
+        assert!(parse_line(&mut s, "CPU Speed Limit: 50% (actual: 45%)"));
+        assert!(s.throttled);
+        // 新采样块重置
+        parse_line(&mut s, "*** Sampled system activity ***");
+        assert!(!s.throttled);
+    }
 }

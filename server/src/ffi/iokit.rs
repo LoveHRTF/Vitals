@@ -42,6 +42,8 @@ extern "C" {
         options: u32,
     ) -> kern_return_t;
     pub fn IOObjectGetClass(obj: io_object_t, buf: *mut c_char, buf_size: u32) -> kern_return_t;
+    pub fn IORegistryEntryGetParentEntry(entry: io_object_t, plane: *const c_char, parent: *mut io_object_t) -> kern_return_t;
+    pub fn IORegistryEntryGetChildIterator(entry: io_object_t, plane: *const c_char, iter: *mut io_iterator_t) -> kern_return_t;
 
     // IOReport（Apple Silicon 传感器/风扇通道）
     pub fn IOReportCreateSubscription(

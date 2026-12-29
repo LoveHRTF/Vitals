@@ -21,6 +21,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v1/snapshot", get(snapshot))
         .route("/api/v1/device", get(device))
         .route("/api/v1/history", get(history))
+        .route("/api/v1/export", get(export))
         .route("/api/v1/annotations", get(list_annotations).post(add_annotation))
         .route("/api/v1/config", get(get_config).post(post_config))
         .route("/api/v1/collectors", get(collectors))
@@ -130,6 +131,78 @@ async fn history(
     }
 }
 
+/// 导出（R2.3 Feature #4）：?series=a,b&from&to&format=csv|json&filename=
+#[derive(Deserialize)]
+struct ExportQuery {
+    series: String,
+    from: i64,
+    to: i64,
+    #[serde(default)]
+    format: Option<String>, // csv（默认）| json
+    #[serde(default)]
+    step: Option<String>,
+    #[serde(default)]
+    filename: Option<String>,
+    token: Option<String>,
+}
+
+async fn export(
+    State(state): State<Arc<AppState>>,
+    axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Query(q): Query<ExportQuery>,
+) -> Response {
+    if !addr.ip().is_loopback() && !token_ok(&state, &headers, q.token.as_deref()) {
+        return (StatusCode::UNAUTHORIZED, "token required").into_response();
+    }
+    let series: Vec<String> = q.series.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    if series.is_empty() {
+        return (StatusCode::BAD_REQUEST, "series required").into_response();
+    }
+    let step = q.step.as_deref().and_then(|s| if s == "auto" { None } else { s.parse::<u32>().ok() });
+    let (step_s, data) = match state.db.query_history(&series, q.from, q.to, step) {
+        Ok(v) => v,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    };
+    let fmt = q.format.as_deref().unwrap_or("csv");
+    let filename = q.filename.unwrap_or_else(|| format!("vitals-export.{}", fmt));
+    let (ctype, body): (&str, String) = if fmt == "json" {
+        ("application/json", serde_json::to_string_pretty(&serde_json::json!({ "step_s": step_s, "series": data })).unwrap_or_default())
+    } else {
+        // CSV：ts 列 + 每序列一列（按序列名排序，时间轴取并集首序列）
+        let mut names: Vec<&String> = data.keys().collect();
+        names.sort();
+        let mut csv = String::from("ts");
+        for n in &names {
+            csv.push(',');
+            csv.push_str(n);
+        }
+        csv.push('\n');
+        // 以最长序列为时间轴
+        let longest = names.iter().map(|n| data.get(*n).map_or(0, |v| v.len())).max().unwrap_or(0);
+        for i in 0..longest {
+            csv.push_str(&format!("{}", q.from + (i as i64) * step_s as i64));
+            for n in &names {
+                csv.push(',');
+                if let Some(v) = data.get(*n).and_then(|v| v.get(i)) {
+                    if v.1.is_finite() {
+                        csv.push_str(&format!("{}", v.1));
+                    }
+                }
+            }
+            csv.push('\n');
+        }
+        ("text/csv", csv)
+    };
+    let mut res = Response::new(axum::body::Body::from(body));
+    res.headers_mut().insert(axum::http::header::CONTENT_TYPE, ctype.parse().unwrap());
+    res.headers_mut().insert(
+        axum::http::header::CONTENT_DISPOSITION,
+        format!("attachment; filename=\"{}\"", filename).parse().unwrap(),
+    );
+    res.into_response()
+}
+
 async fn list_annotations(
     State(state): State<Arc<AppState>>,
     axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
@@ -191,6 +264,11 @@ struct ConfigPatch {
     thresholds: Option<Thresholds>,
     token: Option<String>,
     autostart: Option<bool>,
+    hidden_cards: Option<Vec<String>>,
+    card_order: Option<Vec<String>>,
+    notify: Option<crate::config::NotifyChannels>,
+    alert_silence_until: Option<i64>,
+    custom_series: Option<Vec<String>>,
 }
 
 /// config 富化响应（get/post 共用）：About 页 "服务与访问" 卡数据（DESIGN §5）
@@ -214,6 +292,11 @@ fn config_response(state: &Arc<AppState>) -> axum::response::Response {
         "running": true,
         "started_ms": state.started_ms,
         "build": crate::BUILD_ID,
+        "hidden_cards": cfg.hidden_cards,
+        "card_order": cfg.card_order,
+        "notify": cfg.notify,
+        "alert_silence_until": cfg.alert_silence_until,
+        "custom_series": cfg.custom_series,
     });
     axum::Json(body).into_response()
 }
@@ -259,6 +342,23 @@ async fn post_config(
             if !tk.is_empty() {
                 cfg.token = tk;
             }
+        }
+        if let Some(hc) = patch.hidden_cards {
+            cfg.hidden_cards = hc;
+        }
+        if let Some(co) = patch.card_order {
+            cfg.card_order = co;
+        }
+        if let Some(n) = patch.notify {
+            cfg.notify = n.clone();
+            state.alerts.set_notify(n);
+        }
+        if let Some(su) = patch.alert_silence_until {
+            cfg.alert_silence_until = su;
+            state.alerts.set_silence(su);
+        }
+        if let Some(cs) = patch.custom_series {
+            cfg.custom_series = cs;
         }
         if let Err(e) = cfg.save() {
             return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();

@@ -58,7 +58,7 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
     let ring = Arc::new(Ring::new());
     let (tx, _) = broadcast::channel::<Frame>(64);
     let (alerts_tx, _) = broadcast::channel::<AlertEvent>(32);
-    let alerts = Arc::new(Alerts::new(db.clone(), alerts_tx.clone(), config.thresholds.clone()));
+    let alerts = Arc::new(Alerts::new(db.clone(), alerts_tx.clone(), config.thresholds.clone(), config.notify.clone(), config.alert_silence_until));
     let power_mgr = PowerManager::new();
     let power_wake = power_mgr.wake.clone();
     let power = power_mgr.spawn();
@@ -81,6 +81,19 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
         last_snapshot: Mutex::new(Snapshot::default()),
         hub_url: Mutex::new(opts.hub_url.clone()),
     });
+
+    // 重启自动注释（ROADMAP 功能 #10）：uptime < 1h → 写一条 kind=service 注释
+    if device.uptime_s > 0 && device.uptime_s < 3600 {
+        let mins = device.uptime_s / 60;
+        let _ = db.add_annotation(
+            chrono::Utc::now().timestamp(),
+            &format!("系统重启（uptime {} 分钟）", mins),
+            &["reboot".to_string(), "service".to_string()],
+            None,
+            None,
+            "service",
+        );
+    }
 
     // ---- tick loop：1Hz 采集 → ring/db/broadcast/alerts ----
     {
@@ -116,6 +129,11 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
                     temps: parts.temps.clone(),
                     selfmon: parts.selfmon.clone(),
                     collectors: parts.collectors.clone(),
+                    thermal: parts.thermal.clone(),
+                    ssds: parts.ssds.clone(),
+                    processes: parts.processes.clone(),
+                    wifi: parts.wifi.clone(),
+                    tcp_established: parts.tcp,
                     history: None,
                 };
                 let frame = Frame::from_snapshot(&snap);

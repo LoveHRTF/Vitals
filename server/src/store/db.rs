@@ -19,6 +19,14 @@ CREATE TABLE IF NOT EXISTS samples_1s (
   disk_r_mbs REAL, disk_w_mbs REAL, net_rx_mbs REAL, net_tx_mbs REAL,
   batt_pct REAL, batt_charging INTEGER, fan_rpm REAL,
   self_cpu REAL, self_rss REAL,
+  cpu_load1 REAL, cpu_load5 REAL, cpu_load15 REAL,
+  cpu_freq_p REAL, cpu_freq_e REAL, cpu_throttled INTEGER,
+  proc_count INTEGER, thread_count INTEGER,
+  mem_app_gb REAL, mem_cache_gb REAL, mem_purgeable_gb REAL,
+  mem_pagein_ps REAL, mem_pageout_ps REAL,
+  thermal INTEGER, ssd_temp_c REAL, ssd_pct_used REAL,
+  batt_health_pct REAL, batt_rate_w REAL,
+  mem_wired_gb REAL, disk_d0_r_mbs REAL, disk_d0_w_mbs REAL, disk_d1_r_mbs REAL, disk_d1_w_mbs REAL,
   per_core BLOB, temps BLOB
 );
 CREATE TABLE IF NOT EXISTS samples_1m (
@@ -30,6 +38,14 @@ CREATE TABLE IF NOT EXISTS samples_1m (
   disk_r_mbs REAL, disk_w_mbs REAL, net_rx_mbs REAL, net_tx_mbs REAL,
   batt_pct REAL, batt_charging INTEGER, fan_rpm REAL,
   self_cpu REAL, self_rss REAL,
+  cpu_load1 REAL, cpu_load5 REAL, cpu_load15 REAL,
+  cpu_freq_p REAL, cpu_freq_e REAL, cpu_throttled INTEGER,
+  proc_count INTEGER, thread_count INTEGER,
+  mem_app_gb REAL, mem_cache_gb REAL, mem_purgeable_gb REAL,
+  mem_pagein_ps REAL, mem_pageout_ps REAL,
+  thermal INTEGER, ssd_temp_c REAL, ssd_pct_used REAL,
+  batt_health_pct REAL, batt_rate_w REAL,
+  mem_wired_gb REAL, disk_d0_r_mbs REAL, disk_d0_w_mbs REAL, disk_d1_r_mbs REAL, disk_d1_w_mbs REAL,
   per_core BLOB, temps BLOB
 );
 CREATE TABLE IF NOT EXISTS samples_5m (
@@ -41,6 +57,14 @@ CREATE TABLE IF NOT EXISTS samples_5m (
   disk_r_mbs REAL, disk_w_mbs REAL, net_rx_mbs REAL, net_tx_mbs REAL,
   batt_pct REAL, batt_charging INTEGER, fan_rpm REAL,
   self_cpu REAL, self_rss REAL,
+  cpu_load1 REAL, cpu_load5 REAL, cpu_load15 REAL,
+  cpu_freq_p REAL, cpu_freq_e REAL, cpu_throttled INTEGER,
+  proc_count INTEGER, thread_count INTEGER,
+  mem_app_gb REAL, mem_cache_gb REAL, mem_purgeable_gb REAL,
+  mem_pagein_ps REAL, mem_pageout_ps REAL,
+  thermal INTEGER, ssd_temp_c REAL, ssd_pct_used REAL,
+  batt_health_pct REAL, batt_rate_w REAL,
+  mem_wired_gb REAL, disk_d0_r_mbs REAL, disk_d0_w_mbs REAL, disk_d1_r_mbs REAL, disk_d1_w_mbs REAL,
   per_core BLOB, temps BLOB
 );
 CREATE TABLE IF NOT EXISTS annotations (
@@ -62,6 +86,80 @@ CREATE TABLE IF NOT EXISTS hub_samples (
 );
 ";
 
+/// R2 新增列 → 已存在的旧库走 ALTER（CREATE TABLE IF NOT EXISTS 不会补列）。
+/// "duplicate column" 错误忽略（幂等）。
+const MIGRATIONS: &[&str] = &[
+    "ALTER TABLE samples_1s ADD COLUMN cpu_load1 REAL",
+    "ALTER TABLE samples_1s ADD COLUMN cpu_load5 REAL",
+    "ALTER TABLE samples_1s ADD COLUMN cpu_load15 REAL",
+    "ALTER TABLE samples_1s ADD COLUMN cpu_freq_p REAL",
+    "ALTER TABLE samples_1s ADD COLUMN cpu_freq_e REAL",
+    "ALTER TABLE samples_1s ADD COLUMN cpu_throttled INTEGER",
+    "ALTER TABLE samples_1s ADD COLUMN proc_count INTEGER",
+    "ALTER TABLE samples_1s ADD COLUMN thread_count INTEGER",
+    "ALTER TABLE samples_1s ADD COLUMN mem_app_gb REAL",
+    "ALTER TABLE samples_1s ADD COLUMN mem_cache_gb REAL",
+    "ALTER TABLE samples_1s ADD COLUMN mem_purgeable_gb REAL",
+    "ALTER TABLE samples_1s ADD COLUMN mem_pagein_ps REAL",
+    "ALTER TABLE samples_1s ADD COLUMN mem_pageout_ps REAL",
+    "ALTER TABLE samples_1s ADD COLUMN thermal INTEGER",
+    "ALTER TABLE samples_1s ADD COLUMN ssd_temp_c REAL",
+    "ALTER TABLE samples_1s ADD COLUMN ssd_pct_used REAL",
+    "ALTER TABLE samples_1s ADD COLUMN batt_health_pct REAL",
+    "ALTER TABLE samples_1s ADD COLUMN batt_rate_w REAL",
+    "ALTER TABLE samples_1m ADD COLUMN cpu_load1 REAL",
+    "ALTER TABLE samples_1m ADD COLUMN cpu_load5 REAL",
+    "ALTER TABLE samples_1m ADD COLUMN cpu_load15 REAL",
+    "ALTER TABLE samples_1m ADD COLUMN cpu_freq_p REAL",
+    "ALTER TABLE samples_1m ADD COLUMN cpu_freq_e REAL",
+    "ALTER TABLE samples_1m ADD COLUMN cpu_throttled INTEGER",
+    "ALTER TABLE samples_1m ADD COLUMN proc_count INTEGER",
+    "ALTER TABLE samples_1m ADD COLUMN thread_count INTEGER",
+    "ALTER TABLE samples_1m ADD COLUMN mem_app_gb REAL",
+    "ALTER TABLE samples_1m ADD COLUMN mem_cache_gb REAL",
+    "ALTER TABLE samples_1m ADD COLUMN mem_purgeable_gb REAL",
+    "ALTER TABLE samples_1m ADD COLUMN mem_pagein_ps REAL",
+    "ALTER TABLE samples_1m ADD COLUMN mem_pageout_ps REAL",
+    "ALTER TABLE samples_1m ADD COLUMN thermal INTEGER",
+    "ALTER TABLE samples_1m ADD COLUMN ssd_temp_c REAL",
+    "ALTER TABLE samples_1m ADD COLUMN ssd_pct_used REAL",
+    "ALTER TABLE samples_1m ADD COLUMN batt_health_pct REAL",
+    "ALTER TABLE samples_1m ADD COLUMN batt_rate_w REAL",
+    "ALTER TABLE samples_5m ADD COLUMN cpu_load1 REAL",
+    "ALTER TABLE samples_5m ADD COLUMN cpu_load5 REAL",
+    "ALTER TABLE samples_5m ADD COLUMN cpu_load15 REAL",
+    "ALTER TABLE samples_5m ADD COLUMN cpu_freq_p REAL",
+    "ALTER TABLE samples_5m ADD COLUMN cpu_freq_e REAL",
+    "ALTER TABLE samples_5m ADD COLUMN cpu_throttled INTEGER",
+    "ALTER TABLE samples_5m ADD COLUMN proc_count INTEGER",
+    "ALTER TABLE samples_5m ADD COLUMN thread_count INTEGER",
+    "ALTER TABLE samples_5m ADD COLUMN mem_app_gb REAL",
+    "ALTER TABLE samples_5m ADD COLUMN mem_cache_gb REAL",
+    "ALTER TABLE samples_5m ADD COLUMN mem_purgeable_gb REAL",
+    "ALTER TABLE samples_5m ADD COLUMN mem_pagein_ps REAL",
+    "ALTER TABLE samples_5m ADD COLUMN mem_pageout_ps REAL",
+    "ALTER TABLE samples_5m ADD COLUMN thermal INTEGER",
+    "ALTER TABLE samples_5m ADD COLUMN ssd_temp_c REAL",
+    "ALTER TABLE samples_5m ADD COLUMN ssd_pct_used REAL",
+    "ALTER TABLE samples_5m ADD COLUMN batt_health_pct REAL",
+    "ALTER TABLE samples_5m ADD COLUMN batt_rate_w REAL",
+    "ALTER TABLE samples_1s ADD COLUMN mem_wired_gb REAL",
+    "ALTER TABLE samples_1s ADD COLUMN disk_d0_r_mbs REAL",
+    "ALTER TABLE samples_1s ADD COLUMN disk_d0_w_mbs REAL",
+    "ALTER TABLE samples_1s ADD COLUMN disk_d1_r_mbs REAL",
+    "ALTER TABLE samples_1s ADD COLUMN disk_d1_w_mbs REAL",
+    "ALTER TABLE samples_1m ADD COLUMN mem_wired_gb REAL",
+    "ALTER TABLE samples_1m ADD COLUMN disk_d0_r_mbs REAL",
+    "ALTER TABLE samples_1m ADD COLUMN disk_d0_w_mbs REAL",
+    "ALTER TABLE samples_1m ADD COLUMN disk_d1_r_mbs REAL",
+    "ALTER TABLE samples_1m ADD COLUMN disk_d1_w_mbs REAL",
+    "ALTER TABLE samples_5m ADD COLUMN mem_wired_gb REAL",
+    "ALTER TABLE samples_5m ADD COLUMN disk_d0_r_mbs REAL",
+    "ALTER TABLE samples_5m ADD COLUMN disk_d0_w_mbs REAL",
+    "ALTER TABLE samples_5m ADD COLUMN disk_d1_r_mbs REAL",
+    "ALTER TABLE samples_5m ADD COLUMN disk_d1_w_mbs REAL",
+];
+
 const SAMPLE_COLS: &[&str] = &[
     "cpu_util", "cpu_p_res", "cpu_e_res", "cpu_temp", "package_w",
     "gpu_util", "gpu_power", "gpu_temp",
@@ -70,6 +168,14 @@ const SAMPLE_COLS: &[&str] = &[
     "disk_r_mbs", "disk_w_mbs", "net_rx_mbs", "net_tx_mbs",
     "batt_pct", "batt_charging", "fan_rpm",
     "self_cpu", "self_rss",
+    "cpu_load1", "cpu_load5", "cpu_load15",
+    "cpu_freq_p", "cpu_freq_e", "cpu_throttled",
+    "proc_count", "thread_count",
+    "mem_app_gb", "mem_cache_gb", "mem_purgeable_gb",
+    "mem_pagein_ps", "mem_pageout_ps",
+    "thermal", "ssd_temp_c", "ssd_pct_used",
+    "batt_health_pct", "batt_rate_w",
+    "mem_wired_gb", "disk_d0_r_mbs", "disk_d0_w_mbs", "disk_d1_r_mbs", "disk_d1_w_mbs",
 ];
 
 /// series 名 → 列名
@@ -98,6 +204,29 @@ fn col_for(series: &str) -> Option<&'static str> {
         "fan.rpm" => "fan_rpm",
         "self.cpu_pct" => "self_cpu",
         "self.rss_mb" => "self_rss",
+        "cpu.load1" => "cpu_load1",
+        "cpu.load5" => "cpu_load5",
+        "cpu.load15" => "cpu_load15",
+        "cpu.freq_p_mhz" => "cpu_freq_p",
+        "cpu.freq_e_mhz" => "cpu_freq_e",
+        "cpu.throttled" => "cpu_throttled",
+        "cpu.proc_count" => "proc_count",
+        "cpu.thread_count" => "thread_count",
+        "mem.app_gb" => "mem_app_gb",
+        "mem.cache_gb" => "mem_cache_gb",
+        "mem.purgeable_gb" => "mem_purgeable_gb",
+        "mem.pagein_ps" => "mem_pagein_ps",
+        "mem.pageout_ps" => "mem_pageout_ps",
+        "thermal" => "thermal",
+        "ssd.temp_c" => "ssd_temp_c",
+        "ssd.pct_used" => "ssd_pct_used",
+        "batt.health_pct" => "batt_health_pct",
+        "batt.rate_w" => "batt_rate_w",
+        "mem.wired_gb" => "mem_wired_gb",
+        "disk.d0_read_mbs" => "disk_d0_r_mbs",
+        "disk.d0_write_mbs" => "disk_d0_w_mbs",
+        "disk.d1_read_mbs" => "disk_d1_r_mbs",
+        "disk.d1_write_mbs" => "disk_d1_w_mbs",
         _ => return None,
     })
 }
@@ -111,6 +240,10 @@ impl Db {
         let conn = Connection::open(path)?;
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
         conn.execute_batch(SCHEMA)?;
+        // 旧库补列（新库列已存在 → duplicate column 错误忽略）
+        for m in MIGRATIONS {
+            let _ = conn.execute(m, []);
+        }
         Ok(Self { conn: Mutex::new(conn) })
     }
 
@@ -125,14 +258,29 @@ impl Db {
         };
         let charging = f.battery.as_ref().map(|b| b.charging as i32).unwrap_or(-1);
         let fan_rpm = f.fans.first().map(|x| x.rpm as f64);
+        let thermal = match f.thermal.as_str() {
+            "fair" => 1,
+            "serious" => 2,
+            "critical" => 3,
+            _ => 0,
+        };
+        let ssd_temp = f.ssds.iter().filter_map(|s| s.temp_c).fold(None, |acc: Option<f64>, v| Some(acc.map_or(v, |a: f64| a.max(v))));
+        let ssd_used = f.ssds.iter().filter_map(|s| s.pct_used).fold(None, |acc: Option<f64>, v| Some(acc.map_or(v, |a: f64| a.max(v))));
         let nan = f64::NAN;
         conn.execute(
             "INSERT OR REPLACE INTO samples_1s (ts, cpu_util, cpu_p_res, cpu_e_res, cpu_temp, package_w,
              gpu_util, gpu_power, gpu_temp, ane_util, ane_power,
              mem_used_gb, mem_pressure, swap_gb, compressed_gb,
              disk_r_mbs, disk_w_mbs, net_rx_mbs, net_tx_mbs,
-             batt_pct, batt_charging, fan_rpm, self_cpu, self_rss, per_core, temps)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
+             batt_pct, batt_charging, fan_rpm, self_cpu, self_rss,
+             cpu_load1, cpu_load5, cpu_load15, cpu_freq_p, cpu_freq_e, cpu_throttled,
+             proc_count, thread_count, mem_app_gb, mem_cache_gb, mem_purgeable_gb,
+             mem_pagein_ps, mem_pageout_ps, thermal, ssd_temp_c, ssd_pct_used,
+             batt_health_pct, batt_rate_w, mem_wired_gb,
+             disk_d0_r_mbs, disk_d0_w_mbs, disk_d1_r_mbs, disk_d1_w_mbs, per_core, temps)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24,
+                     ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45,
+                     ?46, ?47, ?48, ?49)",
             params![
                 ts_s,
                 f.cpu.util, f.cpu.p_residency, f.cpu.e_residency,
@@ -147,6 +295,19 @@ impl Db {
                 charging,
                 fan_rpm.unwrap_or(nan),
                 f.selfmon.cpu_pct, f.selfmon.rss_mb,
+                f.cpu.load[0], f.cpu.load[1], f.cpu.load[2],
+                f.cpu.freq_p_mhz.unwrap_or(nan), f.cpu.freq_e_mhz.unwrap_or(nan), f.cpu.throttled as i32,
+                f.cpu.proc_count as i64, f.cpu.thread_count as i64,
+                f.mem.app_gb, f.mem.cache_gb, f.mem.purgeable_gb,
+                f.mem.pagein_ps, f.mem.pageout_ps,
+                thermal, ssd_temp.unwrap_or(nan), ssd_used.unwrap_or(nan),
+                f.battery.as_ref().and_then(|b| b.health_pct).unwrap_or(nan),
+                f.battery.as_ref().and_then(|b| b.rate_w).unwrap_or(nan),
+                f.mem.wired_gb,
+                f.disk.devices.get(0).map(|d| d.read_mbs).unwrap_or(nan),
+                f.disk.devices.get(0).map(|d| d.write_mbs).unwrap_or(nan),
+                f.disk.devices.get(1).map(|d| d.read_mbs).unwrap_or(nan),
+                f.disk.devices.get(1).map(|d| d.write_mbs).unwrap_or(nan),
                 per_core, temps,
             ],
         )?;

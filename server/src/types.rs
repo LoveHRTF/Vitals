@@ -26,6 +26,18 @@ pub struct DeviceInfo {
     pub display_w: u32,
     #[serde(default)]
     pub display_h: u32,
+    /// 主显刷新率 Hz（CGDisplayModeGetRefreshRate；R2.3 标杆）
+    #[serde(default)]
+    pub refresh_hz: Option<f64>,
+    /// FileVault："On"/"Off"/""（fdesetup status；R2.3 标杆）
+    #[serde(default)]
+    pub filevault: String,
+    /// Time Machine 最近备份路径（tmutil latestbackup；需 Full Disk Access，失败 → None）
+    #[serde(default)]
+    pub tm_latest: Option<String>,
+    /// USB 设备名列表（system_profiler SPUSBDataType；R2.3 标杆）
+    #[serde(default)]
+    pub usb_devices: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default)]
@@ -43,6 +55,22 @@ pub struct CpuMetrics {
     pub e_residency: f64,
     pub package_w: Option<f64>,
     pub temp_c: Option<f64>,
+    /// 负载平均 1/5/15（getloadavg）
+    #[serde(default)]
+    pub load: [f64; 3],
+    /// P/E 集群当前频率 MHz（powermetrics cpu_power，sudo；无 sudo → None）
+    #[serde(default)]
+    pub freq_p_mhz: Option<f64>,
+    #[serde(default)]
+    pub freq_e_mhz: Option<f64>,
+    /// powermetrics "CPU Speed Limit" 标志 → 降频中
+    #[serde(default)]
+    pub throttled: bool,
+    /// 进程 / 线程总数（proc_listpids）
+    #[serde(default)]
+    pub proc_count: u32,
+    #[serde(default)]
+    pub thread_count: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -67,10 +95,37 @@ pub struct MemMetrics {
     pub swap_gb: f64,
     pub compressed_gb: f64,
     pub wired_gb: f64,
+    /// app（anonymous - compressed 近似）/ file cache / purgeable 分解（vm_stat）
+    #[serde(default)]
+    pub app_gb: f64,
+    #[serde(default)]
+    pub cache_gb: f64,
+    #[serde(default)]
+    pub purgeable_gb: f64,
+    /// page-in / page-out 速率（页/秒，vm_statistics64 差分）
+    #[serde(default)]
+    pub pagein_ps: f64,
+    #[serde(default)]
+    pub pageout_ps: f64,
+    /// DRAM 读/写带宽 GB/s（powermetrics bandwidth sampler，sudo；无 → None）
+    #[serde(default)]
+    pub bw_read_gbs: Option<f64>,
+    #[serde(default)]
+    pub bw_write_gbs: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct DiskMetrics {
+    pub read_mbs: f64,
+    pub write_mbs: f64,
+    /// 逐盘分解（IOBlockStorageDriver per-service，按 BSD name）
+    #[serde(default)]
+    pub devices: Vec<DiskDevIo>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct DiskDevIo {
+    pub name: String,
     pub read_mbs: f64,
     pub write_mbs: f64,
 }
@@ -79,6 +134,15 @@ pub struct DiskMetrics {
 pub struct IfaceMetrics {
     pub rx_mbs: f64,
     pub tx_mbs: f64,
+    /// errors / drops 每秒（if_data ierrors/oerrors/drops 差分）
+    #[serde(default)]
+    pub rx_err_ps: f64,
+    #[serde(default)]
+    pub tx_err_ps: f64,
+    #[serde(default)]
+    pub rx_drop_ps: f64,
+    #[serde(default)]
+    pub tx_drop_ps: f64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -88,6 +152,53 @@ pub struct BattMetrics {
     pub cycle_count: Option<u32>,
     pub temperature_c: Option<f64>,
     pub present: bool,
+    /// 健康度 %（AppleRawMaxCapacity / DesignCapacity）
+    #[serde(default)]
+    pub health_pct: Option<f64>,
+    /// 充放电速率 W（IOPS Amperage × Voltage；放电为正、充电为负按 charging 定号）
+    #[serde(default)]
+    pub rate_w: Option<f64>,
+    /// 预计剩余时间（分钟，TimeToEmpty/TimeToFull）
+    #[serde(default)]
+    pub time_min: Option<i64>,
+}
+
+/// 每块 SSD 温度与健康（smartctl -j nvme_smart_health_information_log，60s 慢 tick）
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct SsdInfo {
+    pub bsd: String,
+    pub model: String,
+    pub serial: String,
+    pub fw: String,
+    pub temp_c: Option<f64>,
+    pub pct_used: Option<f64>,
+    pub available_spare: Option<f64>,
+    pub poh: Option<f64>,
+    pub tb_read: Option<f64>,
+    pub tb_written: Option<f64>,
+    pub media_errors: Option<f64>,
+    pub critical_warning: Option<f64>,
+    pub overall: String,
+}
+
+/// 进程 Top 表行（proc_listpids + proc_pid_rusage，2s 节流）
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct ProcessInfo {
+    pub pid: i32,
+    pub name: String,
+    pub cpu_pct: f64,
+    pub mem_mb: f64,
+    pub disk_read_mbs: f64,
+    pub disk_write_mbs: f64,
+}
+
+/// Wi-Fi 链路（CoreWLAN / CNCopyCurrentNetworkInfo）
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct WifiInfo {
+    pub ssid: String,
+    pub rssi: Option<f64>,
+    pub tx_rate_mbps: Option<f64>,
+    pub channel: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -139,6 +250,21 @@ pub struct Snapshot {
     pub temps: Vec<TempSensor>,
     pub selfmon: SelfMetrics,
     pub collectors: Vec<CollectorDiag>,
+    /// 热状态 nominal/fair/serious/critical（NSProcessInfo.thermalState）
+    #[serde(default)]
+    pub thermal: String,
+    /// 每块 SSD 温度+健康（smartctl，60s 慢 tick）
+    #[serde(default)]
+    pub ssds: Vec<SsdInfo>,
+    /// 进程 Top（CPU/内存/磁盘 IO）
+    #[serde(default)]
+    pub processes: Vec<ProcessInfo>,
+    /// Wi-Fi 链路（无 Wi-Fi / 有线 → None）
+    #[serde(default)]
+    pub wifi: Option<WifiInfo>,
+    /// TCP ESTABLISHED 连接数（netstat，10s 慢 tick；R2.3 标杆）
+    #[serde(default)]
+    pub tcp_established: u32,
     /// 5min @1Hz ring buffer 序列，驱动 sparkline
     pub history: Option<HistoryBlock>,
 }
@@ -166,6 +292,14 @@ pub struct Frame {
     pub fans: Vec<FanMetrics>,
     pub temps: Vec<TempSensor>,
     pub selfmon: SelfMetrics,
+    #[serde(default)]
+    pub thermal: String,
+    #[serde(default)]
+    pub ssds: Vec<SsdInfo>,
+    #[serde(default)]
+    pub processes: Vec<ProcessInfo>,
+    #[serde(default)]
+    pub wifi: Option<WifiInfo>,
 }
 
 impl Frame {
@@ -183,6 +317,10 @@ impl Frame {
             fans: s.fans.clone(),
             temps: s.temps.clone(),
             selfmon: s.selfmon.clone(),
+            thermal: s.thermal.clone(),
+            ssds: s.ssds.clone(),
+            processes: s.processes.clone(),
+            wifi: s.wifi.clone(),
         }
     }
 }

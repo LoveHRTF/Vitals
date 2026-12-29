@@ -19,6 +19,8 @@ pub struct MemCollector {
     #[allow(dead_code)]
     mp_source: Option<MemoryPressureSource>,
     saw_event: bool,
+    prev_pageins: u64,
+    prev_pageouts: u64,
 }
 
 impl MemCollector {
@@ -27,10 +29,10 @@ impl MemCollector {
         let page = page_size();
         let level = Arc::new(AtomicU64::new(0));
         let mp_source = MemoryPressureSource::new(level.clone());
-        Self { memsize, page, level, mp_source, saw_event: false }
+        Self { memsize, page, level, mp_source, saw_event: false, prev_pageins: 0, prev_pageouts: 0 }
     }
 
-    pub fn sample(&mut self) -> MemMetrics {
+    pub fn sample(&mut self, dt: f64) -> MemMetrics {
         unsafe {
             let mut vm = std::mem::MaybeUninit::<VmStatistics64>::uninit();
             let mut count = (std::mem::size_of::<VmStatistics64>() / 4) as u32;
@@ -51,6 +53,13 @@ impl MemCollector {
                     swap_gb: 0.0,
                     compressed_gb: 0.0,
                     wired_gb: 0.0,
+                    app_gb: 0.0,
+                    cache_gb: 0.0,
+                    purgeable_gb: 0.0,
+                    pagein_ps: 0.0,
+                    pageout_ps: 0.0,
+                    bw_read_gbs: None,
+                    bw_write_gbs: None,
                 };
             }
             let vm = vm.assume_init();
@@ -92,7 +101,37 @@ impl MemCollector {
                 "normal"
             };
 
-            MemMetrics { used_gb, total_gb, pressure: pressure.into(), swap_gb, compressed_gb, wired_gb }
+            // App/Cached/Purgeable（R2.1 #2 分解条）：内部页≈App Memory（Activity Monitor 口径），
+            // external=文件缓存，purgeable=可清除
+            let app_gb = vm.internal_page_count as f64 * page / GIB;
+            let cache_gb = vm.external_page_count as f64 * page / GIB;
+            let purgeable_gb = vm.purgeable_count as f64 * page / GIB;
+
+            // 换页速率（R2.2）：pageins/pageouts 累计值差分
+            let (pagein_ps, pageout_ps) = if dt > 0.0 && self.prev_pageins > 0 {
+                ((vm.pageins.wrapping_sub(self.prev_pageins)) as f64 / dt, (vm.pageouts.wrapping_sub(self.prev_pageouts)) as f64 / dt)
+            } else {
+                (0.0, 0.0)
+            };
+            self.prev_pageins = vm.pageins;
+            self.prev_pageouts = vm.pageouts;
+
+            MemMetrics {
+                used_gb,
+                total_gb,
+                pressure: pressure.into(),
+                swap_gb,
+                compressed_gb,
+                wired_gb,
+                app_gb,
+                cache_gb,
+                purgeable_gb,
+                pagein_ps,
+                pageout_ps,
+                // 内存带宽：macOS 27 powermetrics 无 bandwidth sampler（实测 unrecognized），IOReport 值 API 已死 → None
+                bw_read_gbs: None,
+                bw_write_gbs: None,
+            }
         }
     }
 }

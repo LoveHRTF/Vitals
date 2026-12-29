@@ -18,6 +18,19 @@ impl Default for Thresholds {
     }
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct NotifyChannels {
+    /// 通用 webhook（POST JSON {title, message, level}）
+    #[serde(default)]
+    pub webhook: String,
+    /// Bark App（https://api.day.app/<key>/<title>/<body>）
+    #[serde(default)]
+    pub bark: String,
+    /// ntfy.sh topic（POST https://ntfy.sh/<topic>）
+    #[serde(default)]
+    pub ntfy: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Config {
     pub port: u16,
@@ -27,6 +40,21 @@ pub struct Config {
     pub thresholds: Thresholds,
     ///  informational：LaunchAgent 是否已装（真正状态看 launchctl）
     pub autostart: bool,
+    /// 隐藏的主界面卡片（R2.1 Feature #2）
+    #[serde(default)]
+    pub hidden_cards: Vec<String>,
+    /// 卡片顺序（缺省按内置顺序；名字集合与 hidden_cards 同域）
+    #[serde(default)]
+    pub card_order: Vec<String>,
+    /// 告警通知渠道（R2.3 Feature #6）
+    #[serde(default)]
+    pub notify: NotifyChannels,
+    /// 告警静默截止 epoch 秒（0=不静默；R2.3 追加 C）
+    #[serde(default)]
+    pub alert_silence_until: i64,
+    /// 自定义序列卡（R2.3 元功能：series picker，值如 "cpu.load1"）
+    #[serde(default)]
+    pub custom_series: Vec<String>,
 }
 
 impl Default for Config {
@@ -38,6 +66,11 @@ impl Default for Config {
             powermetrics_enabled: true,
             thresholds: Thresholds::default(),
             autostart: false,
+            hidden_cards: Vec::new(),
+            card_order: Vec::new(),
+            notify: NotifyChannels::default(),
+            alert_silence_until: 0,
+            custom_series: Vec::new(),
         }
     }
 }

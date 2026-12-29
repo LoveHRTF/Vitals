@@ -7,9 +7,13 @@ pub mod disk;
 pub mod mem;
 pub mod net;
 pub mod power;
+pub mod proc;
 pub mod selfmon;
 pub mod smc;
+pub mod ssd;
 pub mod temp;
+pub mod thermal;
+pub mod wifi;
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -23,9 +27,25 @@ pub use disk::DiskCollector;
 pub use mem::MemCollector;
 pub use net::NetCollector;
 pub use power::{PowerManager, PowerState};
+pub use proc::ProcCollector;
 pub use selfmon::SelfMon;
 pub use smc::SmcCollector;
+pub use ssd::SsdCollector;
 pub use temp::TempCollector;
+pub use thermal::thermal_state;
+pub use wifi::WifiCollector;
+
+/// 负载平均 1/5/15（getloadavg，libc）
+fn load_avg() -> [f64; 3] {
+    unsafe {
+        let mut l = [0.0f64; 3];
+        if libc::getloadavg(l.as_mut_ptr(), 3) == 3 {
+            l
+        } else {
+            [0.0; 3]
+        }
+    }
+}
 
 /// 一次 tick 的全部采集结果
 #[derive(Debug, Default)]
@@ -41,6 +61,13 @@ pub struct SampledParts {
     pub temps: Vec<TempSensor>,
     pub selfmon: SelfMetrics,
     pub collectors: Vec<CollectorDiag>,
+    pub thermal: String,
+    pub ssds: Vec<SsdInfo>,
+    pub processes: Vec<ProcessInfo>,
+    pub wifi: Option<WifiInfo>,
+    pub proc_count: u32,
+    pub thread_count: u32,
+    pub tcp: u32,
 }
 
 pub struct CollectorSet {
@@ -52,6 +79,9 @@ pub struct CollectorSet {
     pub batt: BattCollector,
     pub smc: SmcCollector,
     pub selfmon: SelfMon,
+    pub proc: ProcCollector,
+    pub ssd: SsdCollector,
+    pub wifi: WifiCollector,
     pub device: DeviceInfo,
 }
 
@@ -66,6 +96,9 @@ impl CollectorSet {
             batt: BattCollector::new(),
             smc: SmcCollector::new(),
             selfmon: SelfMon::new(),
+            proc: ProcCollector::new(),
+            ssd: SsdCollector::new(),
+            wifi: WifiCollector::new(),
             device: device_info(),
         }
     }
@@ -106,20 +139,21 @@ impl CollectorSet {
 
         // 内存
         if trace { eprintln!("[trace] mem.sample"); }
-        let mem = self.mem.sample();
+        let mem = self.mem.sample(dt);
         diags.push(CollectorDiag { name: "mem".into(), status: "ok".into(), detail: format!("pressure={}", mem.pressure) });
 
-        // 磁盘
+        // 磁盘（聚合 + 逐盘）
         if trace { eprintln!("[trace] disk.sample"); }
-        let (r, w, disk_ok) = self.disk.sample(dt);
+        let (r, w, disk_ok, disk_devs) = self.disk.sample(dt);
         diags.push(if disk_ok {
-            CollectorDiag { name: "disk".into(), status: "ok".into(), detail: "IOBlockStorageDriver delta".into() }
+            CollectorDiag { name: "disk".into(), status: "ok".into(), detail: format!("IOBlockStorageDriver delta ({} devices)", disk_devs.len()) }
         } else {
             CollectorDiag { name: "disk".into(), status: "missing".into(), detail: "no IOBlockStorageDriver services".into() }
         });
 
         // 网络
         if trace { eprintln!("[trace] net.sample"); }
+        let tcp = self.net.tcp_established();
         let net = self.net.sample(dt);
         diags.push(CollectorDiag { name: "net".into(), status: if net.is_empty() { "missing".into() } else { "ok".into() }, detail: format!("{} interfaces", net.len()) });
 
@@ -132,24 +166,58 @@ impl CollectorSet {
             None => CollectorDiag { name: "battery".into(), status: "missing".into(), detail: "IOPSCopyPowerSourcesInfo failed".into() },
         });
 
-        // 功耗（powermetrics，sudo）
+        // 功耗（powermetrics，sudo）：功耗 + P/E 频率 + GPU 利用率 + 节流
         let ps = power_state.lock().unwrap();
         let package_w = ps.cpu_w;
         let gpu_power = ps.gpu_w;
         let ane_power = ps.ane_w;
+        let freq_p = ps.freq_p_mhz;
+        let freq_e = ps.freq_e_mhz;
+        let gpu_util = ps.gpu_util;
+        let throttled = ps.throttled;
         diags.push(if ps.available {
-            CollectorDiag { name: "power(powermetrics)".into(), status: "ok".into(), detail: format!("cpu={:?}W gpu={:?}W ane={:?}W", package_w, gpu_power, ane_power) }
+            CollectorDiag { name: "power(powermetrics)".into(), status: "ok".into(), detail: format!("cpu={:?}W gpu={:?}W ane={:?}W freq_p={:?}MHz gpu_util={:?}%", package_w, gpu_power, ane_power, freq_p, gpu_util) }
         } else {
             CollectorDiag { name: "power(powermetrics)".into(), status: "missing".into(), detail: ps.detail.clone() }
         });
         drop(ps);
 
-        // GPU / ANE：macOS 27 利用率无路径（见 IMPLEMENTATION_PUZZLE P11/P12）
+        // GPU：利用率 = powermetrics GPU HW active residency（sudo）；无 sudo → None
         diags.push(CollectorDiag {
-            name: "gpu".into(), status: "degraded".into(),
-            detail: "util: no path (AGX user client unsupported, IOReport metadata-only); power via powermetrics; temp via HID tdev".into(),
+            name: "gpu".into(), status: if gpu_util.is_some() { "ok".into() } else { "degraded".into() },
+            detail: match gpu_util {
+                Some(_) => "util: GPU HW active residency (powermetrics); power via powermetrics; temp via HID tdev".into(),
+                None => "util: needs powermetrics (sudo); power/temp likewise".into(),
+            },
         });
         diags.push(CollectorDiag { name: "ane".into(), status: "degraded".into(), detail: "util: no path; power via powermetrics".into() });
+
+        // 热状态（NSProcessInfo.thermalState）
+        if trace { eprintln!("[trace] thermal"); }
+        let thermal = thermal_state();
+        if trace { eprintln!("[trace] thermal done: {}", thermal); }
+
+        // SSD 温度+健康（smartctl，60s 慢 tick）
+        if trace { eprintln!("[trace] ssd.sample"); }
+        let ssds = self.ssd.sample();
+        diags.push(if ssds.is_empty() {
+            CollectorDiag { name: "ssd".into(), status: "missing".into(), detail: self.ssd.detail().into() }
+        } else {
+            CollectorDiag { name: "ssd".into(), status: "ok".into(), detail: format!("{} disks (smartctl 60s)", ssds.len()) }
+        });
+
+        // 进程 Top 表 + 进程/线程总数
+        if trace { eprintln!("[trace] proc.sample"); }
+        let (processes, proc_count, thread_count) = self.proc.sample();
+        diags.push(CollectorDiag { name: "proc".into(), status: "ok".into(), detail: format!("{} procs, {} threads, top {} shown", proc_count, thread_count, processes.len()) });
+
+        // Wi-Fi 链路（CoreWLAN，5s 慢 tick）
+        if trace { eprintln!("[trace] wifi.sample"); }
+        let wifi = self.wifi.sample();
+        diags.push(match &wifi {
+            Some(w) => CollectorDiag { name: "wifi".into(), status: "ok".into(), detail: format!("rssi={:?} chan={:?}", w.rssi, w.channel) },
+            None => CollectorDiag { name: "wifi".into(), status: "degraded".into(), detail: "no Wi-Fi interface / not connected".into() },
+        });
 
         // 自监控
         if trace { eprintln!("[trace] selfmon.sample"); }
@@ -190,17 +258,37 @@ impl CollectorSet {
         }
 
         SampledParts {
-            cpu: CpuMetrics { util, per_core, p_residency: p_res, e_residency: e_res, package_w, temp_c: cpu_temp },
-            gpu: GpuMetrics { util: None, power_w: gpu_power, temp_c: gpu_temp },
+            cpu: CpuMetrics {
+                util,
+                per_core,
+                p_residency: p_res,
+                e_residency: e_res,
+                package_w,
+                temp_c: cpu_temp,
+                load: load_avg(),
+                freq_p_mhz: freq_p,
+                freq_e_mhz: freq_e,
+                throttled,
+                proc_count,
+                thread_count,
+            },
+            gpu: GpuMetrics { util: gpu_util, power_w: gpu_power, temp_c: gpu_temp },
             ane: AneMetrics { util: None, power_w: ane_power },
             mem,
-            disk: DiskMetrics { read_mbs: r, write_mbs: w },
+            disk: DiskMetrics { read_mbs: r, write_mbs: w, devices: disk_devs },
             net,
             battery,
             fans,
             temps: all_temps,
             selfmon,
             collectors: diags,
+            thermal,
+            ssds,
+            processes,
+            wifi,
+            proc_count,
+            thread_count,
+            tcp,
         }
     }
 }

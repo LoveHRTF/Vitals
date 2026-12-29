@@ -215,6 +215,11 @@ pub async fn run_agent(url: String, token: Option<String>, host_id: Option<Strin
             temps: parts.temps,
             selfmon: parts.selfmon,
             collectors: parts.collectors,
+            thermal: parts.thermal,
+            ssds: parts.ssds,
+            processes: parts.processes,
+            wifi: parts.wifi,
+            tcp_established: parts.tcp,
             history: None,
         };
         let body = serde_json::to_string(&snap)?;

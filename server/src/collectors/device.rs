@@ -9,7 +9,11 @@ extern "C" {
     fn CGMainDisplayID() -> u32;
     fn CGDisplayPixelsWide(display: u32) -> usize;
     fn CGDisplayPixelsHigh(display: u32) -> usize;
+    fn CGDisplayCopyDisplayMode(display: u32) -> *mut c_void;
+    fn CGDisplayModeGetRefreshRate(mode: *mut c_void) -> f64;
+    fn CGDisplayModeRelease(mode: *mut c_void);
 }
+use libc::c_void;
 
 pub fn device_info() -> DeviceInfo {
     let model = sysctl_str("hw.model").unwrap_or_else(|| "Unknown".into());
@@ -35,7 +39,78 @@ pub fn device_info() -> DeviceInfo {
         storage_free_gb: storage_free(),
         display_w: unsafe { CGDisplayPixelsWide(CGMainDisplayID()) as u32 },
         display_h: unsafe { CGDisplayPixelsHigh(CGMainDisplayID()) as u32 },
+        refresh_hz: display_refresh(),
+        filevault: filevault_status(),
+        tm_latest: tm_latest_backup(),
+        usb_devices: usb_devices(),
     }
+}
+
+/// 主显刷新率（R2.3）：CGDisplayCopyDisplayMode → GetRefreshRate
+fn display_refresh() -> Option<f64> {
+    unsafe {
+        let mode = CGDisplayCopyDisplayMode(CGMainDisplayID());
+        if mode.is_null() {
+            return None;
+        }
+        let hz = CGDisplayModeGetRefreshRate(mode);
+        CGDisplayModeRelease(mode);
+        if hz > 0.0 { Some(hz) } else { None }
+    }
+}
+
+/// FileVault（fdesetup status："FileVault is On."）
+fn filevault_status() -> String {
+    match run_capture(&[ "/usr/bin/fdesetup", "status" ]) {
+        Some(s) if s.contains("On") => "On".into(),
+        Some(s) if s.contains("Off") => "Off".into(),
+        _ => String::new(),
+    }
+}
+
+/// Time Machine 最近备份（需 Full Disk Access；无 → None，前端 "—"）
+fn tm_latest_backup() -> Option<String> {
+    let out = std::process::Command::new("/usr/bin/tmutil").arg("latestbackup").output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if s.is_empty() || s.contains("requires") || s.contains("No") {
+        None
+    } else {
+        Some(s)
+    }
+}
+
+/// USB 设备名（system_profiler SPUSBDataType -json → ProductName 递归收集）
+fn usb_devices() -> Vec<String> {
+    let Ok(out) = std::process::Command::new("/usr/sbin/system_profiler")
+        .args(["SPUSBDataType", "-json"])
+        .output()
+    else {
+        return Vec::new();
+    };
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&out.stdout) else {
+        return Vec::new();
+    };
+    let mut names = Vec::new();
+    fn walk(v: &serde_json::Value, names: &mut Vec<String>) {
+        if let Some(arr) = v.as_array() {
+            for x in arr {
+                walk(x, names);
+            }
+        } else if let Some(obj) = v.as_object() {
+            if let Some(p) = obj.get("ProductName").and_then(|x| x.as_str()) {
+                names.push(p.to_string());
+            }
+            for x in obj.values() {
+                walk(x, names);
+            }
+        }
+    }
+    walk(&v, &mut names);
+    names.dedup();
+    names
 }
 
 fn boottime() -> Option<u64> {
