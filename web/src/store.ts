@@ -1,6 +1,6 @@
 // zustand 单 store：时间范围是唯一的全局状态（DESIGN §6"与实时态的关系"）
 import { create } from 'zustand'
-import type { AlertEvent, Annotation, ConfigResponse, Frame, Snapshot, TimeMode } from './types'
+import type { Annotation, ConfigResponse, Frame, Snapshot, TimeMode } from './types'
 
 const RING_CAP = 300
 
@@ -10,7 +10,6 @@ interface VitalsStore {
   frames: Frame[]            // live ring（客户端侧，300 帧 = 5min）
   snapshot: Snapshot | null  // 首屏/轮询快照
   config: ConfigResponse | null
-  alerts: AlertEvent[]
   annotations: Annotation[]
   hosts: { host_id: string; name: string; last_seen: number }[]
   host: string | null        // hub 模式选中 host（模板变量）
@@ -23,7 +22,6 @@ interface VitalsStore {
   pushFrame: (f: Frame) => void
   setSnapshot: (s: Snapshot | null) => void
   setConfig: (c: ConfigResponse | null) => void
-  pushAlert: (a: AlertEvent) => void
   setAnnotations: (a: Annotation[]) => void
   setHosts: (h: VitalsStore['hosts']) => void
   setHost: (h: string | null) => void
@@ -37,7 +35,6 @@ export const useStore = create<VitalsStore>((set) => ({
   frames: [],
   snapshot: null,
   config: null,
-  alerts: [],
   annotations: [],
   hosts: [],
   host: null,
@@ -55,8 +52,6 @@ export const useStore = create<VitalsStore>((set) => ({
     }),
   setSnapshot: (snapshot) => set({ snapshot }),
   setConfig: (config) => set({ config }),
-  pushAlert: (a) =>
-    set((s) => ({ alerts: [...s.alerts.slice(-49), a] })),
   setAnnotations: (annotations) => set({ annotations }),
   setHosts: (hosts) => set({ hosts }),
   setHost: (host) => set({ host }),

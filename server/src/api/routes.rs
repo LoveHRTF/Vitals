@@ -13,7 +13,7 @@ use serde::Deserialize;
 use tokio::sync::broadcast;
 
 use crate::api::{assets, build_spa_response, AppState};
-use crate::config::{Config, Thresholds};
+use crate::config::Config;
 use crate::types::Annotation;
 
 pub fn router(state: Arc<AppState>) -> Router {
@@ -26,13 +26,13 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v1/config", get(get_config).post(post_config))
         .route("/api/v1/collectors", get(collectors))
         .route("/api/v1/stream", get(ws_stream))
-        .route("/api/v1/alerts/stream", get(alerts_stream))
         .route("/api/v1/hub/{*path}", get(hub_proxy))
         .route("/api/v1/power/sudo", post(power_sudo))
         .route("/api/v1/helper/install", post(helper_install))
         .route("/api/v1/helper/status", get(helper_status))
         .route("/api/v1/client-log", post(client_log))
         .route("/metrics", get(metrics))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), require_auth))
         .with_state(state.clone());
 
     Router::new()
@@ -42,6 +42,57 @@ pub fn router(state: Arc<AppState>) -> Router {
 }
 
 // ---- token 鉴权 ----
+
+/// 统一鉴权中间件：/api/v1/* 与 /metrics 全部走这里（SPA 静态资源不走）。
+/// loopback 豁免；远程需 token（?token= / Authorization: Bearer / X-Vitals-Token）。
+/// 以前各 handler 自查，漏了 GET /config（响应含 token）、/device、/collectors、/metrics，
+/// 且 /history、POST /config 不认 ?token=。handler 内的自查保留作纵深防御。
+/// 例外：POST /api/v1/annotations 允许 token 放在 JSON body 里，中间件读不到 body，交给 handler 自查。
+async fn require_auth(
+    State(state): State<Arc<AppState>>,
+    axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    if addr.ip().is_loopback() {
+        return next.run(req).await;
+    }
+    if req.method() == axum::http::Method::POST && req.uri().path() == "/api/v1/annotations" {
+        return next.run(req).await;
+    }
+    let query_token = query_param(req.uri().query().unwrap_or(""), "token");
+    if token_ok(&state, req.headers(), query_token.as_deref()) {
+        next.run(req).await
+    } else {
+        (StatusCode::UNAUTHORIZED, "token required").into_response()
+    }
+}
+
+/// 从原始 query string 取一个参数（含 %XX 解码；token 是 hex，解码只为稳妥）
+fn query_param(query: &str, key: &str) -> Option<String> {
+    for pair in query.split('&') {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        if k == key {
+            let b = v.as_bytes();
+            let mut out = Vec::with_capacity(b.len());
+            let mut i = 0;
+            while i < b.len() {
+                if b[i] == b'%' && i + 2 < b.len() {
+                    let hex = std::str::from_utf8(&b[i + 1..i + 3]).ok();
+                    if let Some(x) = hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                        out.push(x);
+                        i += 3;
+                        continue;
+                    }
+                }
+                out.push(b[i]);
+                i += 1;
+            }
+            return String::from_utf8(out).ok();
+        }
+    }
+    None
+}
 
 fn token_ok(state: &AppState, headers: &HeaderMap, query_token: Option<&str>) -> bool {
     // loopback 由调用方判断；这里只验 token
@@ -81,10 +132,19 @@ async fn snapshot(
         return (StatusCode::UNAUTHORIZED, "token required").into_response();
     }
     let mut snap = state.snapshot();
+    // 固定序列 + 当前每块盘的读/写（按盘名；前端在 WS 帧停更时靠这份数据画逐盘图）
+    let disk_names: Vec<String> = snap
+        .disk
+        .devices
+        .iter()
+        .flat_map(|d| [format!("disk.{}.read_mbs", d.name), format!("disk.{}.write_mbs", d.name)])
+        .collect();
+    let mut names: Vec<&str> = crate::store::DEFAULT_SERIES.to_vec();
+    names.extend(disk_names.iter().map(|s| s.as_str()));
     snap.history = Some(crate::types::HistoryBlock {
         window_s: 300,
         step_s: 1,
-        series: state.ring.series(300, crate::store::DEFAULT_SERIES),
+        series: state.ring.series(300, &names),
     });
     Json(snap).into_response()
 }
@@ -113,9 +173,8 @@ async fn history(
     headers: HeaderMap,
     Query(q): Query<HistoryQuery>,
 ) -> Response {
-    if !addr.ip().is_loopback() && !token_ok(&state, &headers, None) {
-        return (StatusCode::UNAUTHORIZED, "token required").into_response();
-    }
+    // 鉴权由 require_auth 中间件统一做（这里旧的自查不认 ?token=，已移除）
+    let _ = (&addr, &headers);
     let series: Vec<String> = q.series.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
     if series.is_empty() {
         return (StatusCode::BAD_REQUEST, "series required").into_response();
@@ -263,14 +322,11 @@ struct ConfigPatch {
     port: Option<u16>,
     lan_enabled: Option<bool>,
     powermetrics_enabled: Option<bool>,
-    thresholds: Option<Thresholds>,
     token: Option<String>,
     autostart: Option<bool>,
     hidden_cards: Option<Vec<String>>,
     card_order: Option<Vec<String>>,
     card_sizes: Option<std::collections::HashMap<String, u8>>,
-    notify: Option<crate::config::NotifyChannels>,
-    alert_silence_until: Option<i64>,
     custom_series: Option<Vec<String>>,
     toolbar_time_controls: Option<bool>,
     tray_readout: Option<bool>,
@@ -282,28 +338,27 @@ struct ConfigPatch {
 fn config_response(state: &Arc<AppState>) -> axum::response::Response {
     let cfg = state.config.read().unwrap().clone();
     let lan_ip = local_lan_ip().unwrap_or_else(|| "127.0.0.1".to_string());
-    let lan_url = if cfg.lan_enabled {
+    let lan = state.lan_effective();
+    let lan_url = if lan {
         format!("http://{}:{}", lan_ip, cfg.port)
     } else {
         format!("http://127.0.0.1:{}", cfg.port)
     };
     let body = serde_json::json!({
         "port": cfg.port,
-        "lan_enabled": cfg.lan_enabled,
+        "lan_enabled": lan,
+        "lan_persisted": cfg.lan_enabled,
         "token": cfg.token,
         "powermetrics_enabled": cfg.powermetrics_enabled,
-        "thresholds": cfg.thresholds,
         "autostart": crate::service::is_installed(),
         "lan_url": lan_url,
-        "mdns_name": if cfg.lan_enabled { "vitals.local" } else { "" },
+        "mdns_name": if lan { "vitals.local" } else { "" },
         "running": true,
         "started_ms": state.started_ms,
         "build": crate::BUILD_ID,
         "hidden_cards": cfg.hidden_cards,
         "card_order": cfg.card_order,
         "card_sizes": cfg.card_sizes,
-        "notify": cfg.notify,
-        "alert_silence_until": cfg.alert_silence_until,
         "custom_series": cfg.custom_series,
         "toolbar_time_controls": cfg.toolbar_time_controls,
         "tray_readout": cfg.tray_readout,
@@ -332,9 +387,8 @@ async fn post_config(
     headers: HeaderMap,
     Json(patch): Json<ConfigPatch>,
 ) -> Response {
-    if !addr.ip().is_loopback() && !token_ok(&state, &headers, None) {
-        return (StatusCode::UNAUTHORIZED, "token required").into_response();
-    }
+    // 鉴权由 require_auth 中间件统一做（这里旧的自查不认 ?token=，已移除）
+    let _ = (&addr, &headers);
     {
         let mut cfg = state.config.write().unwrap();
         if let Some(p) = patch.port {
@@ -345,10 +399,6 @@ async fn post_config(
         }
         if let Some(pm) = patch.powermetrics_enabled {
             cfg.powermetrics_enabled = pm;
-        }
-        if let Some(t) = patch.thresholds {
-            cfg.thresholds = t.clone();
-            state.alerts.set_thresholds(t);
         }
         if let Some(tk) = patch.token {
             if !tk.is_empty() {
@@ -372,14 +422,6 @@ async fn post_config(
                 cfg.cpu_display_mode = m;
             }
         }
-        if let Some(n) = patch.notify {
-            cfg.notify = n.clone();
-            state.alerts.set_notify(n);
-        }
-        if let Some(su) = patch.alert_silence_until {
-            cfg.alert_silence_until = su;
-            state.alerts.set_silence(su);
-        }
         if let Some(cs) = patch.custom_series {
             cfg.custom_series = cs;
         }
@@ -395,7 +437,7 @@ async fn post_config(
     }
     // LaunchAgent 开关（DESIGN §5 开机自启）
     if let Some(on) = patch.autostart {
-        let lan = state.config.read().unwrap().lan_enabled;
+        let lan = state.lan_effective();
         let r = if on { crate::service::install(lan) } else { crate::service::uninstall() };
         if let Err(e) = r {
             return (StatusCode::INTERNAL_SERVER_ERROR, format!("autostart: {}", e)).into_response();
@@ -452,46 +494,6 @@ async fn handle_ws(mut socket: axum::extract::ws::WebSocket, state: Arc<AppState
                     }
                     Some(Err(_)) => break,
                     None => break,
-                }
-            }
-        }
-    }
-}
-
-async fn alerts_stream(
-    ws: WebSocketUpgrade,
-    State(state): State<Arc<AppState>>,
-    axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
-    headers: HeaderMap,
-    Query(q): Query<TokenQuery>,
-) -> Response {
-    if !addr.ip().is_loopback() && !token_ok(&state, &headers, q.token.as_deref()) {
-        return (StatusCode::UNAUTHORIZED, "token required").into_response();
-    }
-    ws.on_upgrade(move |socket| handle_alerts_ws(socket, state))
-}
-
-async fn handle_alerts_ws(mut socket: axum::extract::ws::WebSocket, state: Arc<AppState>) {
-    use axum::extract::ws::Message;
-    use futures::{SinkExt, StreamExt};
-    // 告警事件走独立 broadcast channel（Alerts 内部发送）
-    let mut rx = state.alerts_tx.subscribe();
-    loop {
-        tokio::select! {
-            r = rx.recv() => {
-                match r {
-                    Ok(ev) => {
-                        let txt = serde_json::to_string(&ev).unwrap_or_default();
-                        if socket.send(Message::Text(txt.into())).await.is_err() { break; }
-                    }
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(_) => break,
-                }
-            }
-            msg = socket.next() => {
-                match msg {
-                    Some(Ok(m)) => { if matches!(m, axum::extract::ws::Message::Close(_)) { break; } }
-                    _ => break,
                 }
             }
         }
@@ -744,4 +746,22 @@ async fn client_log(
         }
     }).await;
     Json(serde_json::json!({ "ok": true })).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::query_param;
+
+    #[test]
+    fn query_param_extracts_and_decodes() {
+        assert_eq!(query_param("a=1&token=abc123", "token").as_deref(), Some("abc123"));
+        assert_eq!(query_param("token=a%2Fb&x=1", "token").as_deref(), Some("a/b"));
+        assert_eq!(query_param("series=cpu.util&from=1", "token"), None);
+        assert_eq!(query_param("", "token"), None);
+        // 残缺的 % 序列原样保留，不 panic
+        assert_eq!(query_param("token=ab%", "token").as_deref(), Some("ab%"));
+        assert_eq!(query_param("token=%zz", "token").as_deref(), Some("%zz"));
+        // 前缀相同的键不误匹配
+        assert_eq!(query_param("token2=x", "token"), None);
+    }
 }

@@ -189,9 +189,6 @@ pub fn run_seed(days: i64) -> anyhow::Result<()> {
         (start + 60, "vitalsd started (fixture)", "service", None, None, "manual"),
         (start + span as i64 / 4, "vitalsd stopped (fixture)", "service", None, None, "manual"),
         (start + span as i64 / 4 + 120, "vitalsd restarted (fixture)", "service", None, None, "manual"),
-        (throttle_t, "CPU 温度 102.3°C 热节流，P 核降频", "alert", None, None, "alert"),
-        (pressure_t - 2700, "内存压力 warn", "alert", None, None, "alert"),
-        (pressure_t, "内存压力 critical", "alert", None, None, "alert"),
         (now - span as i64 / 3, "手动测试注释：编译日", "", None, None, "manual"),
         (now - span as i64 / 5, "区域注释：夜间批量备份窗口", "", Some(now - span as i64 / 5 - 3600), Some(now - span as i64 / 5 + 3600), "manual"),
     ];

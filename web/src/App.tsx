@@ -37,7 +37,7 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { 
 }
 
 export default function App() {
-  const { view, setSnapshot, setConfig, alerts } = useStore()
+  const { view, setSnapshot, setConfig } = useStore()
 
   // JS 错误遥测（白屏排查）+ WS 断连 watchdog
   useEffect(() => {
@@ -91,9 +91,6 @@ export default function App() {
     return () => { clearInterval(iv); stopWs() }
   }, [setSnapshot, setConfig])
 
-  // 最新告警 toast（3 条内）
-  const recentAlerts = alerts.slice(-3)
-
   return (
     <AppErrorBoundary>
     <div className="app">
@@ -105,14 +102,6 @@ export default function App() {
         {view === 'events' && <Events />}
       </div>
       <ExpandedView />
-      <div className="toast-zone">
-        {recentAlerts.map((a, i) => (
-          <div className="toast" key={`${a.ts}-${i}`}>
-            <div className="toast-title">Vitals 告警</div>
-            <div>{a.message}</div>
-          </div>
-        ))}
-      </div>
     </div>
     </AppErrorBoundary>
   )

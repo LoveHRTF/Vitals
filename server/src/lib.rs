@@ -11,7 +11,6 @@ pub const BUILD_ID: &str = match option_env!("VITALS_BUILD_ID") {
     None => "dev",
 };
 
-pub mod alerts;
 pub mod api;
 pub mod collectors;
 pub mod config;

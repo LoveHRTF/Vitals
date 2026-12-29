@@ -8,11 +8,10 @@ use std::time::Instant;
 use tokio::sync::broadcast;
 use axum::response::IntoResponse;
 
-use crate::alerts::Alerts;
 use crate::collectors::{CollectorSet, PowerManager};
 use crate::config::Config;
 use crate::store::{Db, Ring};
-use crate::types::{AlertEvent, Frame, Snapshot};
+use crate::types::{Frame, Snapshot};
 
 pub struct AppState {
     pub config: RwLock<Config>,
@@ -23,17 +22,23 @@ pub struct AppState {
     /// powermetrics 即时重试信号（sudoers 装好后 poke）
     pub power_wake: Arc<tokio::sync::Notify>,
     pub tx: broadcast::Sender<Frame>,
-    pub alerts_tx: broadcast::Sender<AlertEvent>,
-    pub alerts: Arc<Alerts>,
     pub started_ms: i64,
     pub mdns: Mutex<Option<crate::mdns::MdnsHandle>>,
     pub device: crate::types::DeviceInfo,
     pub last_snapshot: Mutex<Snapshot>,
     /// serve 模式下 /api/v1/hub/* 的代理目标（None → http://127.0.0.1:8788）
     pub hub_url: Mutex<Option<String>>,
+    /// 本次启动带了 --lan：只对本进程生效，不写回 config.json。
+    /// 以前 --lan 会持久化 lan_enabled=true，而界面已无关闭开关 → 用过一次就永久暴露。
+    pub lan_override: bool,
 }
 
 impl AppState {
+    /// 实际是否暴露到 LAN：持久化配置（POST /api/v1/config 设的）或本次启动的 --lan
+    pub fn lan_effective(&self) -> bool {
+        self.lan_override || self.config.read().unwrap().lan_enabled
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         self.last_snapshot.lock().unwrap().clone()
     }
@@ -45,9 +50,6 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
     if opts.port != 0 {
         config.port = opts.port;
     }
-    if opts.lan {
-        config.lan_enabled = true;
-    }
     if let Some(t) = opts.token {
         config.token = t;
     }
@@ -57,8 +59,6 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
     let db = Arc::new(Db::open(&db_path)?);
     let ring = Arc::new(Ring::new());
     let (tx, _) = broadcast::channel::<Frame>(64);
-    let (alerts_tx, _) = broadcast::channel::<AlertEvent>(32);
-    let alerts = Arc::new(Alerts::new(db.clone(), alerts_tx.clone(), config.thresholds.clone(), config.notify.clone(), config.alert_silence_until));
     let power_mgr = PowerManager::new();
     let power_wake = power_mgr.wake.clone();
     let power = power_mgr.spawn();
@@ -73,13 +73,12 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
         power: power.clone(),
         power_wake,
         tx: tx.clone(),
-        alerts_tx: alerts_tx.clone(),
-        alerts: alerts.clone(),
         started_ms: chrono::Utc::now().timestamp_millis(),
         mdns: Mutex::new(None),
         device: device.clone(),
         last_snapshot: Mutex::new(Snapshot::default()),
         hub_url: Mutex::new(opts.hub_url.clone()),
+        lan_override: opts.lan,
     });
 
     // 重启自动注释（ROADMAP 功能 #10）：uptime < 1h → 写一条 kind=service 注释
@@ -95,7 +94,7 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
         );
     }
 
-    // ---- tick loop：1Hz 采集 → ring/db/broadcast/alerts ----
+    // ---- tick loop：1Hz 采集 → ring/db/broadcast ----
     {
         let st = state.clone();
         tokio::spawn(async move {
@@ -138,8 +137,10 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
                 };
                 let frame = Frame::from_snapshot(&snap);
                 st.ring.push(frame.clone());
-                let _ = st.db.insert_sample(now_s, &frame);
-                let _alerts = st.alerts.evaluate(&frame);
+                if let Err(e) = st.db.insert_sample(now_s, &frame) {
+                    // 以前这里 `let _ =` 吞错，列数写错时整库一条都没写进去也没人知道
+                    tracing::warn!("insert_sample failed: {}", e);
+                }
                 let _ = st.tx.send(frame);
                 *st.last_snapshot.lock().unwrap() = snap;
 
@@ -166,10 +167,7 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
         tokio::spawn(async move {
             let mut last: Option<(bool, u16)> = None;
             loop {
-                let cur = {
-                    let cfg = st.config.read().unwrap();
-                    (cfg.lan_enabled, cfg.port)
-                };
+                let cur = (st.lan_effective(), st.config.read().unwrap().port);
                 if last != Some(cur) {
                     let (lan, port) = cur;
                     last = Some(cur);
@@ -204,10 +202,7 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
         let mut serve_handle: Option<tokio::task::JoinHandle<()>> = None;
         let mut last: Option<(bool, u16)> = None;
         loop {
-            let (lan, port) = {
-                let c = st2.config.read().unwrap();
-                (c.lan_enabled, c.port)
-            };
+            let (lan, port) = (st2.lan_effective(), st2.config.read().unwrap().port);
             if last != Some((lan, port)) || serve_handle.is_none() {
                 if let Some(h) = serve_handle.take() {
                     h.abort();

@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS samples_1s (
   thermal INTEGER, ssd_temp_c REAL, ssd_pct_used REAL,
   batt_health_pct REAL, batt_rate_w REAL, board_w REAL,
   mem_wired_gb REAL, disk_d0_r_mbs REAL, disk_d0_w_mbs REAL, disk_d1_r_mbs REAL, disk_d1_w_mbs REAL,
-  per_core BLOB, temps BLOB
+  per_core BLOB, temps BLOB, disks BLOB
 );
 CREATE TABLE IF NOT EXISTS samples_1m (
   ts INTEGER PRIMARY KEY,
@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS samples_1m (
   thermal INTEGER, ssd_temp_c REAL, ssd_pct_used REAL,
   batt_health_pct REAL, batt_rate_w REAL, board_w REAL,
   mem_wired_gb REAL, disk_d0_r_mbs REAL, disk_d0_w_mbs REAL, disk_d1_r_mbs REAL, disk_d1_w_mbs REAL,
-  per_core BLOB, temps BLOB
+  per_core BLOB, temps BLOB, disks BLOB
 );
 CREATE TABLE IF NOT EXISTS samples_5m (
   ts INTEGER PRIMARY KEY,
@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS samples_5m (
   thermal INTEGER, ssd_temp_c REAL, ssd_pct_used REAL,
   batt_health_pct REAL, batt_rate_w REAL, board_w REAL,
   mem_wired_gb REAL, disk_d0_r_mbs REAL, disk_d0_w_mbs REAL, disk_d1_r_mbs REAL, disk_d1_w_mbs REAL,
-  per_core BLOB, temps BLOB
+  per_core BLOB, temps BLOB, disks BLOB
 );
 CREATE TABLE IF NOT EXISTS annotations (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -89,6 +89,9 @@ CREATE TABLE IF NOT EXISTS hub_samples (
 /// R2 新增列 → 已存在的旧库走 ALTER（CREATE TABLE IF NOT EXISTS 不会补列）。
 /// "duplicate column" 错误忽略（幂等）。
 const MIGRATIONS: &[&str] = &[
+    "ALTER TABLE samples_1s ADD COLUMN disks BLOB",
+    "ALTER TABLE samples_1m ADD COLUMN disks BLOB",
+    "ALTER TABLE samples_5m ADD COLUMN disks BLOB",
     "ALTER TABLE samples_1s ADD COLUMN board_w REAL",
     "ALTER TABLE samples_1m ADD COLUMN board_w REAL",
     "ALTER TABLE samples_5m ADD COLUMN board_w REAL",
@@ -256,6 +259,10 @@ impl Db {
         let conn = self.conn.lock().unwrap();
         let per_core = serde_json::to_string(&f.cpu.per_core)?;
         let temps = serde_json::to_string(&f.temps)?;
+        // 逐盘 IO：{"disk0":[读,写],…}，按盘名存（盘数不限、插拔不串盘）
+        let disks = serde_json::to_string(
+            &f.disk.devices.iter().map(|d| (d.name.clone(), [d.read_mbs, d.write_mbs])).collect::<BTreeMap<_, _>>(),
+        )?;
         let pressure = match f.mem.pressure.as_str() {
             "critical" => 2,
             "warn" => 1,
@@ -282,10 +289,10 @@ impl Db {
              proc_count, thread_count, mem_app_gb, mem_cache_gb, mem_purgeable_gb,
              mem_pagein_ps, mem_pageout_ps, thermal, ssd_temp_c, ssd_pct_used,
              batt_health_pct, batt_rate_w, mem_wired_gb,
-             disk_d0_r_mbs, disk_d0_w_mbs, disk_d1_r_mbs, disk_d1_w_mbs, board_w, per_core, temps)
+             disk_d0_r_mbs, disk_d0_w_mbs, disk_d1_r_mbs, disk_d1_w_mbs, board_w, per_core, temps, disks)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24,
                      ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45,
-                     ?46, ?47, ?48, ?49, ?50)",
+                     ?46, ?47, ?48, ?49, ?50, ?51)",
             params![
                 ts_s,
                 f.cpu.util, f.cpu.p_residency, f.cpu.e_residency,
@@ -314,7 +321,7 @@ impl Db {
                 f.disk.devices.get(1).map(|d| d.read_mbs).unwrap_or(nan),
                 f.disk.devices.get(1).map(|d| d.write_mbs).unwrap_or(nan),
                 f.cpu.board_w.unwrap_or(nan),
-                per_core, temps,
+                per_core, temps, disks,
             ],
         )?;
         Ok(())
@@ -343,7 +350,10 @@ impl Db {
 
         let conn = self.conn.lock().unwrap();
         let mut out: BTreeMap<String, Vec<(i64, f64)>> = BTreeMap::new();
-        let blob_series: Vec<&String> = series.iter().filter(|s| s.starts_with("cpu.core.") || s.starts_with("temp.")).collect();
+        let blob_series: Vec<&String> = series
+            .iter()
+            .filter(|s| s.starts_with("cpu.core.") || s.starts_with("temp.") || crate::store::ring::disk_series(s).is_some())
+            .collect();
         let col_series: Vec<&String> = series.iter().filter(|s| col_for(s).is_some()).collect();
 
         if !col_series.is_empty() {
@@ -382,37 +392,45 @@ impl Db {
         if !blob_series.is_empty() {
             // per-core / temp blob：拉原始行在 Rust 侧提取
             let mut stmt = conn.prepare(&format!(
-                "SELECT ts, per_core, temps FROM {} WHERE ts >= ?1 AND ts <= ?2 ORDER BY ts",
+                "SELECT ts, per_core, temps, disks FROM {} WHERE ts >= ?1 AND ts <= ?2 ORDER BY ts",
                 tier
             ))?;
             let mut rows = stmt.query(params![from, to])?;
-            let mut all: Vec<(i64, String, String)> = Vec::new();
+            // blob 列可能是 NULL（加列前的旧行）——必须按 Option 读，否则一行 NULL 就让整个查询报错
+            let mut all: Vec<(i64, String, String, String)> = Vec::new();
             while let Some(row) = rows.next()? {
                 let ts: i64 = row.get(0)?;
-                let pc: String = row.get(1)?;
-                let tp: String = row.get(2)?;
-                all.push((ts, pc, tp));
+                let pc: Option<String> = row.get(1)?;
+                let tp: Option<String> = row.get(2)?;
+                let dk: Option<String> = row.get(3)?;
+                all.push((ts, pc.unwrap_or_default(), tp.unwrap_or_default(), dk.unwrap_or_default()));
             }
             // 降采样到 step
-            let mut sampled: Vec<(i64, &String, &String)> = Vec::new();
+            let mut sampled: Vec<&(i64, String, String, String)> = Vec::new();
             let mut last = i64::MIN;
-            for (ts, pc, tp) in &all {
-                if *ts - last >= step || sampled.is_empty() {
-                    sampled.push((*ts, pc, tp));
-                    last = *ts;
+            for row in &all {
+                if row.0 - last >= step || sampled.is_empty() {
+                    sampled.push(row);
+                    last = row.0;
                 }
             }
             for s in &blob_series {
                 let mut vals = Vec::new();
                 if let Some(idx) = s.strip_prefix("cpu.core.") {
                     if let Ok(i) = idx.parse::<usize>() {
-                        for (ts, pc, _) in &sampled {
+                        for (ts, pc, _, _) in sampled.iter().copied() {
                             let arr: Vec<f64> = serde_json::from_str(pc).unwrap_or_default();
                             vals.push((*ts, arr.get(i).copied().unwrap_or(f64::NAN)));
                         }
                     }
+                } else if let Some((bsd, field)) = crate::store::ring::disk_series(s) {
+                    let idx = if field == "read_mbs" { 0 } else { 1 };
+                    for (ts, _, _, dk) in sampled.iter().copied() {
+                        let map: BTreeMap<String, [f64; 2]> = serde_json::from_str(dk).unwrap_or_default();
+                        vals.push((*ts, map.get(bsd).map(|v| v[idx]).unwrap_or(f64::NAN)));
+                    }
                 } else if let Some(tname) = s.strip_prefix("temp.") {
-                    for (ts, _, tp) in &sampled {
+                    for (ts, _, tp, _) in sampled.iter().copied() {
                         let arr: Vec<serde_json::Value> = serde_json::from_str(tp).unwrap_or_default();
                         let v = arr.iter().find(|v| v["name"].as_str() == Some(tname)).and_then(|v| v["temp_c"].as_f64()).unwrap_or(f64::NAN);
                         vals.push((*ts, v));
@@ -435,7 +453,7 @@ impl Db {
 
         // 1s → 1m
         conn.execute(&format!(
-            "INSERT OR REPLACE INTO samples_1m (ts, {}) SELECT ts/60*60, {} FROM samples_1s WHERE ts < ?1 GROUP BY ts/60*60",
+            "INSERT OR REPLACE INTO samples_1m (ts, {}, per_core, temps, disks) SELECT ts/60*60, {}, per_core, temps, disks FROM samples_1s WHERE ts < ?1 GROUP BY ts/60*60",
             SAMPLE_COLS.join(", "),
             SAMPLE_COLS.iter().map(|c| format!("AVG({})", c)).collect::<Vec<_>>().join(", ")
         ), params![cut_1s])?;
@@ -443,7 +461,7 @@ impl Db {
 
         // 1m → 5m（保留期内也降采样，省空间）
         conn.execute(&format!(
-            "INSERT OR REPLACE INTO samples_5m (ts, {}) SELECT ts/300*300, {} FROM samples_1m WHERE ts < ?1 GROUP BY ts/300*300",
+            "INSERT OR REPLACE INTO samples_5m (ts, {}, per_core, temps, disks) SELECT ts/300*300, {}, per_core, temps, disks FROM samples_1m WHERE ts < ?1 GROUP BY ts/300*300",
             SAMPLE_COLS.join(", "),
             SAMPLE_COLS.iter().map(|c| format!("AVG({})", c)).collect::<Vec<_>>().join(", ")
         ), params![cut_all])?;
@@ -468,7 +486,7 @@ impl Db {
 
     pub fn list_annotations(&self, from: i64, to: i64) -> anyhow::Result<Vec<Annotation>> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT id, ts, text, tags, region_from, region_to, kind FROM annotations WHERE ts >= ?1 AND ts <= ?2 ORDER BY ts")?;
+        let mut stmt = conn.prepare("SELECT id, ts, text, tags, region_from, region_to, kind FROM annotations WHERE ts >= ?1 AND ts <= ?2 AND kind != 'alert' ORDER BY ts")?; // 告警功能已删：旧库里遗留的告警注释不再返回（不删数据）
         let rows = stmt.query_map(params![from, to], |row| {
             Ok(Annotation {
                 id: row.get(0)?,

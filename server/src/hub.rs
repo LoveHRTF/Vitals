@@ -35,12 +35,30 @@ pub async fn serve_hub(port: u16) -> anyhow::Result<()> {
         .route("/api/v1/hub/hosts", get(hub_hosts))
         .route("/api/v1/hub/snapshot", get(hub_snapshot))
         .route("/api/v1/hub/history", get(hub_history))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), hub_require_auth))
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", port)).await?;
     tracing::info!("vitalsd hub listening on 0.0.0.0:{}", port);
-    axum::serve(listener, app).await?;
+    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await?;
     Ok(())
+}
+
+/// hub 全端点鉴权（以前只有 push 校验，hosts/snapshot/history 三个读端点对 LAN 裸奔）。
+/// loopback 豁免（本机 serve 的 /api/v1/hub/* 代理、本机调试）；远程需 Authorization: Bearer。
+async fn hub_require_auth(
+    State(state): State<HubState>,
+    axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    // push 始终校验 token（含 loopback，保持原行为），由 handler 自查
+    let is_push = req.uri().path() == "/api/v1/hub/push";
+    if is_push || addr.ip().is_loopback() || auth_ok(&state, req.headers()) {
+        next.run(req).await
+    } else {
+        (StatusCode::UNAUTHORIZED, "token required").into_response()
+    }
 }
 
 fn auth_ok(state: &HubState, headers: &HeaderMap) -> bool {

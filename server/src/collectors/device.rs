@@ -18,9 +18,9 @@ use libc::c_void;
 pub fn device_info() -> DeviceInfo {
     let model = sysctl_str("hw.model").unwrap_or_else(|| "Unknown".into());
     let chip = sysctl_str("machdep.cpu.brand_string").unwrap_or_else(|| "Unknown chip".into());
-    let p = sysctl_u64("hw.perflevel0.physicalcpu").unwrap_or(0) as u32;
-    let e = sysctl_u64("hw.perflevel1.physicalcpu").unwrap_or(0) as u32;
-    let ncpu = sysctl_u64("hw.ncpu").unwrap_or(0) as u32;
+    let core_types = crate::collectors::cpu::core_types();
+    let by_level = |lv: u32| core_types.iter().find(|t| t.level == lv).map(|t| t.count).unwrap_or(0);
+    let (p, e) = (by_level(0), by_level(1));
     let ram = sysctl_u64("hw.memsize").unwrap_or(0);
     let os_ver = sysctl_str("kern.osproductversion").unwrap_or_else(|| "?".into());
     let uptime_s = boottime().map(|bt| (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() - bt).max(0)).unwrap_or(0);
@@ -28,7 +28,8 @@ pub fn device_info() -> DeviceInfo {
     DeviceInfo {
         model,
         chip,
-        cores: Cores { p: if p > 0 { p } else { ncpu }, e },
+        cores: Cores { p, e },
+        core_types,
         ram_gb: ram as f64 / 1073741824.0, // GiB，对齐 macOS 64 GB 约定
         os: format!("macOS {}", os_ver),
         uptime_s,

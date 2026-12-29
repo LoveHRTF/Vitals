@@ -8,8 +8,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { api } from '../api'
 import { currentRange, useStore } from '../store'
 import type { DiskDevIo, Frame, Snapshot } from '../types'
-import { Card, MemBreakdownBar } from './Card'
-import type { SparkPoint, SparkSeries } from './Sparkline'
+import { byLevel, coreColor as coreColorOf, coreGroups, coreLabel, coreStyle, type CoreGroup } from '../cores'
+import { Card, MemBreakdownBar, UsageBar } from './Card'
+import type { SparkPoint } from './Sparkline'
 import {
   IconBattery, IconCpu, IconDisk, IconFan, IconGpu, IconMem, IconNet, IconPower, IconTemp,
 } from './icons'
@@ -67,10 +68,6 @@ const FRAME_SERIES: Record<string, (f: Frame) => number | null> = {
   'mem.pageout_ps': (f) => f.mem.pageout_ps ?? null,
   'disk.read_mbs': (f) => f.disk.read_mbs,
   'disk.write_mbs': (f) => f.disk.write_mbs,
-  'disk.d0_read_mbs': (f) => f.disk.devices?.[0]?.read_mbs ?? null,
-  'disk.d0_write_mbs': (f) => f.disk.devices?.[0]?.write_mbs ?? null,
-  'disk.d1_read_mbs': (f) => f.disk.devices?.[1]?.read_mbs ?? null,
-  'disk.d1_write_mbs': (f) => f.disk.devices?.[1]?.write_mbs ?? null,
   'net.rx_mbs': (f) => netSum(f, 'rx_mbs'),
   'net.tx_mbs': (f) => netSum(f, 'tx_mbs'),
   'batt.pct': (f) => f.battery?.pct ?? null,
@@ -122,6 +119,9 @@ const rateParts = (v: number): { v: string; u: string } => {
   return { v: '0', u: 'KB/s' }
 }
 const fmtRpm = (v: number) => `${v.toFixed(0)} rpm`
+// 容量拆成 数值 + 单位（卡片大数字用）
+const rateless = (gb: number): { v: string; u: string } =>
+  gb >= 1000 ? { v: (gb / 1000).toFixed(2), u: 'TB' } : { v: gb.toFixed(0), u: 'GB' }
 
 const THERMAL_LABEL: Record<string, string> = { nominal: '正常', fair: '偏高', serious: '严重', critical: '危急' }
 
@@ -147,8 +147,13 @@ export function Monitor() {
   const livePerCore = frames.length ? (frames[frames.length - 1].cpu.per_core ?? []) : []
   const curPerCore = snapshot?.cpu.per_core ?? []
   const coreN = Math.max(livePerCore.length, curPerCore.length)
-  const eCount = snapshot?.device.cores.e ?? 4
-  const pCount = Math.max(0, coreN - eCount)
+  // 核心分组来自服务端 device.core_types（P/E、S/P…按机器实际类型），不写死 P/E
+  const groupKey = JSON.stringify(snapshot?.device.core_types ?? snapshot?.device.cores ?? null)
+  const groups = useMemo(() => coreGroups(snapshot?.device, coreN), [groupKey, coreN]) // eslint-disable-line react-hooks/exhaustive-deps
+  const groupsByLevel = useMemo(() => byLevel(groups), [groups])
+  // 逐盘序列按盘名取（disk.<bsd>.read_mbs），盘数不限
+  const diskNames = (snapshot?.disk.devices ?? []).map((d) => d.name)
+  const diskKey = diskNames.join(',')
 
   // 历史模式：拉全部卡片序列（CPU 非 total 模式加逐核序列）
   const [hist, setHist] = useState<Record<string, [number, number][]> | null>(null)
@@ -158,6 +163,7 @@ export function Monitor() {
     const load = () => {
       const names = Object.keys(FRAME_SERIES)
       if (cpuMode !== 'total') for (let i = 0; i < coreN; i++) names.push(`cpu.core.${i}`)
+      for (const n of diskKey ? diskKey.split(',') : []) names.push(`disk.${n}.read_mbs`, `disk.${n}.write_mbs`)
       api.history(names, range.from, range.to)
         .then((r) => { if (!cancelled) setHist(r.series) })
         .catch(() => { /* 下轮重试 */ })
@@ -166,7 +172,7 @@ export function Monitor() {
     // hist 模式 3s 轮询：所选窗口（尤其 now-ending 预设）的末点随新数据持续刷新
     const iv = setInterval(load, isLive ? 0 : 3000)
     return () => { cancelled = true; clearInterval(iv) }
-  }, [isLive, range?.from, range?.to, cpuMode, coreN])
+  }, [isLive, range?.from, range?.to, cpuMode, coreN, diskKey])
 
   // live：每帧刷新（frames 变化触发重渲染）；hist 模式 3s 轮询
   const points = useMemo(() => {
@@ -187,90 +193,102 @@ export function Monitor() {
     return out
   }, [frames, hist, isLive, snapshot])
 
-  // 补17：CPU 多序列（type = P/E 类型均值；core = 逐核）。Y 轴固定 0–100%（yDomain）。
-  // per_core 为 E 核在前：[0..e-1] = E，[e..] = P；值 0..1 → ×100。
+  // 逐盘读/写序列（每块盘都有，按盘名；以前只有序号 0/1 两块盘有图，第三块起图表是空的）
+  const diskPoints = useMemo(() => {
+    const out: Record<string, { r: SparkPoint[]; w: SparkPoint[] }> = {}
+    const freshFrame = frames.length > 0 && Date.now() - frames[frames.length - 1].ts_ms <= 5000
+    const hw = snapshot?.history
+    for (const n of diskKey ? diskKey.split(',') : []) {
+      const rk = `disk.${n}.read_mbs`, wk = `disk.${n}.write_mbs`
+      if (!isLive) {
+        out[n] = { r: histToPoints(hist?.[rk]), w: histToPoints(hist?.[wk]) }
+      } else if (freshFrame) {
+        const r: SparkPoint[] = [], w: SparkPoint[] = []
+        frames.forEach((f, i) => {
+          const d = f.disk.devices?.find((x) => x.name === n)
+          if (!d) return // 这一帧时盘还没插上
+          const t = f.ts_ms / 1000 - (frames.length - 1 - i)
+          r.push({ t, v: d.read_mbs }); w.push({ t, v: d.write_mbs })
+        })
+        out[n] = { r, w }
+      } else {
+        const now = Date.now() / 1000
+        const conv = (arr: number[] | undefined) =>
+          (arr ?? []).map((v, i, a) => ({ t: now - (a.length - 1 - i) * (hw?.step_s ?? 1), v })).filter((p) => p.v != null && isFinite(p.v))
+        out[n] = { r: conv(hw?.series[rk]), w: conv(hw?.series[wk]) }
+      }
+    }
+    return out
+  }, [frames, hist, isLive, snapshot, diskKey])
+
+  // 补17：CPU 多序列（type = 各核心类型均值；core = 逐核）。Y 轴固定 0–100%（yDomain）。
+  // per_core 的排列 = groups 的顺序（服务端 core_types）；值 0..1 → ×100。
   const avgPct = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length) * 100 : 0)
-  const coreColor = (i: number) => {
-    const isE = i < eCount
-    const idx = isE ? i : i - eCount
-    const n = Math.max(1, (isE ? eCount : pCount) - 1)
-    const l = 68 - (idx / n) * 33 // 同类型内按核序号递减亮度以区分
-    return `hsl(${isE ? 217 : 158} ${isE ? 72 : 55}% ${l.toFixed(0)}%)`
-  }
-  // 补18 四模式：total 单图；type 双图（P/E 类型均值各一张）；core-type 双图（同类型逐核重合一张）；
-  // core-all 单图全核重合。'core' 为旧值，按 core-all 处理。
+  const coreColor = (i: number) => coreColorOf(groups, i)
+  // 补18 四模式：total 单图；type 每种核心类型一张均值图；core-type 每种类型一张逐核重合图；
+  // core-all 每核一张细图。'core' 为旧值，按 core-all 处理。
   const mode = cpuMode === 'core' ? 'core-all' : cpuMode
   const { cpuCharts } = useMemo(() => {
-    if (mode === 'total' || coreN === 0) return { cpuCharts: undefined as undefined, cpuMulti: undefined as undefined }
+    if (mode === 'total' || coreN === 0) return { cpuCharts: undefined as undefined }
     // 逐核点序列（live = WS 帧；hist = cpu.core.<i> blob）
     const perCorePts: SparkPoint[][] = []
     for (let i = 0; i < coreN; i++) {
       perCorePts.push(isLive
         ? frames.map((f) => ({ t: f.ts_ms / 1000, v: (f.cpu.per_core?.[i] ?? 0) * 100 }))
-        : (hist?.[`cpu.core.${i}`] ?? []).map(([t, v]) => ({ t, v: v * 100 })))
+        : (hist?.[`cpu.core.${i}`] ?? []).filter(([, v]) => v != null && isFinite(v)).map(([t, v]) => ({ t, v: v * 100 })))
     }
-    // 类型均值（type 双图用）
-    const pPts: SparkPoint[] = []
-    const ePts: SparkPoint[] = []
-    if (isLive) {
-      for (const f of frames) {
-        const pc = f.cpu.per_core ?? []
-        if (!pc.length) continue
-        const t = f.ts_ms / 1000
-        ePts.push({ t, v: avgPct(pc.slice(0, eCount)) })
-        pPts.push({ t, v: avgPct(pc.slice(eCount)) })
-      }
-    } else {
-      const byTs = new Map<number, { e: number[]; p: number[] }>()
-      for (const [k, arr] of Object.entries(hist ?? {})) {
-        if (!k.startsWith('cpu.core.')) continue
-        const i = parseInt(k.slice('cpu.core.'.length), 10)
-        if (isNaN(i)) continue
-        for (const [t, v] of arr) {
-          let row = byTs.get(t)
-          if (!row) { row = { e: [], p: [] }; byTs.set(t, row) }
-          ;(i < eCount ? row.e : row.p).push(v * 100)
-        }
-      }
-      for (const t of [...byTs.keys()].sort((a, b) => a - b)) {
-        const row = byTs.get(t)!
-        if (row.p.length) pPts.push({ t, v: row.p.reduce((a, b) => a + b, 0) / row.p.length })
-        if (row.e.length) ePts.push({ t, v: row.e.reduce((a, b) => a + b, 0) / row.e.length })
-      }
-    }
-    const pCoreSeries = perCorePts.slice(eCount).map((pts, i) => ({ points: pts, color: coreColor(eCount + i), label: `P${i}` }))
-    const eCoreSeries = perCorePts.slice(0, eCount).map((pts, i) => ({ points: pts, color: coreColor(i), label: `E${i}` }))
     if (mode === 'type') {
+      // 类型均值
+      const typePts = (g: CoreGroup): SparkPoint[] => {
+        if (isLive) {
+          const out: SparkPoint[] = []
+          for (const f of frames) {
+            const pc = f.cpu.per_core ?? []
+            if (!pc.length) continue
+            out.push({ t: f.ts_ms / 1000, v: avgPct(pc.slice(g.start, g.start + g.count)) })
+          }
+          return out
+        }
+        const byTs = new Map<number, number[]>()
+        for (let i = g.start; i < g.start + g.count; i++) {
+          for (const p of perCorePts[i] ?? []) {
+            let row = byTs.get(p.t)
+            if (!row) { row = []; byTs.set(p.t, row) }
+            row.push(p.v)
+          }
+        }
+        return [...byTs.keys()].sort((a, b) => a - b).map((t) => {
+          const r = byTs.get(t)!
+          return { t, v: r.reduce((a, b) => a + b, 0) / r.length }
+        })
+      }
       return {
-        cpuCharts: [
-          { label: `P ×${pCount}`, color: '#10b981', series: [{ points: pPts, color: '#10b981' }] },
-          { label: `E ×${eCount}`, color: '#3b82f6', series: [{ points: ePts, color: '#3b82f6' }] },
-        ],
-        cpuMulti: undefined,
+        cpuCharts: groupsByLevel.map((g) => {
+          const color = coreStyle(g.label).color
+          return { label: `${g.label} ×${g.count}`, color, series: [{ points: typePts(g), color }] }
+        }),
       }
     }
     if (mode === 'core-type') {
       return {
-        cpuCharts: [
-          { label: `P ×${pCount}`, color: '#10b981', series: pCoreSeries },
-          { label: `E ×${eCount}`, color: '#3b82f6', series: eCoreSeries },
-        ],
-        cpuMulti: undefined,
+        cpuCharts: groupsByLevel.map((g) => ({
+          label: `${g.label} ×${g.count}`,
+          color: coreStyle(g.label).color,
+          series: perCorePts.slice(g.start, g.start + g.count).map((pts, i) => ({ points: pts, color: coreColor(g.start + i), label: `${g.label}${i}` })),
+        })),
       }
     }
     // core-all（补18b）：每核一张细图，上下排不重叠，各自 0–100%
     return {
       cpuCharts: perCorePts.map((pts, i) => ({
-        label: i < eCount ? `E${i}` : `P${i - eCount}`,
+        label: coreLabel(groups, i),
         color: coreColor(i),
         series: [{ points: pts, color: coreColor(i) }],
       })),
-      cpuMulti: undefined,
     }
-  }, [mode, frames, hist, isLive, coreN, eCount, pCount]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mode, frames, hist, isLive, coreN, groups]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const snap: Snapshot | null = snapshot
-  const th = config?.thresholds
   const latest = (name: string): number | null => {
     // 大数字一律优先最新 WS 帧（1Hz）——WS 与 timeMode 无关，hist 模式下帧照样在推，
     // 所以非 Live 模式的大数字也能秒级刷新（之前 hist 读历史末点 + stale snapshot → 冻住）。
@@ -301,8 +319,11 @@ export function Monitor() {
   const cpuUtil = lv(latest('cpu.util'), cur?.cpu.util, 0)
   const cpuTemp = lv(latest('cpu.temp_c'), cur?.cpu.temp_c, null)
   const pkgW = lv(latest('cpu.package_w'), cur?.cpu.package_w, null)
-  const pRes = lv(latest('cpu.p_residency'), cur?.cpu.p_residency, 0)
-  const eRes = lv(latest('cpu.e_residency'), cur?.cpu.e_residency, 0)
+  // 各核心类型当前利用率：直接由逐核数据按分组求均值
+  const nowPerCore = livePerCore.length ? livePerCore : curPerCore
+  const typeUtil = groupsByLevel.map((g) => ({ label: g.label, pct: avgPct(nowPerCore.slice(g.start, g.start + g.count)) }))
+  // 频率序列按 perflevel：freq_p_mhz = level 0，freq_e_mhz = level 1（名字是历史遗留）
+  const lvlLabel = (lvl: number) => groups.find((g) => g.level === lvl)?.label
   const load1 = lv(latest('cpu.load1'), cur?.cpu.load?.[0], null)
   const freqP = lv(latest('cpu.freq_p_mhz'), cur?.cpu.freq_p_mhz, null)
   const freqE = lv(latest('cpu.freq_e_mhz'), cur?.cpu.freq_e_mhz, null)
@@ -331,14 +352,10 @@ export function Monitor() {
   const wifi = cur?.wifi ?? null
   const tcp = cur?.tcp ?? 0
 
-  const tempAlert = cpuTemp != null && th != null && cpuTemp >= th.temp_c
   const pkgTotal = (pkgW ?? 0) + (gpuPower ?? 0) + (anePower ?? 0)
   // 补27：整机功率 = SMC PSTR 板级瓦数；helper 未装回落 SoC 合计
   const boardW = lv(latest('power.board_w'), cur?.cpu.board_w, null)
   const powerW = boardW ?? pkgTotal
-  const powerAlert = th != null && powerW >= th.package_w
-  const pressAlert = pressure === 'critical'
-  const ssdAlert = ssds.some((s) => (s.pct_used ?? 0) >= 90 || (s.critical_warning ?? 0) !== 0 || (s.media_errors ?? 0) > 0 || (s.temp_c ?? 0) >= 80)
 
   const subStats = (name: string, fmt: (v: number) => string) => {
     const s = stats(points[name] ?? [])
@@ -367,6 +384,14 @@ export function Monitor() {
   const visible = ordered
     // 'disk' token（无具体盘 id 入序时）展开为当前全部逐盘卡
     .flatMap((id) => (id === 'disk' ? diskIds : [id]))
+    // 已保存的卡序里只有当时在场的盘；之后新插上的盘不在卡序里——接在最后一张磁盘卡后面，
+    // 否则新盘永远没有卡片
+    .reduce<string[]>((acc, id, i, arr) => {
+      acc.push(id)
+      const lastDisk = arr.map((x) => x.startsWith('disk-')).lastIndexOf(true)
+      if (i === lastDisk) for (const d of diskIds) if (!arr.includes(d)) acc.push(d)
+      return acc
+    }, [])
     .filter((id) => !hidden.has(id))
     // 条件卡（用户反馈 2026-12-29）：电池仅当真有电池；风扇仅当真有风扇（fanless 机型服务端不合成）
     .filter((id) => (id !== 'battery' || batt != null) && (id !== 'fan' || fans.length > 0))
@@ -392,8 +417,8 @@ export function Monitor() {
       ...base,
       items: [
         { label: '总利用率', active: mode === 'total', onClick: () => patchCards({ cpu_display_mode: 'total' }) },
-        { label: '分核心类型（双图 P/E）', active: mode === 'type', onClick: () => patchCards({ cpu_display_mode: 'type' }) },
-        { label: '逐核心·分类型（双图）', active: mode === 'core-type', onClick: () => patchCards({ cpu_display_mode: 'core-type' }) },
+        { label: `分核心类型（${groupsByLevel.map((g) => g.label).join('/') || 'P/E'}）`, active: mode === 'type', onClick: () => patchCards({ cpu_display_mode: 'type' }) },
+        { label: '逐核心·分类型', active: mode === 'core-type', onClick: () => patchCards({ cpu_display_mode: 'core-type' }) },
         { label: '逐核心·全部（单图）', active: mode === 'core-all', onClick: () => patchCards({ cpu_display_mode: 'core-all' }) },
       ],
     }
@@ -658,11 +683,11 @@ export function Monitor() {
         value={(cpuUtil * 100).toFixed(0)} unit="%"
         sub={
           <>
-            P 集群 {(pRes * 100).toFixed(0)}% · E 集群 {(eRes * 100).toFixed(0)}%
+            {typeUtil.map((t) => `${t.label} 集群 ${t.pct.toFixed(0)}%`).join(' · ')}
             {pkgW != null && <> · package {pkgW.toFixed(1)} W</>}
             {cpuTemp != null && <> · {cpuTemp.toFixed(0)} °C</>}
             {load1 != null && <> · load {load1.toFixed(1)}</>}
-            {freqP != null && freqE != null && <> · P {fmtMhz(freqP)} / E {fmtMhz(freqE)}</>}
+            {freqP != null && <> · {lvlLabel(0) ?? 'P'} {fmtMhz(freqP)}{freqE != null && lvlLabel(1) && <> / {lvlLabel(1)} {fmtMhz(freqE)}</>}</>}
             {procCount > 0 && <> · {procCount} 进程 / {threadCount} 线程</>}
             {throttled && <span className="warn"> · 降频中</span>}
           </>
@@ -692,7 +717,7 @@ export function Monitor() {
           />
         ) : undefined}
         points={points['mem.used_gb']} color={GREEN} formatValue={fmtGb}
-        alert={pressAlert}
+        danger={pressure === 'critical'}
         xDomain={xDomain} onClick={() => open('mem')} onMenu={menuFor('mem')} onResizeStart={resizeFor('mem')}
       />
     ),
@@ -704,7 +729,13 @@ export function Monitor() {
           // 用户反馈 2026-12-29：删降级警告文案（"需 powermetrics（sudo）"等）
           gpuPower != null ? <>{gpuPower.toFixed(1)} W{gpuTemp != null && <> · {gpuTemp.toFixed(0)} °C</>}</> : gpuTemp != null ? <>{gpuTemp.toFixed(0)} °C</> : null
         }
-        points={points['gpu.power_w']} color={GREEN} formatValue={fmtW}
+        // 图表：有功耗画功耗；没有（powermetrics 不可用的机型/未装助手）退到利用率，再退到温度——不留空图
+        {...(points['gpu.power_w'].length
+          ? { points: points['gpu.power_w'], formatValue: fmtW, yFloor: 0 }
+          : points['gpu.util'].length
+            ? { points: points['gpu.util'], formatValue: (v: number) => `${v.toFixed(0)}%`, yFloor: 0 }
+            : { points: points['gpu.temp_c'], formatValue: fmtC })}
+        color={GREEN}
         xDomain={xDomain} onClick={() => open('gpu')} onMenu={menuFor('gpu')} onResizeStart={resizeFor('gpu')}
       />
     ),
@@ -714,12 +745,11 @@ export function Monitor() {
         value={cpuTemp != null ? cpuTemp.toFixed(1) : null} unit="°C"
         sub={
           <>
-            {gpuTemp != null ? <>GPU(tdev) {gpuTemp.toFixed(1)} °C</> : null}
+            {gpuTemp != null ? <>GPU {gpuTemp.toFixed(1)} °C</> : null}
             {thermal !== 'nominal' && <span className={thermal === 'critical' ? 'crit' : 'warn'}> · 热状态 {THERMAL_LABEL[thermal] ?? thermal}</span>}
           </>
         }
-        points={points['cpu.temp_c']} color={AMBER} threshold={th?.temp_c ?? null} formatValue={fmtC}
-        alert={tempAlert}
+        points={points['cpu.temp_c']} color={AMBER} formatValue={fmtC}
         xDomain={xDomain} onClick={() => open('temp')} onMenu={menuFor('temp')} onResizeStart={resizeFor('temp')}
       />
     ),
@@ -732,9 +762,8 @@ export function Monitor() {
             ? <>cpu {(pkgW ?? 0).toFixed(1)} · gpu {(gpuPower ?? 0).toFixed(1)}{anePower != null && <> · ane {anePower.toFixed(1)}</>}</>
             : null
         }
-        points={points['power.board_w']} color={GREEN} threshold={th?.package_w ?? null} formatValue={fmtW}
+        points={points['power.board_w']} color={GREEN} formatValue={fmtW}
         yFloor={0} // 功率非负；idle 0.x W 波动要看得见
-        alert={powerAlert}
         xDomain={xDomain} onClick={() => open('power')} onMenu={menuFor('power')} onResizeStart={resizeFor('power')}
       />
     ),
@@ -809,35 +838,45 @@ export function Monitor() {
     ),
   }
 
-  // 逐盘卡（用户反馈 2026-12-28：内置+外置全显示，每盘所有信息集中一卡）：
-  // IO 读写 + SMART（型号/温度/健康/读写 TB/通电 h）+ 容量（IOMedia Size；根卷 used 挂第一块盘）
-  const diskCard = (d: DiskDevIo, idx: number) => {
+  // 逐盘卡：大数字 = 可用空间；副行 = 健康度 · 温度 · SMART 结论 · 读写速率（有意义的放最前，
+  // 副行是单行截断的）；占用条；图表 = 该盘读/写两条线（按盘名取序列，每块盘都有）。
+  const fmtCap = (gb: number) => (gb >= 1000 ? `${(gb / 1000).toFixed(gb >= 10000 ? 1 : 2)} TB` : `${gb.toFixed(0)} GB`)
+  const diskCard = (d: DiskDevIo) => {
     const ssd = ssds.find((s) => s.bsd === d.name) ?? null
-    const hist = idx === 0 ? points['disk.d0_read_mbs'] : idx === 1 ? points['disk.d1_read_mbs'] : []
-    const alert =
-      (ssd?.pct_used ?? 0) >= 90 || (ssd?.critical_warning ?? 0) !== 0 || (ssd?.media_errors ?? 0) > 0 || (ssd?.temp_c ?? 0) >= 80
+    const size = d.size_gb ?? 0
+    const free = d.free_gb ?? null
+    const life = ssd?.life_pct ?? (ssd?.pct_used != null ? 100 - ssd.pct_used : null)
+    // 状态着色只看盘自己报告的故障：SMART 自检失败 / critical warning / 介质错误 / 寿命耗尽
+    const failing =
+      ssd?.overall === 'FAILED' || (ssd?.critical_warning ?? 0) !== 0 || (ssd?.media_errors ?? 0) > 0 || (life != null && life <= 5)
+    const pts = diskPoints[d.name] ?? { r: [], w: [] }
+    const capParts = free != null ? rateless(free) : size > 0 ? rateless(size) : null
     return (
       <Card
-        key={d.name} id={`disk-${d.name}`} title={d.display_name || d.name} icon={<IconDisk />}
-        value={rateParts(d.read_mbs).v} unit={`${rateParts(d.read_mbs).u} ↓`}
+        key={d.name} id={`disk-${d.name}`} title={`${d.display_name || d.name}${d.external ? ' · 外置' : ''}`} icon={<IconDisk />}
+        value={capParts ? capParts.v : null}
+        unit={capParts ? (free != null ? `${capParts.u} 可用${size > 0 ? ` / ${fmtCap(size)}` : ''}` : `${capParts.u} 容量`) : undefined}
         sub={
           <>
-            {d.name} · ↑ {fmtRate(d.write_mbs)}
+            {life != null && <span className={life <= 5 ? 'crit' : life <= 20 ? 'warn' : ''}>健康 {life.toFixed(0)}%</span>}
+            {ssd?.temp_c != null && <>{life != null && ' · '}{ssd.temp_c.toFixed(0)} °C</>}
+            {ssd && ssd.overall && <> · <span className={ssd.overall === 'FAILED' ? 'crit' : ''}>SMART {ssd.overall === 'PASSED' ? '正常' : ssd.overall === 'FAILED' ? '失败' : ssd.overall}</span></>}
+            {!ssd && <>无 SMART</>}
+            {' · '}↓ {fmtRate(d.read_mbs)} ↑ {fmtRate(d.write_mbs)}
+            {' · '}{d.name}
             {ssd?.model && <> · {ssd.model}</>}
-            {ssd?.temp_c != null && <> · {ssd.temp_c.toFixed(0)} °C</>}
-            {ssd?.pct_used != null && <> · 健康 {(100 - ssd.pct_used).toFixed(0)}%</>}
-            {ssd?.tb_read != null && ssd.tb_written != null && <> · 读 {ssd.tb_read.toFixed(1)} / 写 {ssd.tb_written.toFixed(1)} TB</>}
-            {ssd?.poh != null && <> · {ssd.poh.toFixed(0)} h</>}
-            {d.size_gb != null && d.size_gb > 0 && (
-              d.vol_used_gb != null
-                ? <> · 根卷 {d.vol_used_gb.toFixed(0)}/{d.size_gb.toFixed(0)} GB</>
-                : <> · {d.size_gb >= 1000 ? `${(d.size_gb / 1000).toFixed(1)} TB` : `${d.size_gb.toFixed(0)} GB`}</>
-            )}
+            {ssd?.tb_written != null && <> · 已写 {ssd.tb_written.toFixed(1)} TB</>}
+            {ssd?.poh != null && <> · 通电 {ssd.poh.toFixed(0)} h</>}
           </>
         }
-        points={hist} color={BLUE} formatValue={fmtRate}
+        extra={free != null && size > 0 ? <UsageBar used={Math.max(0, size - free)} total={size} /> : undefined}
+        multi={[
+          { points: pts.r, color: BLUE, label: '读' },
+          { points: pts.w, color: GREEN, label: '写' },
+        ]}
+        color={BLUE} formatValue={fmtRate}
         yFloor={0} // 用户反馈 2026-12-29：速率非负量，idle 全 0 时轴不冒负数
-        alert={alert}
+        danger={failing}
         xDomain={xDomain} onClick={() => open(`disk-${d.name}`)} onMenu={menuFor(`disk-${d.name}`)} onResizeStart={resizeFor(`disk-${d.name}`)}
       />
     )
@@ -863,9 +902,9 @@ export function Monitor() {
         {visible.map((id) => {
           let node: ReactNode = null
           if (id.startsWith('disk-')) {
-            const idx = diskIds.indexOf(id)
-            const d = cur?.disk.devices?.[idx]
-            node = d ? diskCard(d, idx) : null
+            // 按盘名找，不按序号（插拔后序号会变）
+            const d = cur?.disk.devices?.find((x) => `disk-${x.name}` === id)
+            node = d ? diskCard(d) : null
           } else {
             node = CARDS[id] ?? null
           }

@@ -1,7 +1,7 @@
 //! 温度：HID AppleVendor 传感器（macOS 27 上 SMC 不可用时的主温度路径，Stats 同款）。
 //! page 0xff00 usage 0x05 = 温度传感器；event type 15；值 = °C。
-//! 分组：PMU tdie* → cpu（取 max 做 CPU 温度卡）；PMU tdev* → gpu（推断）；
-//!       gas gauge battery → battery；NAND → nand；PMU tcal → other。
+//! 分组见 classify()：按关键词（tdie/pACC/eACC → cpu，名字含 GPU → gpu，…）；
+//! tdev 只在没有明确 GPU 传感器时才当作 GPU。
 
 use std::time::{Duration, Instant};
 
@@ -112,21 +112,57 @@ impl TempCollector {
                 if !(v.is_finite() && v > -50.0 && v < 150.0) {
                     continue;
                 }
-                let group = if name.starts_with("PMU tdie") {
-                    "cpu"
-                } else if name.starts_with("PMU tdev") {
-                    "gpu"
-                } else if name.contains("battery") || name.contains("gauge") {
-                    "battery"
-                } else if name.contains("NAND") {
-                    "nand"
-                } else {
-                    "other"
-                };
+                let group = classify(&name);
                 out.push(TempSensor { name, temp_c: v, group: group.into() });
             }
         }
+        // tdev（"device"）是谁的温度没有文档；没有任何明确的 GPU 传感器时沿用旧行为把它当 GPU
+        if !out.iter().any(|t| t.group == "gpu") {
+            for t in out.iter_mut().filter(|t| t.group == "tdev") {
+                t.group = "gpu".into();
+            }
+        }
         out
+    }
+}
+
+/// 传感器名 → 分组。不同 SoC 代际命名不同，这里按关键词而不是固定前缀：
+/// - M3："PMU tdie1"（CPU 裸片）、"PMU tdev1"、"PMU tcal"、"gas gauge battery"、"NAND CH0 temp"
+/// - 其他代际见过："PMU2 tdie1"、"pACC MTR Temp Sensor0"、"eACC MTR Temp Sensor0"、
+///   "GPU MTR Temp Sensor1"、"SOC MTR Temp Sensor0"
+pub fn classify(name: &str) -> &'static str {
+    let n = name.to_ascii_lowercase();
+    if n.contains("gpu") {
+        "gpu"
+    } else if n.contains("battery") || n.contains("gauge") {
+        "battery"
+    } else if n.contains("nand") {
+        "nand"
+    } else if n.contains("tdie") || n.contains("pacc") || n.contains("eacc") || n.contains("sacc") || n.contains("cpu") {
+        "cpu"
+    } else if n.contains("tdev") {
+        "tdev"
+    } else {
+        "other"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::classify;
+
+    #[test]
+    fn classifies_sensor_names_across_generations() {
+        assert_eq!(classify("PMU tdie1"), "cpu");
+        assert_eq!(classify("PMU2 tdie3"), "cpu"); // 旧代码 starts_with("PMU tdie") 会漏
+        assert_eq!(classify("pACC MTR Temp Sensor0"), "cpu");
+        assert_eq!(classify("eACC MTR Temp Sensor2"), "cpu");
+        assert_eq!(classify("GPU MTR Temp Sensor1"), "gpu"); // 旧代码归到 other → GPU 温度消失
+        assert_eq!(classify("PMU tdev1"), "tdev");
+        assert_eq!(classify("PMU2 tdev4"), "tdev");
+        assert_eq!(classify("gas gauge battery"), "battery");
+        assert_eq!(classify("NAND CH0 temp"), "nand");
+        assert_eq!(classify("PMU tcal"), "other");
     }
 }
 

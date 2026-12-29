@@ -10,7 +10,6 @@ interface Props {
   points: SparkPoint[]
   color: string
   height?: number
-  threshold?: number | null
   formatValue?: (v: number) => string
   formatTime?: (t: number) => string
   /** 历史模式的窗口边界 [from, to]：x 轴按窗口缩放，数据不足时缺失部分留空而非拉伸 */
@@ -27,7 +26,7 @@ interface Props {
 
 const W = 300
 
-export function Sparkline({ points, color, height = 44, threshold = null, formatValue, formatTime, xDomain, yDomain, yFloor, multi, hideYAxis }: Props) {
+export function Sparkline({ points, color, height = 44, formatValue, formatTime, xDomain, yDomain, yFloor, multi, hideYAxis }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const plotRef = useRef<HTMLDivElement>(null)
   const [hover, setHover] = useState<{ x: number; y: number; t: number } | null>(null)
@@ -40,11 +39,6 @@ export function Sparkline({ points, color, height = 44, threshold = null, format
       for (const p of s.points) { if (p.v == null || !isFinite(p.v)) continue; if (p.v < mn) mn = p.v; if (p.v > mx) mx = p.v }
     }
     if (!isFinite(mn)) { mn = 0; mx = 0 }
-    // 阈值只在与数据同量级时才拉伸纵轴（功耗卡阈值 150W 把 1-2W 的波动压成一条平线 = "卡住不动"的观感）
-    if (threshold != null && threshold <= Math.max(mx, yFloor ?? 0) * 2) {
-      mn = Math.min(mn, threshold)
-      mx = Math.max(mx, threshold)
-    }
     if (yDomain) { mn = yDomain[0]; mx = yDomain[1] }
     // 用户反馈 2026-12-29：纵轴下限钳制（风扇 rpm/硬盘速率 idle 全 0 → 自动轴 ±0.5 出负数刻度）
     if (yFloor != null) { mn = Math.max(mn, yFloor); if (mx < mn) mx = mn }
@@ -77,7 +71,7 @@ export function Sparkline({ points, color, height = 44, threshold = null, format
       return { d, area, color: s.color, filled }
     })
     return { paths: out, min: mn, max: mx }
-  }, [series, height, threshold, xDomain, yDomain, yFloor]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [series, height, xDomain, yDomain, yFloor]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const onMove = (e: React.MouseEvent) => {
     const el = plotRef.current
@@ -152,14 +146,6 @@ export function Sparkline({ points, color, height = 44, threshold = null, format
                   <path d={p.d} fill="none" stroke={p.color} strokeWidth={multi ? 1.5 : 2} vectorEffect="non-scaling-stroke" />
                 </g>
               ))}
-              {threshold != null && (
-                <line
-                  x1={0} x2={W}
-                  y1={height - 3 - ((threshold - min) / Math.max(1e-9, max - min)) * (height - 6)}
-                  y2={height - 3 - ((threshold - min) / Math.max(1e-9, max - min)) * (height - 6)}
-                  stroke="var(--red)" strokeWidth={1} strokeDasharray="4 3" opacity={0.7} vectorEffect="non-scaling-stroke"
-                />
-              )}
               {hover && (
                 <>
                   <line x1={hx} x2={hx} y1={0} y2={height} stroke="var(--text2)" strokeWidth={1} opacity={0.6} vectorEffect="non-scaling-stroke" />

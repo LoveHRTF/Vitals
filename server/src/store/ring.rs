@@ -126,6 +126,12 @@ fn frame_value(f: &Frame, name: &str) -> f64 {
                     return f.cpu.per_core.get(i).copied().unwrap_or(f64::NAN);
                 }
             }
+            // 逐盘：disk.<bsd>.read_mbs / disk.<bsd>.write_mbs（按盘名，不按序号）
+            if let Some((bsd, field)) = disk_series(name) {
+                return f.disk.devices.iter().find(|d| d.name == bsd)
+                    .map(|d| if field == "read_mbs" { d.read_mbs } else { d.write_mbs })
+                    .unwrap_or(f64::NAN);
+            }
             if let Some(tname) = name.strip_prefix("temp.") {
                 return f.temps.iter().find(|t| t.name == tname).map(|t| t.temp_c).unwrap_or(f64::NAN);
             }
@@ -166,3 +172,27 @@ pub const DEFAULT_SERIES: &[&str] = &[
     "disk.d0_read_mbs",
     "disk.d0_write_mbs",
 ];
+/// "disk.disk4.read_mbs" → ("disk4", "read_mbs")；聚合序列 "disk.read_mbs" 不匹配
+pub fn disk_series(name: &str) -> Option<(&str, &str)> {
+    let rest = name.strip_prefix("disk.")?;
+    let (bsd, field) = rest.rsplit_once('.')?;
+    if (field == "read_mbs" || field == "write_mbs") && bsd.starts_with("disk") {
+        Some((bsd, field))
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::disk_series;
+
+    #[test]
+    fn per_disk_series_names() {
+        assert_eq!(disk_series("disk.disk4.read_mbs"), Some(("disk4", "read_mbs")));
+        assert_eq!(disk_series("disk.disk12.write_mbs"), Some(("disk12", "write_mbs")));
+        assert_eq!(disk_series("disk.read_mbs"), None); // 聚合序列
+        assert_eq!(disk_series("disk.d0_read_mbs"), None); // 旧的按序号列
+        assert_eq!(disk_series("cpu.util"), None);
+    }
+}

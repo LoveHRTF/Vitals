@@ -190,7 +190,7 @@ body {
 .card .card-extra .mem-bar { margin-top: 1px; height: 6px; width: 100%; }
 .card .card-sub .warn { color: var(--amber); }
 .card .card-sub .crit { color: var(--red); font-weight: 600; }
-.card.alert .card-value { color: var(--red); }
+.card.danger .card-value { color: var(--red); }
 /* 补15：sparkline 填充卡片剩余高度（定高卡内 flex），不再固定 44/64 */
 .card .spark { margin-top: auto; flex: 1 1 auto; min-height: 0; height: auto !important; display: flex; gap: 5px; }
 
@@ -233,7 +233,6 @@ body {
 .annot-list { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px; }
 .annot-list .annot { font-size: 12px; color: var(--text2); padding: 3px 0; display: flex; gap: 8px; }
 .annot-list .annot .ts { font-variant-numeric: tabular-nums; flex: none; }
-.annot-list .annot .kind-alert { color: var(--red); }
 .hint { font-size: 11px; color: var(--text2); opacity: 0.75; margin-top: 8px; }
 
 /* ---- 热力图 / timeline ---- */
@@ -288,15 +287,6 @@ body {
   border-radius: 8px; padding: 5px 10px; font-size: 13px; font-family: var(--font);
 }
 .hub-empty { color: var(--text2); padding: 40px; text-align: center; }
-
-/* ---- 告警 toast ---- */
-.toast-zone { position: fixed; bottom: 18px; right: 18px; z-index: 200; display: flex; flex-direction: column; gap: 8px; }
-.toast {
-  background: var(--card); border: 1px solid var(--red); border-radius: 12px;
-  padding: 10px 14px; font-size: 13px; max-width: 340px;
-  box-shadow: 0 6px 24px rgba(0,0,0,0.45);
-}
-.toast .toast-title { color: var(--red); font-weight: 600; margin-bottom: 2px; }
 
 button { font-family: var(--font); }
 /* ---- 测试轮新增：ErrorBoundary / 权限按钮 / 应用内注释输入 ---- */
@@ -388,7 +378,6 @@ button { font-family: var(--font); }
 }
 .event-row .ts { color: var(--text2); font-variant-numeric: tabular-nums; flex: none; font-size: 12px; }
 .event-row .kind { flex: none; font-size: 11px; border-radius: 4px; padding: 1px 6px; }
-.event-row .kind.alert { background: rgba(239,68,68,0.15); color: var(--red); }
 .event-row .kind.manual { background: rgba(59,130,246,0.15); color: var(--blue); }
 .event-row .kind.service { background: rgba(16,185,129,0.15); color: var(--green); }
 .event-filter { display: flex; gap: 6px; margin-bottom: 4px; }

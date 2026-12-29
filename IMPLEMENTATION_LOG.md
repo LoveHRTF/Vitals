@@ -5,6 +5,22 @@
 
 ---
 
+## 2026-12-29（第十八轮）· 文档按代码核对 + 核对中发现的 5 个问题修复
+
+README / DESIGN 按代码重新核对（README 重写为实际行为，DESIGN 加 §0 差异表）。核对时发现并修复：
+
+1. **LAN 下 token 鉴权形同虚设**：`GET /api/v1/config`（响应含 token）、`/device`、`/collectors`、`/metrics` 没有鉴权。改为 `/api/v1/*` + `/metrics` 统一走 `require_auth` 中间件（loopback 豁免）；顺带 `/history`、`POST /config` 现在也认 `?token=`。
+2. **hub 读端点不鉴权**：`hosts` / `snapshot` / `history` 加中间件，loopback 豁免、远程需 Bearer；push 行为不变。
+3. **`--lan` 写回 config**：改为只对本次进程生效（`AppState.lan_override`），持久化只经 `POST /api/v1/config`。config 响应的 `lan_enabled` 为生效值，新增 `lan_persisted`。
+4. **无风扇判定**（补29 的说法与代码不符）：`helper_fans()` 改返回 `Option`，区分"助手没数据"（None → 推断）与"助手报 FNum=0"（Some(空) → 藏卡）。helper 断连时清掉其风扇 / board_w 读数，不再抱着旧值。
+5. **功耗告警口径**（补27 说已改 board，实际没改）：`power_for_alert` 板级优先、缺省回落 SoC 合计；About 阈值标签同步。
+
+另：`parses_power_freq_residency_throttle` 测试一直是红的（断言采样块头行返回 true，而 `parse_line` 对它返回 false 是设计行为），改断言。
+
+验证：`cargo test -p vitalsd` 4/4；临时实例（独立 VITALS_HOME、端口 18787/18788）经本机 LAN IP 实测——无 token 六个端点全 401、响应不含 token，三种 token 传法 200，WS 升级 101；`--lan` 运行后 config.json 仍 `lan_enabled=false`，不带 `--lan` 重启后 LAN IP 连接被拒；阈值调 5W 时 SoC 合计 2.1W / 板级 16W，告警按"整机功耗 15.5W"触发；hub 远程无 token 401、Bearer 200，agent→hub→serve 代理链路通。未实测：FNum=0 的无风扇机型（本机有风扇，只有单元测试覆盖判定逻辑）。
+
+---
+
 ## 2026-12-29（第十七轮·补29）· 风扇数改读 FNum 权威键 + 全 Apple Silicon 支持面盘点（build 2026-12-29AP）
 
 用户问：现在的支持所有 ARM 芯片的 Mac 吗？盘点各部件跨机型通用性时发现 fanless 判定靠 `model.starts_with("MacBookAir")` 前缀猜——不够通用。

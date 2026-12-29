@@ -8,6 +8,9 @@ pub struct DeviceInfo {
     pub model: String,
     pub chip: String,
     pub cores: Cores,
+    /// 核心类型（按 CPU 索引顺序）；旧快照缺省为空 → 前端回落 cores.p/e
+    #[serde(default)]
+    pub core_types: Vec<CoreType>,
     pub ram_gb: f64,
     pub os: String,
     pub uptime_s: u64,
@@ -40,10 +43,25 @@ pub struct DeviceInfo {
     pub usb_devices: Vec<String>,
 }
 
+/// 旧字段：p = perflevel0 核数，e = perflevel1 核数（名字是历史遗留；S+P 机型上 p 实为 S 核数）。
+/// 新代码一律用 DeviceInfo.core_types。
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default)]
 pub struct Cores {
     pub p: u32,
     pub e: u32,
+}
+
+/// 一种核心类型（sysctl hw.perflevelN）。DeviceInfo.core_types 按 **CPU 索引顺序** 排列：
+/// per_core[0..count0] 属于第一项，依此类推。
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct CoreType {
+    /// 单字母标签：P / E / S …（取 hw.perflevelN.name 首字母）
+    pub label: String,
+    /// 系统给的全名：Performance / Efficiency / Super …
+    pub name: String,
+    pub count: u32,
+    /// perflevel 序号（0 = 性能最高一级）
+    pub level: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -61,7 +79,8 @@ pub struct CpuMetrics {
     /// 负载平均 1/5/15（getloadavg）
     #[serde(default)]
     pub load: [f64; 3],
-    /// P/E 集群当前频率 MHz（powermetrics cpu_power，sudo；无 sudo → None）
+    /// 集群当前频率 MHz（powermetrics cpu_power）。freq_p = perflevel0 那一级，freq_e = perflevel1
+    /// 那一级（名字是历史遗留；S+P 机型上分别是 S 和 P）。
     #[serde(default)]
     pub freq_p_mhz: Option<f64>,
     #[serde(default)]
@@ -137,11 +156,12 @@ pub struct DiskDevIo {
     /// 整盘容量 GB（IOMedia Size，十进制；0 = 未知）
     #[serde(default)]
     pub size_gb: f64,
-    /// 根卷（"/"）used/free GB——只挂在第一块盘（内置盘承载根卷惯例）
+    /// 该物理盘上已挂载卷的可用空间合计 GB（APFS 容器只计一次）；没有已挂载卷 → None
     #[serde(default)]
-    pub vol_used_gb: Option<f64>,
+    pub free_gb: Option<f64>,
+    /// 外置盘
     #[serde(default)]
-    pub vol_free_gb: Option<f64>,
+    pub external: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -192,7 +212,11 @@ pub struct SsdInfo {
     pub tb_written: Option<f64>,
     pub media_errors: Option<f64>,
     pub critical_warning: Option<f64>,
+    /// "PASSED" / "FAILED" / ""（未知：盘没给出 SMART 自检结论）
     pub overall: String,
+    /// 剩余寿命 %（NVMe = 100 − percentage_used；SATA = 厂商磨损属性的归一化值）
+    #[serde(default)]
+    pub life_pct: Option<f64>,
 }
 
 /// 进程 Top 表行（proc_listpids + proc_pid_rusage，2s 节流）
@@ -349,16 +373,7 @@ pub struct Annotation {
     pub region_from: Option<i64>,
     #[serde(default)]
     pub region_to: Option<i64>,
-    /// alert | manual | service | lan
+    /// manual | service（旧库里可能还有历史遗留的 alert 行）
     #[serde(default)]
     pub kind: String,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct AlertEvent {
-    pub ts: i64,
-    pub metric: String,
-    pub level: u8, // 0 ok, 1 warn, 2 critical
-    pub value: f64,
-    pub message: String,
 }

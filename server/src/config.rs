@@ -1,35 +1,8 @@
-//! 配置：端口/LAN/token/阈值/powermetrics 开关。持久化 {app_support}/config.json（0600）。
+//! 配置：端口/LAN/token/卡片布局/保留时长。旧 config.json 里的告警字段（thresholds/notify/…）加载时被忽略，下次保存即消失。持久化 {app_support}/config.json（0600）。
 //! token 首次启动随机生成。Keychain 镜像为 best-effort（headless/SSH 下 keychain 可能锁，文件兜底）。
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct Thresholds {
-    /// CPU 温度 critical 阈值（°C），warn = 阈值 - 10
-    pub temp_c: f64,
-    /// package 功耗（CPU+GPU+ANE）critical 阈值（W），warn = 0.8×
-    pub package_w: f64,
-}
-
-impl Default for Thresholds {
-    fn default() -> Self {
-        Self { temp_c: 95.0, package_w: 150.0 }
-    }
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
-pub struct NotifyChannels {
-    /// 通用 webhook（POST JSON {title, message, level}）
-    #[serde(default)]
-    pub webhook: String,
-    /// Bark App（https://api.day.app/<key>/<title>/<body>）
-    #[serde(default)]
-    pub bark: String,
-    /// ntfy.sh topic（POST https://ntfy.sh/<topic>）
-    #[serde(default)]
-    pub ntfy: String,
-}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Config {
@@ -37,7 +10,6 @@ pub struct Config {
     pub lan_enabled: bool,
     pub token: String,
     pub powermetrics_enabled: bool,
-    pub thresholds: Thresholds,
     ///  informational：LaunchAgent 是否已装（真正状态看 launchctl）
     pub autostart: bool,
     /// 隐藏的主界面卡片（R2.1 Feature #2）
@@ -50,12 +22,6 @@ pub struct Config {
     /// 缺省空 → 前端按内置默认（cpu/mem/gpu=1）
     #[serde(default)]
     pub card_sizes: std::collections::HashMap<String, u8>,
-    /// 告警通知渠道（R2.3 Feature #6）
-    #[serde(default)]
-    pub notify: NotifyChannels,
-    /// 告警静默截止 epoch 秒（0=不静默；R2.3 追加 C）
-    #[serde(default)]
-    pub alert_silence_until: i64,
     /// 自定义序列卡（R2.3 元功能：series picker，值如 "cpu.load1"）
     #[serde(default)]
     pub custom_series: Vec<String>,
@@ -89,13 +55,10 @@ impl Default for Config {
             lan_enabled: false,
             token: gen_token(),
             powermetrics_enabled: true,
-            thresholds: Thresholds::default(),
             autostart: false,
             hidden_cards: Vec::new(),
             card_order: Vec::new(),
             card_sizes: std::collections::HashMap::new(),
-            notify: NotifyChannels::default(),
-            alert_silence_until: 0,
             custom_series: Vec::new(),
             toolbar_time_controls: true,
             tray_readout: false,

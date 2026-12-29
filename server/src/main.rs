@@ -65,6 +65,7 @@ fn main() -> anyhow::Result<()> {
             }
             "--compact" => mode = "compact",
             "--probe-hid" => mode = "probe-hid",
+            "--probe" => mode = "probe",
             "--seed-fixture" => {
                 // 合成历史数据（TEST-PLAN §2）：--seed-fixture 60d
                 let spec = args.get(i + 1).cloned().unwrap_or_else(|| "30d".into());
@@ -125,6 +126,23 @@ fn main() -> anyhow::Result<()> {
             println!("compaction done (retention {}d)", retention);
             Ok(())
         }
+        "probe" => {
+            // 新机型排查用：核心拓扑 + HID 温度传感器分组 + SMC 键。不需要 root。
+            println!("model: {}", vitalsd::ffi::mach::sysctl_str("hw.model").unwrap_or_default());
+            println!("chip: {}", vitalsd::ffi::mach::sysctl_str("machdep.cpu.brand_string").unwrap_or_default());
+            println!("\n=== core types (CPU index order) ===");
+            for t in vitalsd::collectors::cpu::core_types() {
+                println!("  {} ({}) ×{}  perflevel{}", t.label, t.name, t.count, t.level);
+            }
+            println!("\n=== HID temperature sensors ===");
+            let mut tc = vitalsd::collectors::TempCollector::new();
+            for t in tc.sample() {
+                println!("  [{}] {} = {:.1}", t.group, t.name, t.temp_c);
+            }
+            println!("\n=== SMC ===");
+            print!("{}", vitalsd::collectors::smc::probe_report());
+            Ok(())
+        }
         "probe-hid" => {
             use vitalsd::ffi::cf::*;
             use vitalsd::ffi::iokit::*;
@@ -166,8 +184,8 @@ fn main() -> anyhow::Result<()> {
                 }
                 CFRelease(svcs);
             }
-            println!("\n=== SMC fan probe ===");
-            print!("{}", unsafe { vitalsd::collectors::smc::probe_smc_fan() });
+            println!("\n=== SMC probe ===");
+            print!("{}", vitalsd::collectors::smc::probe_report());
             println!("\n=== IOReport fan probe ===");
             print!("{}", unsafe { vitalsd::collectors::smc::probe_ioreport_fan() });
             Ok(())

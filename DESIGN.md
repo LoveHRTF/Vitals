@@ -8,6 +8,31 @@
 
 ---
 
+## 0. 与当前实现的差异（2026-12-29 按代码核对）
+
+本文是**设计意图**，正文保留原样以便追溯决策。下表列出正文与代码不一致之处；当前实际行为以 `README.md` 和代码为准。
+
+| 正文位置 | 设计写法 | 代码实际 |
+|---|---|---|
+| R3、§2 结论、§4 采集表 | IOReport / AppleSMC 无 sudo 拿全功耗、GPU、ANE、温度、风扇 | macOS 27 上 IOReport 值 API 消失、用户态 SMC 不可用。温度走 HID 传感器；功耗 / 频率 / GPU 利用率走 powermetrics（需特权助手或免密 sudo）；风扇与板级功率由特权助手读 SMC；ANE 利用率无路径 |
+| §3 架构图 | 采集器列表含 gpu / ane（IOReport） | 没有独立的 gpu / ane 采集器，数值来自 power 采集器；另有 temp(HID)、thermal、proc、ssd、wifi、selfmon、device |
+| §3、R6、M4 | 分级保留 1s×24h / 1min×90d / 5min×1y | 1s×24h，之后 1min，保留到 `log_retention_days`（默认 7 天）即删除；5min 档表存在但实际不留数据 |
+| §3 架构图 | Tauri shell 提供"暴露到 LAN"开关与开机自启 | 托盘菜单只有 打开 / 退出；LAN 只能经 `--lan`（仅本次进程，不持久化）或 `POST /api/v1/config`（持久化），自启只能经 `--install-service` |
+| §4 特权助手 | 攻击面只有 powermetrics + 只读 SMC | 属实；但 socket 权限 0666，本机任意用户可读广播 |
+| §4 | SoC key 表 toml 化 | `server/data/smc_keys.toml` 存在，但只被旧的 84 字节用户态 SMC 采集器使用，该采集器在 macOS 27 上不可用 |
+| §5 鉴权 | token 存 Keychain；LAN 访问需 token | token 明文存 `config.json`（0600）。`/api/v1/*` 与 `/metrics` 经统一中间件鉴权（loopback 豁免） |
+| §5 About"服务与访问"卡 | 状态 [停止]、开机自启开关、暴露到局域网开关 | 没有停止按钮，两个开关已移除；该卡现有：日志保留时长、顶栏时间控件开关、托盘读数开关、端口、地址、token、mDNS |
+| §5 API 草图 | `snapshot` / `device` / `history` / `annotations` / `stream` | 另有 `export`、`config`、`collectors`、`alerts/stream`、`hub/*`、`power/sudo`、`helper/install`、`helper/status`、`client-log`、`/metrics` |
+| §6 Monitor 布局 | CPU + 内存 2 大卡，GPU / 温度 / 功耗 / ANE / 磁盘 / 网络 / 电池 / 风扇 8 小卡 | CPU / 内存 / GPU 3 大卡 + 功耗 / 温度 / 风扇 / 逐盘卡 / 网络 / 电池 / 进程；无 ANE 卡；卡片可隐藏、拖拽排序、三档大小 |
+| §6 布局图 | 顶栏 `[Live ●]` 徽章 | 徽章已移除，只留 Live 按钮和预设按钮组 |
+| §6 历史查看 | 常驻逐核热力图；Cmd+drag 加区域注释；内存压力 / thermalState / 电池三条 timeline | 热力图只在 CPU 展开视图；注释是 Cmd/Ctrl+click 加点，shift+拖拽为平移；timeline 只有内存压力和电池两条 |
+| §6 About 布局 | 三卡 | 五卡：本机配置 / 告警与通知 / 服务与访问 / 采集器诊断 / 自定义序列卡 |
+| §7 Rust crate | `sysinfo` 兜底、bindgen 生成绑定 | 未使用 sysinfo 和 bindgen；FFI 全部手写（`server/src/ffi/`）。实际依赖见 `server/Cargo.toml` |
+| M5 | 阈值告警：温度 / 功耗 / 内存压力 | 七项：另有 SSD 温度、SSD 健康、电池健康、CPU 节流；另有 webhook / Bark / ntfy 渠道与静默 |
+| M6 | agent 为 `vitalsd --serve` headless 上报 | agent 是独立模式 `vitalsd --agent <url>` |
+
+---
+
 ## 1. 背景与目标
 
 参考截图的两个界面：
@@ -91,7 +116,7 @@
     Tauri 2 App shell                  `vitalsd --serve`
     ├─ 窗口 + 菜单栏托盘                ├─ bind 0.0.0.0:8787
     ├─ "暴露到 LAN" 开关                ├─ token 鉴权
-    ├─ 开机自启 (LaunchAgent)           └─ mDNS 广播 _resource-dash._tcp
+    ├─ 开机自启 (LaunchAgent)           └─ mDNS 广播 _vitals._tcp       
     └─ WKWebView 加载同一 SPA
            │                                  │
            ▼                                  ▼
@@ -134,7 +159,8 @@ macOS 27 实测：IOReport 值 API 已死、Generation-4 AppleSMCClient 对用�
 
 - **`vitals-helper`**（独立 bin，随 App bundle Resources 分发）：root LaunchDaemon（`com.vitals.helper`，RunAtLoad + KeepAlive）。
   - spawn `powermetrics --samplers cpu_power,gpu_power,ane_power -i 1000` 流式读 stdout，逐行广播 `{"pm":"…"}`；
-  - 每 5s 读 SMC 风扇：open `AppleSMC` + 80 字节 Message 两遍读（GET_KEY_INFO→READ_BYTES，selector 2）取 `FNum`/`F0Ac..FnAc`；通 → 广播 `{"type":"fans","fans":[{name,rpm,inferred:false}]}`（补23 已实测通，真实 rpm）；
+  - 每 1s 读 SMC 板级功率 `PSTR`，广播 `{"type":"pwr","board_w":w}`（补27）；
+  - 每 1s（补27d，原为 5s）读 SMC 风扇：open `AppleSMC` + 80 字节 Message 两遍读（GET_KEY_INFO→READ_BYTES，selector 2）取 `FNum`/`F0Ac..FnAc`；通 → 广播 `{"type":"fans","fans":[{name,rpm,inferred:false}]}`（补23 已实测通，真实 rpm）；
   - socket `/var/run/vitals-helper.sock`（0666，多客户端广播，newline-delimited JSON）。
 - **App 侧**：power 采集器优先连 socket（`{"pm"}` 喂现有 parse_line；`{"fans"}` 覆盖温度推断为真实 rpm）；socket 不在 → 回落 `sudo -n powermetrics` 子进程（现状）。
 - **安装**：About「采集器诊断」一键安装 → osascript 管理员弹窗一次：二进制拷 `/Library/PrivilegedHelperTools/vitals-helper` + 写 `/Library/LaunchDaemons/com.vitals.helper.plist` + `launchctl bootstrap`。装完零弹窗、零 sudoers 依赖。

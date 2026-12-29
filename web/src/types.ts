@@ -4,6 +4,8 @@ export interface DeviceInfo {
   model: string
   chip: string
   cores: { p: number; e: number }
+  /** 核心类型，按 CPU 序号顺序（per_core 的排列）；level 0 = 性能最高 */
+  core_types?: { label: string; name: string; count: number; level: number }[]
   ram_gb: number
   os: string
   uptime_s: number
@@ -48,9 +50,11 @@ export interface MemMetrics {
 }
 export interface DiskDevIo {
   name: string; display_name?: string; read_mbs: number; write_mbs: number
+  /** 整盘容量（GB，十进制） */
   size_gb?: number
-  vol_used_gb?: number | null
-  vol_free_gb?: number | null
+  /** 该物理盘上的可用空间（APFS 容器可用 + 其它已挂载卷可用）；未知 = null */
+  free_gb?: number | null
+  external?: boolean
 }
 export interface DiskMetrics { read_mbs: number; write_mbs: number; devices?: DiskDevIo[] }
 export interface IfaceMetrics {
@@ -66,7 +70,11 @@ export interface SsdInfo {
   bsd: string; model: string; serial: string; fw: string
   temp_c: number | null; pct_used: number | null; available_spare: number | null
   poh: number | null; tb_read: number | null; tb_written: number | null
-  media_errors: number | null; critical_warning: number | null; overall: string
+  media_errors: number | null; critical_warning: number | null
+  /** PASSED / FAILED / ""（盘没给出结论） */
+  overall: string
+  /** 剩余寿命 %（NVMe = 100 − percentage_used；SATA = 磨损属性归一化值） */
+  life_pct?: number | null
 }
 export interface ProcessInfo {
   pid: number; name: string; cpu_pct: number; mem_mb: number
@@ -119,21 +127,12 @@ export interface Annotation {
   kind: string
 }
 
-export interface AlertEvent {
-  ts: number
-  metric: string
-  level: number
-  value: number
-  message: string
-}
-
 export interface ConfigResponse {
   build?: string
   port: number
   lan_enabled: boolean
   token: string
   powermetrics_enabled: boolean
-  thresholds: { temp_c: number; package_w: number }
   autostart: boolean
   lan_url: string
   mdns_name: string
@@ -143,8 +142,6 @@ export interface ConfigResponse {
   card_order?: string[]
   /** 卡片大小档位：0=小 1=大(2列) 2=特大(2列×2倍高)；缺省按内置默认 */
   card_sizes?: Record<string, number>
-  notify?: { webhook?: string; bark?: string; ntfy?: string }
-  alert_silence_until?: number
   custom_series?: string[]
   toolbar_time_controls?: boolean
   tray_readout?: boolean

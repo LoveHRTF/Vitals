@@ -14,8 +14,8 @@ export interface CardProps {
   extra?: ReactNode
   points?: SparkPoint[]
   color: string               // green | amber | blue 语义色
-  threshold?: number | null
-  alert?: boolean
+  /// 状态着色（红）：设备自身报告的异常——内存压力 critical、SMART 自检失败等。不是告警，没有阈值、不发通知
+  danger?: boolean
   big?: boolean
   formatValue?: (v: number) => string
   xDomain?: [number, number]
@@ -37,13 +37,13 @@ export interface CardProps {
 
 type MenuCb = { hide: () => void; items?: { label: string; active?: boolean; onClick: () => void }[] }
 
-export function Card({ id, title, icon, value, unit, sub, extra, points = [], color, threshold, alert, big, formatValue, xDomain, onClick, onMenu, onResizeStart, multi, yDomain, yFloor, charts, chartsCompact }: CardProps) {
+export function Card({ id, title, icon, value, unit, sub, extra, points = [], color, danger, big, formatValue, xDomain, onClick, onMenu, onResizeStart, multi, yDomain, yFloor, charts, chartsCompact }: CardProps) {
   const [menuOpen, setMenuOpen] = useState(false)
   const hasCharts = !!charts && charts.length > 1
   return (
-    <div className={`card ${big ? 'big' : 'small'} ${alert ? 'alert' : ''} ${hasCharts ? (chartsCompact ? 'has-charts-compact' : 'has-charts') : ''}`} onClick={onClick} data-card={id}>
+    <div className={`card ${big ? 'big' : 'small'} ${danger ? 'danger' : ''} ${hasCharts ? (chartsCompact ? 'has-charts-compact' : 'has-charts') : ''}`} onClick={onClick} data-card={id}>
       <div className="card-head">
-        <span className="card-icon" style={{ color: alert ? 'var(--red)' : color }}>{icon}</span>
+        <span className="card-icon" style={{ color: danger ? 'var(--red)' : color }}>{icon}</span>
         <span className="card-title">{title}</span>
         {onMenu && (
           <span className="card-menu" onClick={(e) => { e.stopPropagation(); setMenuOpen((v) => !v) }}>
@@ -78,7 +78,7 @@ export function Card({ id, title, icon, value, unit, sub, extra, points = [], co
           ))}
         </div>
       ) : (
-        <Sparkline points={points} color={alert ? 'var(--red)' : color} height={big ? 64 : 44} threshold={threshold} formatValue={formatValue} xDomain={xDomain} multi={multi} yDomain={yDomain} yFloor={yFloor} />
+        <Sparkline points={points} color={danger ? 'var(--red)' : color} height={big ? 64 : 44} formatValue={formatValue} xDomain={xDomain} multi={multi} yDomain={yDomain} yFloor={yFloor} />
       )}
       {onResizeStart && (
         <span
@@ -88,6 +88,18 @@ export function Card({ id, title, icon, value, unit, sub, extra, points = [], co
           onClick={(e) => e.stopPropagation()}
         />
       )}
+    </div>
+  )
+}
+
+/// 磁盘占用条：已用 / 总容量
+export function UsageBar({ used, total }: { used: number; total: number }) {
+  const pct = total > 0 ? Math.min(100, Math.max(0, (used / total) * 100)) : 0
+  const color = pct >= 95 ? 'var(--red)' : pct >= 85 ? 'var(--amber)' : 'var(--blue)'
+  return (
+    <div className="mem-bar" title={`已用 ${used.toFixed(0)} GB / ${total.toFixed(0)} GB（${pct.toFixed(0)}%）`}>
+      <span style={{ width: `${pct}%`, background: color }} />
+      <span className="mem-bar-free" style={{ width: `${100 - pct}%` }} />
     </div>
   )
 }
