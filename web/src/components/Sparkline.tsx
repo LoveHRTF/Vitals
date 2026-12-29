@@ -40,7 +40,11 @@ export function Sparkline({ points, color, height = 44, threshold = null, format
       for (const p of s.points) { if (p.v == null || !isFinite(p.v)) continue; if (p.v < mn) mn = p.v; if (p.v > mx) mx = p.v }
     }
     if (!isFinite(mn)) { mn = 0; mx = 0 }
-    if (threshold != null) { mn = Math.min(mn, threshold); mx = Math.max(mx, threshold) }
+    // 阈值只在与数据同量级时才拉伸纵轴（功耗卡阈值 150W 把 1-2W 的波动压成一条平线 = "卡住不动"的观感）
+    if (threshold != null && threshold <= Math.max(mx, yFloor ?? 0) * 2) {
+      mn = Math.min(mn, threshold)
+      mx = Math.max(mx, threshold)
+    }
     if (yDomain) { mn = yDomain[0]; mx = yDomain[1] }
     // 用户反馈 2026-12-29：纵轴下限钳制（风扇 rpm/硬盘速率 idle 全 0 → 自动轴 ±0.5 出负数刻度）
     if (yFloor != null) { mn = Math.max(mn, yFloor); if (mx < mn) mx = mn }

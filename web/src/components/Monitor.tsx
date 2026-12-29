@@ -30,6 +30,11 @@ const FRAME_SERIES: Record<string, (f: Frame) => number | null> = {
   'cpu.util': (f) => f.cpu.util,
   'cpu.temp_c': (f) => f.cpu.temp_c,
   'cpu.package_w': (f) => f.cpu.package_w,
+  // 用户反馈 2026-12-29：功耗卡画整机（SoC combined = cpu+gpu+ane，即 powermetrics "Combined Power"），不是只画 CPU
+  'power.total_w': (f) =>
+    f.cpu.package_w == null && f.gpu.power_w == null
+      ? null
+      : (f.cpu.package_w ?? 0) + (f.gpu.power_w ?? 0) + (f.ane.power_w ?? 0),
   'cpu.p_residency': (f) => f.cpu.p_residency,
   'cpu.e_residency': (f) => f.cpu.e_residency,
   'cpu.load1': (f) => f.cpu.load?.[0] ?? null,
@@ -708,7 +713,8 @@ export function Monitor() {
             ? <>cpu {(pkgW ?? 0).toFixed(1)} · gpu {(gpuPower ?? 0).toFixed(1)}{anePower != null && <> · ane {anePower.toFixed(1)}</>}</>
             : null
         }
-        points={points['cpu.package_w']} color={GREEN} threshold={th?.package_w ?? null} formatValue={fmtW}
+        points={points['power.total_w']} color={GREEN} threshold={th?.package_w ?? null} formatValue={fmtW}
+        yFloor={0} // 功率非负；idle 0.x W 波动要看得见
         alert={powerAlert}
         xDomain={xDomain} onClick={() => open('power')} onMenu={menuFor('power')} onResizeStart={resizeFor('power')}
       />

@@ -5,6 +5,20 @@
 
 ---
 
+## 2026-12-29（第十七轮·补26）· 功耗卡：整机功率序列 + 轴修正 + helper 踢客户端根因（build 2026-12-29AF）
+
+用户：功耗不是整机功耗（好像一直 CPU）、而且会卡住不动。
+
+- **整机序列**：新增 `power.total_w` = cpu+gpu+ane（即 powermetrics "Combined Power (CPU + GPU + ANE)"，实测逐块相等）。server ring（frame_value + 序列列表）+ 前端 FRAME_SERIES 都加；功耗卡 sparkline 改画 total，大数字本就是 total，图与数终于一致。
+- **轴被阈值压平**：Sparkline 原来无条件把 threshold 拉进纵轴（功耗阈值默认 150W → idle 1-2W 的波动压成贴底平线 = "卡住"观感）。改：阈值仅在与数据同量级（≤2× 数据 max）时才拉伸；功耗卡加 yFloor=0。现在轴随数据（如 1.6–8.7W），波动可见。
+- **冻住根因（helper）**：`vitals-helper` accept 后把 socket 设 **nonblocking**，broadcast 同步 `write_all`——客户端内核缓冲一满即 `WouldBlock` → `.is_ok()` false → **客户端被静默踢出 clients vec**。app 的 run_helper 连接就是这样被踢的；旧代码 EOF 返回 Ok → helper_ok=true → 跳过子进程回落干等 60s = 功耗冻住盲窗（实测 12-20s+ 全客户端同冻，helper 直连探针却正常流）。
+  - 修 1：helper 不再设 nonblocking（阻塞写，慢客户端只拖慢广播一拍不丢人）。
+  - 修 2：app run_helper 加 10s 读 watchdog——静默即 Err 落 `sudo -n powermetrics` 子进程兜底。
+  - 修 3：spawn 循环里短命连接（<10s EOF）不算 helper 成功，直接落子进程。
+- **验证**：重启后 60s 探针 12 个不同值无冻；截图轴 1.6–8.7W 曲线活；r2_ui_test 107/107。
+
+---
+
 ## 2026-12-29（第十七轮·补25）· CPU 双图占满整行 + P/E 角标 + 电池/风扇/硬盘纵轴修正（build 2026-12-29AC）
 
 用户：1) "分核心类型""逐核心·分类型"的 P/E 标签不该在 row 上占空间，浪费高度让 0–100% 图变矮；2) 电池卡纵轴固定 0–100%；3) 风扇/硬盘速率轴不出现负数。

@@ -494,3 +494,14 @@ P0 用例（T1 全部、T2-01/02/05、T4-01、T5-01/04/05、T6-01/02、T8-01/02/
 | T15-27 | ✅ | 上述 probe 全过 |
 | 回归 | ✅ | r2_ui_test 107/107，0 JS 错误 |
 | SMC provenance | ✅ | 80 字节 SMCParamStruct 公开来源记入 proto/fanrpm.c 头注释 + P3：symaira-cockpit #185、onepluspad-2pro PR #329；Stats 84B 为对照错源 |
+
+## R2 补26 执行记录（2026-12-29 · build 2026-12-29AF · 功耗整机序列 + 轴 + helper 踢客户端）
+
+| ID | 结果 | 说明 |
+|----|------|------|
+| 整机功率序列 | ✅ | power.total_w = cpu+gpu+ane（== powermetrics Combined Power）；ring/FRAME_SERIES/卡 sparkline 全接 |
+| 轴修正 | ✅ | 阈值仅同量级才拉伸纵轴；功耗 yFloor=0；截图轴 1.6–8.7W 波动可见（原 0–150W 平线） |
+| helper 踢客户端根因 | ✅ | nonblocking socket + 同步 write_all → WouldBlock 静默丢客户端；改阻塞写 |
+| app 兜底 | ✅ | run_helper 10s 读 watchdog + 短命连接不算成功 → sudo -n 子进程兜底 |
+| T15-28 | ✅ | 60s 探针 12/12 不同值无冻 |
+| 回归 | ✅ | r2_ui_test 107/107，0 JS 错误 |

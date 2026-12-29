@@ -59,9 +59,14 @@ impl PowerManager {
                 };
                 let _ = st;
                 // 补22：优先 root 特权助手 socket（零弹窗、单实例）；没有/连不上回落 sudo -n 子进程
+                // 补26：helper 广播是同步阻塞写、写失败即丢客户端——app 侧连接会被悄悄踢掉（EOF）。
+                // 以前 EOF 返回 Ok → helper_ok=true → 跳过子进程回落干等 60s 重连 = 功耗冻住盲窗。
+                // 现在短命连接/EOF 一律算失败：立刻落 sudo -n 子进程兜底，60s 后再试 socket。
                 let mut helper_ok = false;
                 if std::path::Path::new(HELPER_SOCK).exists() {
-                    helper_ok = run_helper(&state).await.is_ok();
+                    let t0 = std::time::Instant::now();
+                    let r = run_helper(&state).await;
+                    helper_ok = r.is_ok() && t0.elapsed().as_secs() >= 10;
                 }
                 if !helper_ok {
                     match run_powermetrics(&state).await {
@@ -212,7 +217,12 @@ async fn run_helper(state: &Arc<Mutex<PowerState>>) -> anyhow::Result<()> {
     }
     let _ = wr.write_all(b"{\"hello\":true}\n").await;
     loop {
-        match lines.next_line().await {
+        // 补26：读 watchdog——helper 静默 >10s 视为死连接（被踢/半开），返回 Err 落子进程兜底
+        let next = match tokio::time::timeout(Duration::from_secs(10), lines.next_line()).await {
+            Ok(v) => v,
+            Err(_) => anyhow::bail!("helper silent >10s"),
+        };
+        match next {
             Ok(Some(line)) => {
                 let v: serde_json::Value = match serde_json::from_str(&line) {
                     Ok(v) => v,

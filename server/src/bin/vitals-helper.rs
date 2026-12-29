@@ -190,7 +190,9 @@ fn main() {
             for stream in listener.incoming() {
                 match stream {
                     Ok(s) => {
-                        let _ = s.set_nonblocking(true);
+                        // 补26：别设 nonblocking——broadcast 用同步 write_all，nonblocking 下客户端
+                        // 内核缓冲一满就 WouldBlock → 客户端被静默踢掉（功耗冻住盲窗的根因）。
+                        // 阻塞写：慢客户端只拖慢广播一拍，不丢人。
                         clients.lock().unwrap().push(s);
                     }
                     Err(_) => {}

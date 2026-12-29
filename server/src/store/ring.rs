@@ -63,6 +63,10 @@ fn frame_value(f: &Frame, name: &str) -> f64 {
         "cpu.p_residency" => f.cpu.p_residency,
         "cpu.e_residency" => f.cpu.e_residency,
         "cpu.package_w" => f.cpu.package_w.unwrap_or(f64::NAN),
+        "power.total_w" => match (f.cpu.package_w, f.gpu.power_w, f.ane.power_w) {
+            (None, None, _) => f64::NAN,
+            (c, g, a) => c.unwrap_or(0.0) + g.unwrap_or(0.0) + a.unwrap_or(0.0),
+        },
         "cpu.temp_c" => f.cpu.temp_c.unwrap_or(f64::NAN),
         "gpu.util" => f.gpu.util.unwrap_or(f64::NAN),
         "gpu.power_w" => f.gpu.power_w.unwrap_or(f64::NAN),
@@ -144,6 +148,7 @@ pub const DEFAULT_SERIES: &[&str] = &[
     "batt.pct",
     "fan.rpm",
     "cpu.package_w",
+    "power.total_w",
     "gpu.util",
     "gpu.temp_c",
     "ane.util",
