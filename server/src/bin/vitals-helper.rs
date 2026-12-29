@@ -124,11 +124,19 @@ fn try_smc_fans(clients: &Clients, conn: &mut u32) {
     if !smc_open_conn(conn) {
         return;
     }
-    // 探测 F0Ac..F3Ac。经典两步读在 macOS 27 上失效（sel 2 → invalid argument，方法表被重构），
-    // 读不到就返回，风扇交回温度推断曲线。
+    // 补29：FNum 是风扇数的权威键——0 = fanless（MacBook Air 全系），显式广播空列表，
+    // 前端按硬件事实藏卡，不再靠 model 前缀猜。FNum 读不到时回落 F0Ac..F3Ac 盲探。
+    let fnum = smc_read_key(*conn, &[b'F', b'N', b'u', b'm'])
+        .and_then(|(_, t, b)| smc_decode(t, &b))
+        .map(|v| v as u32)
+        .unwrap_or(0);
+    if fnum == 0 {
+        broadcast(clients, &format!("{}\n", serde_json::json!({ "type": "fans", "fans": [] })));
+        return;
+    }
     let mut fans = Vec::new();
-    for i in 0..4u8 {
-        let key: [u8; 4] = [b'F', b'0' + i, b'A', b'c'];
+    for i in 0..fnum.min(4) {
+        let key: [u8; 4] = [b'F', b'0' + (i as u8), b'A', b'c'];
         if let Some((_, dtype, bytes)) = smc_read_key(*conn, &key) {
             if let Some(rpm) = smc_decode(dtype, &bytes) {
                 // 0.0 是真实读数（低温零转速模式），不能滤掉——否则风扇一停转 UI 就冻结在旧值。

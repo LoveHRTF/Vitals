@@ -117,7 +117,8 @@ fn helper_fans_set(v: &serde_json::Value) {
         let rpm = f.get("rpm").and_then(|n| n.as_f64()).unwrap_or(0.0) as u32;
         out.push(FanMetrics { name, rpm, inferred: false });
     }
-    if !out.is_empty() {
+    // 补29：空列表也照替——helper 广播 fans:[] = FNum 0 = fanless，推断风扇须让位藏卡
+    {
         *helper_fans_slot().lock().unwrap() = out;
     }
 }
