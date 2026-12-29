@@ -562,9 +562,46 @@ export function Monitor() {
       setOrderOptRef.current(v) // 乐观换位：FLIP 立刻动，不等服务端回包
       patchCardsRef.current({ card_order: v })
     }
+    // 补19：mouseup 可能丢失（窗口外/其他应用释放）→ 内联尺寸/浮卡/占位框卡死，
+    // 网格右边放不下卡、要再 resize 一次才恢复。任意新 mousedown 清残留态。
+    const down = (e: MouseEvent) => {
+      const rs = resizeState.current
+      if (rs && !(e.target instanceof Node && rs.el.contains(e.target))) {
+        rs.card.style.flex = ''
+        rs.card.style.width = ''
+        rs.card.style.height = ''
+        rs.card.style.transition = ''
+        rs.guide.remove()
+        rs.tip.remove()
+        resizeState.current = null
+      }
+      const src = dragSrc.current
+      if (src) {
+        const el = itemRefs.current.get(src)
+        if (!(e.target instanceof Node && el?.contains(e.target))) {
+          if (el) {
+            el.style.transform = ''
+            el.style.position = ''
+            el.style.zIndex = ''
+            el.style.transition = ''
+            el.style.pointerEvents = ''
+          }
+          dragSrc.current = null
+          dragPending.current = null
+          dragFloat.current = null
+          setDragging(null)
+          setDragOver(null)
+        }
+      }
+    }
     window.addEventListener('mousemove', move)
     window.addEventListener('mouseup', up)
-    return () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up) }
+    window.addEventListener('mousedown', down, true)
+    return () => {
+      window.removeEventListener('mousemove', move)
+      window.removeEventListener('mouseup', up)
+      window.removeEventListener('mousedown', down, true)
+    }
   }, [])
 
   const dragProps = (id: string) => ({
@@ -586,8 +623,6 @@ export function Monitor() {
   })
 
   // 逐核常驻热力行（R2.3 #16）：最新帧 per_core
-  const lastFrame = frames[frames.length - 1]
-  const perCore = lastFrame?.cpu.per_core ?? cur?.cpu.per_core ?? []
 
   const CARDS: Record<string, ReactNode> = {
     cpu: (
@@ -818,18 +853,7 @@ export function Monitor() {
         {customCards}
       </div>
 
-      {/* 常驻逐核热力行（R2.3 #16） */}
-      {perCore.length > 0 && (
-        <div className="core-strip" title="逐核利用率（E 核在前）">
-          {perCore.map((u, i) => (
-            <span
-              key={i}
-              className="core-cell"
-              style={{ background: `color-mix(in srgb, var(--green) ${Math.min(100, u * 100)}%, var(--bg2))` }}
-            />
-          ))}
-        </div>
-      )}
+      {/* 补19：常驻逐核热力行移除（用户：底部莫名长条方块）——逐核利用率已由 CPU 卡 core 模式承担 */}
 
       {hidden.size > 0 && (
         <div className="hint" style={{ marginTop: 8 }}>

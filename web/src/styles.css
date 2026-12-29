@@ -139,14 +139,16 @@ body {
   border-right: 2px solid var(--text2); border-bottom: 2px solid var(--text2);
   border-radius: 0 0 3px 0;
 }
-/* 补18/18b：多图模式——卡内上下排独立 sparkline（标签左、图右）；
-   逐核心·全部 16 行细图无纵坐标列；多图卡高度自适应（不随档位定高） */
+/* 补18/18b/19：多图模式——卡内上下排独立 sparkline（标签左、图右）。
+   补19：非 compact 图随档位定高 flex 填充（矮宽不溢出、特大自动变高占满）；
+   compact（逐核心·全部 16 行）行高固定、卡高自适应内容 */
 .card-charts { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 3px; }
-.card-chart { display: flex; flex-direction: row; align-items: center; gap: 6px; min-width: 0; }
+.card-chart { flex: 1 1 0; min-height: 0; display: flex; flex-direction: row; align-items: center; gap: 6px; min-width: 0; }
 .card-chart-label { flex: none; width: 30px; text-align: right; font-size: 10px; font-weight: 600; letter-spacing: 0.2px; }
-.card-chart .spark { flex: 1 1 auto; min-width: 0; height: 34px !important; }
-.card-charts.compact .card-chart .spark { height: 16px !important; }
-.grid-item > .card.has-charts { height: auto; }
+.card-chart .spark { flex: 1 1 auto; min-width: 0; min-height: 0; height: auto !important; }
+.card-charts.compact .card-chart { flex: none; }
+.card-charts.compact .card-chart .spark { flex: none; height: 16px !important; }
+.grid-item > .card.has-charts-compact { height: auto; }
 
 /* 补16：缩放占位指导——虚线框=松手落档尺寸，角标=当前档位名 */
 .resize-guide {

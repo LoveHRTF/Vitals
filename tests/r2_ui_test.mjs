@@ -56,9 +56,8 @@ ok('mem-bar', await page.evaluate(() => !!document.querySelector('[data-card="me
 const segs = await page.evaluate(() => document.querySelectorAll('[data-card="mem"] .mem-bar > span').length)
 ok('mem-bar segments ≥3', segs >= 3, `got ${segs}`)
 
-console.log('== T-R2-04 常驻逐核热力行 ==')
-const coreCells = await page.evaluate(() => document.querySelectorAll('.core-strip .core-cell').length)
-ok('16 core cells', coreCells === 16, `got ${coreCells}`)
+console.log('== T-R2-04 常驻逐核热力行（补19 移除：底部莫名长条）==')
+ok('core strip removed', await page.evaluate(() => !document.querySelector('.core-strip')))
 
 console.log('== T-R2-05 live 每秒刷新 + 顶栏时间控件 ==')
 // 确定性起点：重置 toolbar 控件为开（默认态）
@@ -394,6 +393,43 @@ ok('type mode: two charts stacked vertically', await page.evaluate(() => {
 }))
 ok('type mode: 1 line per chart', (await cpuLinesIn('[data-card="cpu"] .card-charts .card-chart:nth-child(1)')) === 1 && (await cpuLinesIn('[data-card="cpu"] .card-charts .card-chart:nth-child(2)')) === 1)
 ok('cpu y-axis fixed 0-100 (type)', /100/.test(await cpuYAxis()) && /0/.test(await cpuYAxis()), await cpuYAxis())
+// 补19-3：底部不该再有莫名长条方块（逐核热力行已移除）
+ok('no stray core strip at bottom', await page.evaluate(() => !document.querySelector('.core-strip')))
+// 补19-1：矮宽档双图不溢出卡高（定高 202）
+ok('type charts fit big card (no overflow)', await page.evaluate(() => {
+  const card = document.querySelector('[data-card="cpu"]')
+  const charts = card?.querySelector('.card-charts')
+  if (!card || !charts) return false
+  const cr = card.getBoundingClientRect()
+  const hr = charts.getBoundingClientRect()
+  return cr.height <= 204 && hr.bottom <= cr.bottom + 1
+}), await page.evaluate(() => {
+  const card = document.querySelector('[data-card="cpu"]')
+  const c = card?.getBoundingClientRect()
+  const h = card?.querySelector('.card-charts')?.getBoundingClientRect()
+  return `card=${c?.height} chartsBottom=${h?.bottom} cardBottom=${c?.bottom}`
+}))
+// 补19-2：特大档双图随卡高自动变高占满
+const cpuH = await page.locator('[data-card="cpu"] .card-resize').boundingBox()
+await page.mouse.move(cpuH.x + cpuH.width / 2, cpuH.y + cpuH.height / 2)
+await page.mouse.down()
+await page.mouse.move(cpuH.x + 160, cpuH.y + 220, { steps: 8 })
+await page.mouse.up()
+await page.waitForTimeout(900)
+ok('cpu resized to tall', await page.evaluate(() => document.querySelector('[data-card="cpu"]')?.closest('.grid-item')?.className.includes('size-tall')))
+ok('type charts grow with tall card', await page.evaluate(() => {
+  const card = document.querySelector('[data-card="cpu"]')
+  const charts = card?.querySelector('.card-charts')
+  if (!card || !charts) return false
+  return card.getBoundingClientRect().height > 380 && charts.getBoundingClientRect().height > 250
+}), await page.evaluate(() => {
+  const card = document.querySelector('[data-card="cpu"]')
+  const c = card?.getBoundingClientRect()
+  const h = card?.querySelector('.card-charts')?.getBoundingClientRect()
+  return `card=${c?.height} charts=${h?.height}`
+}))
+await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ card_sizes: {} }) }))
+await page.waitForTimeout(1200)
 // core-type：两张图上下排，P 图 12 线 + E 图 4 线
 await setMode('逐核心·分类型')
 const ctTops = await chartTops()

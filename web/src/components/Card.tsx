@@ -39,7 +39,7 @@ export function Card({ id, title, icon, value, unit, sub, extra, points = [], co
   const [menuOpen, setMenuOpen] = useState(false)
   const hasCharts = !!charts && charts.length > 1
   return (
-    <div className={`card ${big ? 'big' : 'small'} ${alert ? 'alert' : ''} ${hasCharts ? 'has-charts' : ''}`} onClick={onClick} data-card={id}>
+    <div className={`card ${big ? 'big' : 'small'} ${alert ? 'alert' : ''} ${hasCharts ? (chartsCompact ? 'has-charts-compact' : 'has-charts') : ''}`} onClick={onClick} data-card={id}>
       <div className="card-head">
         <span className="card-icon" style={{ color: alert ? 'var(--red)' : color }}>{icon}</span>
         <span className="card-title">{title}</span>
