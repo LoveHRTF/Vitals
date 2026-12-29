@@ -92,10 +92,15 @@ body {
 .grid {
   display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 14px;
 }
-.card.big { grid-column: span 2; }
+/* 拖拽排序（用户反馈 2026-12-29）：卡片包一层 grid-item，大卡跨 2 列移到这里 */
+.grid-item { min-width: 0; display: flex; }
+.grid-item > .card { flex: 1; }
+.grid-item.big-item { grid-column: span 2; }
+.grid-item.dragging { opacity: 0.45; }
+.grid-item.drag-over > .card { border-color: var(--green); box-shadow: 0 0 0 1px var(--green); }
 @media (max-width: 900px) {
   .grid { grid-template-columns: repeat(2, 1fr); }
-  .card.big { grid-column: span 2; }
+  .grid-item.big-item { grid-column: span 2; }
 }
 
 /* ---- 卡片 ---- */
@@ -124,15 +129,21 @@ body {
 .card .card-sub .warn { color: var(--amber); }
 .card .card-sub .crit { color: var(--red); font-weight: 600; }
 .card.alert .card-value { color: var(--red); }
-.card .spark { margin-top: auto; height: 44px; }
+.card .spark { margin-top: auto; height: 44px; display: flex; gap: 5px; }
 .card.big .spark { height: 64px; }
 
 .value-dash { color: var(--text2); font-weight: 500; }
 
-/* ---- sparkline ---- */
+/* ---- sparkline（含简单纵坐标：上 max / 下 min）---- */
 .spark svg { display: block; width: 100%; height: 100%; }
+.spark-yaxis {
+  flex: none; width: 36px; display: flex; flex-direction: column; justify-content: space-between;
+  align-items: flex-end; font-size: 9px; line-height: 1.25; color: var(--text2);
+  font-variant-numeric: tabular-nums; padding: 1px 0; overflow: hidden;
+}
+.spark-plot { position: relative; flex: 1; min-width: 0; }
 .spark-tooltip {
-  position: fixed; pointer-events: none; z-index: 50;
+  position: absolute; pointer-events: none; z-index: 50;
   background: var(--card); border: 1px solid var(--border); border-radius: 8px;
   padding: 6px 10px; font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.4);
   font-variant-numeric: tabular-nums;

@@ -58,7 +58,7 @@ ok('16 core cells', coreCells === 16, `got ${coreCells}`)
 
 console.log('== T-R2-05 live 每秒刷新 + 顶栏时间控件 ==')
 // 确定性起点：重置 toolbar 控件为开（默认态）
-await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ toolbar_time_controls: true }) }))
+await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ toolbar_time_controls: true, card_order: [], hidden_cards: [] }) }))
 await page.reload({ waitUntil: 'domcontentloaded' })
 await page.waitForTimeout(2500)
 // 顶栏默认带时间控件（用户反馈 2026-12-29：没让默认关）+ 图标
@@ -211,6 +211,43 @@ await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b)
 await page.waitForTimeout(600)
 await page.evaluate(() => { [...document.querySelectorAll('.chip')].find((c) => c.textContent === 'cpu.load1')?.click() })
 await page.waitForTimeout(400)
+
+console.log('== T-R2-16 拖拽排序 + sparkline 纵坐标 + 警告删除 ==')
+// T14 结束停在 About 视图 → 先回 monitor
+await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
+await page.waitForTimeout(800)
+// 纵坐标：有数据的卡 sparkline 带 max/min 标签
+ok('spark y-axis present', await page.evaluate(() => document.querySelectorAll('.spark-yaxis').length >= 8))
+ok('yaxis max/min labels', await page.evaluate(() => {
+  const el = document.querySelector('[data-card="cpu"] .spark-yaxis')
+  return !!el && el.children.length === 2 && el.children[0].textContent.length > 0
+}))
+// 警告删除
+const bodyText = await page.evaluate(() => document.body.textContent)
+ok('no sudo nag', !bodyText.includes('需 powermetrics'), '')
+ok('no ssid nag', !bodyText.includes('未授权SSID'), '')
+ok('no desktop nag', !bodyText.includes('台式机'), '')
+// 菜单只剩隐藏（上移/下移已删）
+ok('menu hide-only', await page.evaluate(async () => {
+  document.querySelector('[data-card="temp"] .card-menu-btn')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  await new Promise((r) => setTimeout(r, 250))
+  const txt = document.querySelector('.card-menu-pop')?.textContent ?? ''
+  document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  return txt.includes('隐藏') && !txt.includes('上移') && !txt.includes('下移')
+}))
+// 拖拽：proc 卡拖到 temp 卡上 → proc 插到 temp 位置
+await page.locator('[data-card="proc"]').dragTo(page.locator('[data-card="temp"]'))
+await page.waitForTimeout(900)
+const orderAfter = await page.evaluate(() => [...document.querySelectorAll('[data-card]')].map((c) => c.dataset.card))
+ok('proc moved before temp', orderAfter.indexOf('proc') === orderAfter.indexOf('temp') - 1, orderAfter.join(','))
+await page.reload({ waitUntil: 'domcontentloaded' })
+await page.waitForTimeout(2500)
+const orderReload = await page.evaluate(() => [...document.querySelectorAll('[data-card]')].map((c) => c.dataset.card))
+ok('order persists after reload', orderReload.join(',') === orderAfter.join(','), orderReload.join(','))
+// 恢复默认序（确定性）
+await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ card_order: [] }) }))
+await page.reload({ waitUntil: 'domcontentloaded' })
+await page.waitForTimeout(2000)
 
 console.log('== T-R2-15 无 JS 错误 ==')
 const realErrors = errors.filter((e) => !e.includes('favicon') && !e.includes('net::ERR'))

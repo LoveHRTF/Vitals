@@ -1,5 +1,5 @@
 // stat tile + sparkline（DESIGN §6 卡片规格：大数字 40-48px/700，单位灰字，副行 min/max/avg 或说明）
-// R2.1 功能 #2：卡片菜单 ⋯（隐藏 / 上移 / 下移），顺序与隐藏持久化到 config。
+// R2.1 功能 #2：卡片菜单 ⋯（隐藏）；排序改为整卡拖拽（用户反馈 2026-12-29，上移/下移按钮移除）。
 import { useState, type ReactNode } from 'react'
 import { Sparkline, type SparkPoint } from './Sparkline'
 
@@ -18,8 +18,8 @@ export interface CardProps {
   formatValue?: (v: number) => string
   xDomain?: [number, number]
   onClick?: () => void
-  /// 卡片菜单回调（R2.1 功能 #2）
-  onMenu?: { hide: () => void; up: () => void; down: () => void; canUp: boolean; canDown: boolean }
+  /// 卡片菜单回调（R2.1 功能 #2；排序走拖拽，菜单只剩隐藏）
+  onMenu?: { hide: () => void }
 }
 
 export function Card({ id, title, icon, value, unit, sub, points = [], color, threshold, alert, big, formatValue, xDomain, onClick, onMenu }: CardProps) {
@@ -34,8 +34,6 @@ export function Card({ id, title, icon, value, unit, sub, points = [], color, th
             <button className="icon-btn card-menu-btn" title="卡片设置">⋯</button>
             {menuOpen && (
               <span className="card-menu-pop" onClick={(e) => e.stopPropagation()}>
-                <button onClick={() => { setMenuOpen(false); onMenu.up() }} disabled={!onMenu.canUp}>↑ 上移</button>
-                <button onClick={() => { setMenuOpen(false); onMenu.down() }} disabled={!onMenu.canDown}>↓ 下移</button>
                 <button onClick={() => { setMenuOpen(false); onMenu.hide() }}>✕ 隐藏</button>
               </span>
             )}

@@ -5,6 +5,30 @@
 
 ---
 
+## 2026-12-29（第十六轮补9）· 删警告文案 + sparkline 纵坐标 + 拖拽排序（build 2026-12-29H）
+
+用户：1) 把现在的各种警告都删掉；2) 主界面所有卡片加简单纵坐标；3) 卡片重排去掉上移/下移，改成拖动。
+
+**1. 警告删除**（静态降级 nag 全清，活的实时状态告警保留——降频中/热状态/压力 crit 只在真发生时出现）：
+- GPU 卡 "需 powermetrics（sudo）" → 无功耗数据时只显示温度或空。
+- 温度卡 "传感器 N 个 (HID)" 兜底 → 删。
+- 功耗卡 "⚡ 授予 powermetrics 权限" 按钮 → 删（无数据显示空副行）。
+- 网络卡 "(未授权SSID)" 占位 → 无 SSID 时只显 RSSI/信道/速率。
+- 电池卡 "无电池（台式机？）" → 删（无电池本来就不显示卡）。
+- 展开视图 "暂无进程数据（proc 采集器 2s 节流）"→"暂无数据"；"无 SSD SMART 数据（需 smartmontools：brew install …）"→"无 SMART 数据"。
+
+**2. sparkline 纵坐标**：Sparkline 改 flex 布局，左侧 `.spark-yaxis` 上=窗口最大值、下=最小值（formatValue 同卡格式化，9px 灰字 tabular-nums）；hover 坐标系随 `.spark-plot` 调整，tooltip 从 position:fixed 改 absolute（顺手修了原 fixed 定位偏差）。无数据时不显轴。
+
+**3. 拖拽排序**：
+- 卡片菜单只剩 "✕ 隐藏"（上移/下移按钮删除，CardProps.onMenu 简化为 { hide }）。
+- 网格卡片包一层 `.grid-item`（draggable，HTML5 DnD）：dragstart 记 id，dragover 高亮目标（绿框），drop 把源卡插到目标位置 → `config.card_order` 持久化；dragging 半透明。
+- card_order 语义升级：直接存可见 id（含 disk-<bsd> 具体盘），拖过的盘卡位置能真正持久化；旧 'disk' token 兼容（序里无具体盘 id 时仍按默认位展开全部盘）。
+- 修 bug：首版删了 expandOrder 导致 'disk' token 不展开、逐盘卡全消失——visible 里补回 flatMap。
+
+测试：T15-16 新增（纵坐标 ≥8 卡有轴 + max/min 标签、三警告文案消失、菜单只剩隐藏、proc 拖到 temp 前、reload 后序保持）；T14 结束停 About 视图的导航坑补回 monitor；68/68 过；click_tour 干净。
+
+---
+
 ## 2026-12-29（第十六轮补8）· 网络卡副行精简：只列活跃接口，全量明细进展开视图（build 2026-12-29G）
 
 用户：网络部分怎么显示了一长串那么多？有点多余了吧？

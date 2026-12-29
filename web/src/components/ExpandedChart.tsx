@@ -597,7 +597,7 @@ export function ExpandedView() {
 function ProcessTable() {
   const { snapshot } = useStore()
   const procs = snapshot?.processes ?? []
-  if (!procs.length) return <div className="hint" style={{ marginTop: 12 }}>暂无进程数据（proc 采集器 2s 节流）</div>
+  if (!procs.length) return <div className="hint" style={{ marginTop: 12 }}>暂无数据</div>
   return (
     <div className="proc-table-wrap" style={{ marginTop: 12 }}>
       <div className="section-title">进程 Top {procs.length}（proc_pid_rusage，2s 刷新）</div>
@@ -653,7 +653,7 @@ function NetIfaceTable() {
 function SsdTable() {
   const { snapshot } = useStore()
   const ssds = snapshot?.ssds ?? []
-  if (!ssds.length) return <div className="hint" style={{ marginTop: 12 }}>无 SSD SMART 数据（需 smartmontools：brew install smartmontools）</div>
+  if (!ssds.length) return <div className="hint" style={{ marginTop: 12 }}>无 SMART 数据</div>
   const healthColor = (s: (typeof ssds)[0]) => {
     const used = s.pct_used ?? 0
     if (used >= 90 || (s.critical_warning ?? 0) !== 0 || (s.media_errors ?? 0) > 0) return 'var(--red)'

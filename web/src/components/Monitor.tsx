@@ -231,18 +231,19 @@ export function Monitor() {
   // 历史模式：x 轴按选中窗口缩放，数据不足处留空（live 模式用 ring buffer 自身范围）
   const xDomain: [number, number] | undefined = isLive || !range ? undefined : [range.from, range.to]
 
-  // ---- 卡片排序/隐藏（R2.1 功能 #2）----
+  // ---- 卡片排序/隐藏（R2.1 功能 #2；用户反馈 2026-12-29：上移/下移 → 整卡拖拽）----
   const hidden = new Set(config?.hidden_cards ?? [])
-  // 'disk' token 展开为逐盘卡 id（disk-<bsd>）；旧配置里的 ssd/capacity 卡已并入逐盘卡，丢弃
   const diskIds = (cur?.disk.devices ?? []).map((d) => `disk-${d.name}`)
-  const expandOrder = (ids: string[]) =>
-    ids.flatMap((id) => (id === 'disk' ? diskIds : id === 'ssd' || id === 'capacity' ? [] : [id]))
+  // card_order 直接存可见 id（含 disk-<bsd> 具体盘）；旧 'disk' token 兼容：被具体盘 id 取代时不再重复展开
   const ordered = useMemo(() => {
-    const cfgOrder = (config?.card_order ?? []).filter((id) => DEFAULT_ORDER.includes(id))
-    const rest = DEFAULT_ORDER.filter((id) => !cfgOrder.includes(id))
-    return [...cfgOrder, ...rest]
+    const cfg = (config?.card_order ?? []).filter((id) => DEFAULT_ORDER.includes(id) || id.startsWith('disk-'))
+    const hasDisk = cfg.some((id) => id.startsWith('disk-'))
+    const rest = DEFAULT_ORDER.filter((id) => !cfg.includes(id) && !(id === 'disk' && hasDisk))
+    return [...cfg, ...rest]
   }, [config?.card_order])
-  const visible = expandOrder(ordered)
+  const visible = ordered
+    // 'disk' token（无具体盘 id 入序时）展开为当前全部逐盘卡
+    .flatMap((id) => (id === 'disk' ? diskIds : [id]))
     .filter((id) => !hidden.has(id))
     // 条件卡（用户反馈 2026-12-29）：电池仅当真有电池；风扇仅当真有风扇（fanless 机型服务端不合成）
     .filter((id) => (id !== 'battery' || batt != null) && (id !== 'fan' || fans.length > 0))
@@ -250,24 +251,30 @@ export function Monitor() {
   const patchCards = (next: { hidden_cards?: string[]; card_order?: string[] }) => {
     api.setConfig(next).then(setConfig).catch(() => {})
   }
-  const menuFor = (id: string) => {
-    const idx = visible.indexOf(id)
-    return {
-      hide: () => patchCards({ hidden_cards: [...hidden, id] }),
-      up: idx > 0 ? () => {
-        const v = [...visible]
-        ;[v[idx - 1], v[idx]] = [v[idx], v[idx - 1]]
-        patchCards({ card_order: v })
-      } : () => {},
-      down: idx < visible.length - 1 ? () => {
-        const v = [...visible]
-        ;[v[idx + 1], v[idx]] = [v[idx], v[idx + 1]]
-        patchCards({ card_order: v })
-      } : () => {},
-      canUp: idx > 0,
-      canDown: idx < visible.length - 1,
-    }
-  }
+  const menuFor = (id: string) => ({
+    hide: () => patchCards({ hidden_cards: [...hidden, id] }),
+  })
+
+  // 拖拽排序（HTML5 DnD：整卡 draggable，drop 到目标卡位置；用户反馈 2026-12-29）
+  const [dragging, setDragging] = useState<string | null>(null)
+  const [dragOver, setDragOver] = useState<string | null>(null)
+  const dragProps = (id: string) => ({
+    draggable: true,
+    onDragStart: (e: React.DragEvent) => { e.dataTransfer.setData('text/plain', id); e.dataTransfer.effectAllowed = 'move'; setDragging(id) },
+    onDragOver: (e: React.DragEvent) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (dragOver !== id) setDragOver(id) },
+    onDragLeave: () => setDragOver((v) => (v === id ? null : v)),
+    onDrop: (e: React.DragEvent) => {
+      e.preventDefault()
+      const src = e.dataTransfer.getData('text/plain') || dragging
+      setDragging(null); setDragOver(null)
+      if (!src || src === id) return
+      const v = visible.filter((x) => x !== src)
+      const at = v.indexOf(id)
+      v.splice(at < 0 ? v.length : at, 0, src)
+      patchCards({ card_order: v })
+    },
+    onDragEnd: () => { setDragging(null); setDragOver(null) },
+  })
 
   // 逐核常驻热力行（R2.3 #16）：最新帧 per_core
   const lastFrame = frames[frames.length - 1]
@@ -325,7 +332,8 @@ export function Monitor() {
         key="gpu" id="gpu" big title="GPU" icon={<IconGpu />}
         value={gpuUtil != null ? gpuUtil.toFixed(0) : null} unit="%"
         sub={
-          gpuPower != null ? <>{gpuPower.toFixed(1)} W{gpuTemp != null && <> · {gpuTemp.toFixed(0)} °C</>}</> : <span>需 powermetrics（sudo）</span>
+          // 用户反馈 2026-12-29：删降级警告文案（"需 powermetrics（sudo）"等）
+          gpuPower != null ? <>{gpuPower.toFixed(1)} W{gpuTemp != null && <> · {gpuTemp.toFixed(0)} °C</>}</> : gpuTemp != null ? <>{gpuTemp.toFixed(0)} °C</> : null
         }
         points={points['gpu.power_w']} color={GREEN} formatValue={fmtW}
         xDomain={xDomain} onClick={() => open('gpu')} onMenu={menuFor('gpu')}
@@ -337,7 +345,7 @@ export function Monitor() {
         value={cpuTemp != null ? cpuTemp.toFixed(1) : null} unit="°C"
         sub={
           <>
-            {gpuTemp != null ? <>GPU(tdev) {gpuTemp.toFixed(1)} °C</> : <span>传感器 {cur?.temps.length ?? 0} 个 (HID)</span>}
+            {gpuTemp != null ? <>GPU(tdev) {gpuTemp.toFixed(1)} °C</> : null}
             {thermal !== 'nominal' && <span className={thermal === 'critical' ? 'crit' : 'warn'}> · 热状态 {THERMAL_LABEL[thermal] ?? thermal}</span>}
           </>
         }
@@ -353,7 +361,7 @@ export function Monitor() {
         sub={
           pkgTotal > 0
             ? <>cpu {(pkgW ?? 0).toFixed(1)} · gpu {(gpuPower ?? 0).toFixed(1)}{anePower != null && <> · ane {anePower.toFixed(1)}</>}</>
-            : <button className="link-btn" onClick={async (e) => { e.stopPropagation(); try { await api.powerSudo(true) } catch { /* 弹窗被取消 */ } }}>⚡ 授予 powermetrics 权限</button>
+            : null
         }
         points={points['cpu.package_w']} color={GREEN} threshold={th?.package_w ?? null} formatValue={fmtW}
         alert={powerAlert}
@@ -378,7 +386,7 @@ export function Monitor() {
                   {active.length > 3 && ` 等 ${active.length} 个`}</>
               )
             })()}
-            {wifi && <span> · Wi-Fi {wifi.ssid || '(未授权SSID)'} {wifi.rssi != null && `${wifi.rssi} dBm`}{wifi.channel != null && ` ch${wifi.channel}`}{wifi.tx_rate_mbps != null && ` ${wifi.tx_rate_mbps.toFixed(0)} Mbps`}</span>}
+            {wifi && <span> · Wi-Fi{wifi.ssid ? ` ${wifi.ssid}` : ''}{wifi.rssi != null && ` ${wifi.rssi} dBm`}{wifi.channel != null && ` ch${wifi.channel}`}{wifi.tx_rate_mbps != null && ` ${wifi.tx_rate_mbps.toFixed(0)} Mbps`}</span>}
             {tcp > 0 && <span> · TCP {tcp}</span>}
           </>
         }
@@ -399,7 +407,7 @@ export function Monitor() {
                 {batt.time_min != null && batt.time_min > 0 && <> · {batt.time_min >= 60 ? `${Math.floor(batt.time_min / 60)}h${batt.time_min % 60}m` : `${batt.time_min}m`}</>}
                 {batt.cycle_count != null && <> · {batt.cycle_count} 循环</>}
               </>
-            : <span>无电池（台式机？）</span>
+            : null
         }
         points={points['batt.pct']} color={GREEN} formatValue={(v) => `${(v * 100).toFixed(0)}%`}
         xDomain={xDomain} onClick={() => open('battery')} onMenu={menuFor('battery')}
@@ -477,15 +485,27 @@ export function Monitor() {
 
   return (
     <div>
-      {/* 统一 4 列网格：大卡（cpu/mem/gpu）跨 2 列 → 第二行 GPU + 功耗 + 温度 */}
+      {/* 统一 4 列网格：大卡跨 2 列 → 第二行 GPU + 功耗 + 温度；整卡拖拽排序 */}
       <div className="grid">
         {visible.map((id) => {
+          let node: ReactNode = null
           if (id.startsWith('disk-')) {
             const idx = diskIds.indexOf(id)
             const d = cur?.disk.devices?.[idx]
-            return d ? diskCard(d, idx) : null
+            node = d ? diskCard(d, idx) : null
+          } else {
+            node = CARDS[id] ?? null
           }
-          return CARDS[id] ?? null
+          if (!node) return null
+          return (
+            <div
+              key={id}
+              className={`grid-item ${BIG_CARDS.has(id) ? 'big-item' : ''}${dragOver === id && dragging !== id ? ' drag-over' : ''}${dragging === id ? ' dragging' : ''}`}
+              {...dragProps(id)}
+            >
+              {node}
+            </div>
+          )
         })}
         {customCards}
       </div>

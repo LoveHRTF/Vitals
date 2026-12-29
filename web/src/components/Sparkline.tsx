@@ -19,6 +19,7 @@ const W = 300
 
 export function Sparkline({ points, color, height = 44, threshold = null, formatValue, formatTime, xDomain }: Props) {
   const ref = useRef<HTMLDivElement>(null)
+  const plotRef = useRef<HTMLDivElement>(null)
   const [hover, setHover] = useState<{ x: number; y: number; p: SparkPoint } | null>(null)
 
   const { path, area, min, max } = useMemo(() => {
@@ -41,7 +42,7 @@ export function Sparkline({ points, color, height = 44, threshold = null, format
   }, [points, height, threshold, xDomain])
 
   const onMove = (e: React.MouseEvent) => {
-    const el = ref.current
+    const el = plotRef.current
     if (!el || points.length < 2) return
     const rect = el.getBoundingClientRect()
     const fx = (e.clientX - rect.left) / rect.width
@@ -68,40 +69,43 @@ export function Sparkline({ points, color, height = 44, threshold = null, format
   const hx = hover ? ((hover.p.t - t0) / Math.max(1, t1 - t0)) * W : 0
 
   return (
-    <div
-      ref={ref}
-      className="spark"
-      style={{ height }}
-      onMouseMove={onMove}
-      onMouseLeave={() => setHover(null)}
-    >
+    <div ref={ref} className="spark" style={{ height }}>
       {path ? (
-        <svg viewBox={`0 0 ${W} ${height}`} preserveAspectRatio="none">
-          <path d={area} fill={color} opacity={0.12} />
-          <path d={path} fill="none" stroke={color} strokeWidth={2} vectorEffect="non-scaling-stroke" />
-          {threshold != null && (
-            <line
-              x1={0} x2={W}
-              y1={height - 3 - ((threshold - min) / Math.max(1e-9, max - min)) * (height - 6)}
-              y2={height - 3 - ((threshold - min) / Math.max(1e-9, max - min)) * (height - 6)}
-              stroke="var(--red)" strokeWidth={1} strokeDasharray="4 3" opacity={0.7} vectorEffect="non-scaling-stroke"
-            />
-          )}
-          {hover && (
-            <>
-              <line x1={hx} x2={hx} y1={0} y2={height} stroke="var(--text2)" strokeWidth={1} opacity={0.6} vectorEffect="non-scaling-stroke" />
-              <circle cx={hx} cy={hover.y} r={3} fill={color} />
-            </>
-          )}
-        </svg>
+        <>
+          {/* 简单纵坐标（用户反馈 2026-12-29）：上=窗口最大值，下=最小值 */}
+          <div className="spark-yaxis">
+            <span>{fmtV(max)}</span>
+            <span>{fmtV(min)}</span>
+          </div>
+          <div ref={plotRef} className="spark-plot" onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
+            <svg viewBox={`0 0 ${W} ${height}`} preserveAspectRatio="none">
+              <path d={area} fill={color} opacity={0.12} />
+              <path d={path} fill="none" stroke={color} strokeWidth={2} vectorEffect="non-scaling-stroke" />
+              {threshold != null && (
+                <line
+                  x1={0} x2={W}
+                  y1={height - 3 - ((threshold - min) / Math.max(1e-9, max - min)) * (height - 6)}
+                  y2={height - 3 - ((threshold - min) / Math.max(1e-9, max - min)) * (height - 6)}
+                  stroke="var(--red)" strokeWidth={1} strokeDasharray="4 3" opacity={0.7} vectorEffect="non-scaling-stroke"
+                />
+              )}
+              {hover && (
+                <>
+                  <line x1={hx} x2={hx} y1={0} y2={height} stroke="var(--text2)" strokeWidth={1} opacity={0.6} vectorEffect="non-scaling-stroke" />
+                  <circle cx={hx} cy={hover.y} r={3} fill={color} />
+                </>
+              )}
+            </svg>
+            {hover && (
+              <div className="spark-tooltip" style={{ left: hover.x + 12, top: Math.max(0, hover.y - 30) }}>
+                <div className="t">{fmtT(hover.p.t)}</div>
+                <div><b style={{ color }}>{fmtV(hover.p.v)}</b></div>
+              </div>
+            )}
+          </div>
+        </>
       ) : (
         <svg viewBox={`0 0 ${W} ${height}`}><line x1={0} y1={height / 2} x2={W} y2={height / 2} stroke="var(--border)" strokeWidth={1} /></svg>
-      )}
-      {hover && (
-        <div className="spark-tooltip" style={{ left: hover.x + 12, top: Math.max(0, hover.y - 30) }}>
-          <div className="t">{fmtT(hover.p.t)}</div>
-          <div><b style={{ color }}>{fmtV(hover.p.v)}</b></div>
-        </div>
       )}
     </div>
   )
