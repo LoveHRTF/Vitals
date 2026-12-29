@@ -12,6 +12,7 @@
 - About 面板删掉两条 switch-row（`autostart` LaunchAgent、`lan_enabled`）；其余保留（顶栏时间控件、托盘读数、端口、LAN 地址/Token 只读字段）。
 - 后端 config 字段与端点不动（cfg 默认值照旧），只是 UI 不再暴露开关。
 - 验证：probe 点顶栏 About → 面板内无"开机自启"/"暴露到局域网"字样，其余项在；r2_ui_test 107/107。
+- **补28b 追**：用户指明要删的是**顶部 toolbar**（macOS 菜单栏托盘菜单，app/src/lib.rs TrayIcon），不是 About 面板。托盘菜单删 `lan`/`autostart` 两个 MenuItem 及对应 on_menu_event 分支，只剩 打开 Vitals / 分隔 / 退出；LAN_ON 原子与 service::install/uninstall 保留（config 侧 lan_enabled 字段不动）。
 
 ---
 

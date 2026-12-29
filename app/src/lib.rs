@@ -135,11 +135,10 @@ pub fn run() {
 
             // 托盘
             let open_item = MenuItem::with_id(app, "open", "打开 Vitals", true, None::<&str>)?;
-            let lan_item = MenuItem::with_id(app, "lan", "暴露到局域网", true, None::<&str>)?;
-            let autostart_item = MenuItem::with_id(app, "autostart", "开机自启", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open_item, &lan_item, &autostart_item, &sep, &quit_item])?;
+            // 补28：LAN / 开机自启 开关从托盘菜单移除（用户反馈：顶部 toolbar 不该有这两项）
+            let menu = Menu::with_items(app, &[&open_item, &sep, &quit_item])?;
 
             let tray_icon = tauri::image::Image::from_bytes(TRAY_ICON_PNG)?;
             let tray = TrayIconBuilder::with_id("vitals-tray")
@@ -148,24 +147,6 @@ pub fn run() {
                 .tooltip("Vitals")
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_main(app),
-                    "lan" => {
-                        let new = !LAN_ON.load(Ordering::Relaxed);
-                        LAN_ON.store(new, Ordering::Relaxed);
-                        // fire-and-forget：子线程发 config PATCH（托盘回调里不能 await）
-                        std::thread::spawn(move || {
-                            let _ = http("POST", "/api/v1/config", Some(&serde_json::json!({ "lan_enabled": new }).to_string()));
-                        });
-                    }
-                    "autostart" => {
-                        let installed = vitalsd::service::is_installed();
-                        std::thread::spawn(move || {
-                            if installed {
-                                let _ = vitalsd::service::uninstall();
-                            } else {
-                                let _ = vitalsd::service::install(LAN_ON.load(Ordering::Relaxed));
-                            }
-                        });
-                    }
                     "quit" => app.exit(0),
                     _ => {}
                 })
