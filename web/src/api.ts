@@ -48,6 +48,9 @@ export const api = {
   config: () => jget<ConfigResponse>('/api/v1/config'),
   setConfig: (patch: Record<string, unknown>) => jpost<ConfigResponse>('/api/v1/config', patch),
   powerSudo: (enable: boolean) => jpost<{ ok: boolean; detail: string }>('/api/v1/power/sudo', { enable }),
+  // 补22：root 特权助手（LaunchDaemon + unix socket）
+  helperInstall: () => jpost<{ ok: boolean; detail: string }>('/api/v1/helper/install', {}),
+  helperStatus: () => jget<{ installed: boolean; socket: boolean }>('/api/v1/helper/status'),
   clientLog: (obj: unknown) => {
     try {
       fetch(authUrl('/api/v1/client-log'), {

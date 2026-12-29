@@ -460,3 +460,13 @@ P0 用例（T1 全部、T2-01/02/05、T4-01、T5-01/04/05、T6-01/02、T8-01/02/
 | 细图撑满卡宽 | ✅ | compact 行 spark flex:none→1 1 auto：2560 视口下卡宽 1215、图宽 1179（满）；行高 18px；卡高 202 可滚动 |
 | 风扇转速 | ✅ | 推断曲线 40°C 起转（旧 50°C 以下全 0 → "只有疯狂转才显示"）；实测 idle 2276 rpm 非静音 |
 | 回归 | ✅ | 104/104 过，0 JS 错误；click_tour 干净 |
+
+## R2 补22 执行记录（2026-12-29 · build 2026-12-29X · 特权助手 root LaunchDaemon + unix socket）
+
+| ID | 结果 | 说明 |
+|----|------|------|
+| daemon 安装 | ✅ | 一次管理员弹窗 → /Library/PrivilegedHelperTools/vitals-helper + com.vitals.helper.plist（base64 传 plist 避开 osascript 引号炸）+ launchctl bootstrap；root 跑起（ppid 1） |
+| socket 流 | ✅ | /var/run/vitals-helper.sock 0666；{"pm":…} powermetrics 行实时广播（含 ane_power）；App power 采集器 socket 优先、sudo 子进程回落 |
+| SMC 风扇 | ⚠️ | macOS 27 root 上下文 open Generation-4 AppleSMCClient 仍被拒 → 风扇保持温度推断（iStat daemon 的更深私有入口暂未逆出）；helper 每 5s 重试，通了自动切真实 rpm |
+| T15-20 | ✅ | status 端点 {installed,socket} + About「特权助手」行 |
+| 回归 | ✅ | 107/107 过（一次 live-clock 瞬断 flake），click_tour 干净 |

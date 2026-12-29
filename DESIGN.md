@@ -126,6 +126,19 @@
 
 **私有 API 稳定性**：IOReport / AppleSMC 是 "私有但多年未变" 的 API，Stats 四年、macmon 持续在用，风险可控。缓解措施：每个指标独立采集器，任一失败只让对应卡片显示 "—"，绝不拖垮整个 snapshot；SoC key 表做成数据文件（toml）而非硬编码，新 SoC 只加表不改代码。
 
+### 特权助手：root LaunchDaemon + unix socket（补22，2026-12-29）
+
+macOS 27 实测：IOReport 值 API 已死、Generation-4 AppleSMCClient 对用户进程 `IOServiceOpen` 直接拒绝（0xE00002C2）——深度指标（功耗/频率/GPU 利用率/ANE/风扇 rpm）在用户态拿不到。iStat Menus 7 的做法（本机已验证）：**root LaunchDaemon**（`com.bjango.istatmenus.daemon`）在 root 上下文读 SMC + 跑 powermetrics，无权限菜单栏 App 连它。Vitals 采用同款架构：
+
+- **`vitals-helper`**（独立 bin，随 App bundle Resources 分发）：root LaunchDaemon（`com.vitals.helper`，RunAtLoad + KeepAlive）。
+  - spawn `powermetrics --samplers cpu_power,gpu_power,ane_power -i 1000` 流式读 stdout，逐行广播 `{"pm":"…"}`；
+  - 每 5s 尝试 SMC v4 入口（`SMCEndpoint1` / `AppleSMC` / `AppleSMCKeysEndpoint` open + selector 0–7 sweep 读 F0Ac/F1Ac/F2Ac）；通 → 广播 `{"fans":[{name,rpm,inferred:false}]}`；
+  - socket `/var/run/vitals-helper.sock`（0666，多客户端广播，newline-delimited JSON）。
+- **App 侧**：power 采集器优先连 socket（`{"pm"}` 喂现有 parse_line；`{"fans"}` 覆盖温度推断为真实 rpm）；socket 不在 → 回落 `sudo -n powermetrics` 子进程（现状）。
+- **安装**：About「采集器诊断」一键安装 → osascript 管理员弹窗一次：二进制拷 `/Library/PrivilegedHelperTools/vitals-helper` + 写 `/Library/LaunchDaemons/com.vitals.helper.plist` + `launchctl bootstrap`。装完零弹窗、零 sudoers 依赖。
+- **攻击面**：daemon 只 spawn powermetrics、只读 SMC key、只绑固定 socket；不开 shell、不任意 exec。
+- **不变的事实**：内存带宽 macOS 27 无 sampler、IOReport 值 API 死路——helper 也拿不到，诚实降级不变（P14）。
+
 ---
 
 ## 5. 服务与网络暴露

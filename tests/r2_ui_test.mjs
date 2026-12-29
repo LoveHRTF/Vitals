@@ -437,6 +437,14 @@ await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { '
 await page.reload({ waitUntil: 'domcontentloaded' })
 await page.waitForTimeout(2000)
 
+console.log('== T-R2-20 特权助手状态（补22）==')
+ok('helper status endpoint', await page.evaluate(() => fetch('/api/v1/helper/status').then((r) => r.json()).then((j) => typeof j.installed === 'boolean' && typeof j.socket === 'boolean')))
+ok('About shows helper row', await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click(); return true }))
+await page.waitForTimeout(800)
+ok('helper row in About', await page.evaluate(() => [...document.querySelectorAll('.kv')].some((k) => k.textContent.includes('特权助手'))))
+await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
+await page.waitForTimeout(500)
+
 console.log('== T-R2-15 无 JS 错误 ==')
 const realErrors = errors.filter((e) => !e.includes('favicon') && !e.includes('net::ERR'))
 ok('no page errors', realErrors.length === 0, realErrors.slice(0, 3).join(' | '))

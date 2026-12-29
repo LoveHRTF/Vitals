@@ -29,6 +29,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v1/alerts/stream", get(alerts_stream))
         .route("/api/v1/hub/{*path}", get(hub_proxy))
         .route("/api/v1/power/sudo", post(power_sudo))
+        .route("/api/v1/helper/install", post(helper_install))
+        .route("/api/v1/helper/status", get(helper_status))
         .route("/api/v1/client-log", post(client_log))
         .route("/metrics", get(metrics))
         .with_state(state.clone());
@@ -636,6 +638,42 @@ async fn hub_fetch(base: &str, path: &str, query: &str, token: &str) -> anyhow::
 
 
 // ---- powermetrics sudo 授权（osascript 管理员弹窗 → sudoers.d 免密）----
+
+/// 特权助手状态（补22）：plist 装了没 / socket 活着没
+async fn helper_status(
+    State(state): State<Arc<AppState>>,
+    axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Query(q): Query<TokenQuery>,
+) -> Response {
+    if !addr.ip().is_loopback() && !token_ok(&state, &headers, q.token.as_deref()) {
+        return (StatusCode::UNAUTHORIZED, "token required").into_response();
+    }
+    let installed = std::path::Path::new("/Library/LaunchDaemons/com.vitals.helper.plist").exists();
+    let socket = std::path::Path::new(crate::collectors::power::HELPER_SOCK).exists();
+    Json(serde_json::json!({ "installed": installed, "socket": socket })).into_response()
+}
+
+/// 安装 root LaunchDaemon（补22）：helper 二进制从 App Resources 拷到
+/// /Library/PrivilegedHelperTools + plist + launchctl bootstrap；一次管理员弹窗。
+async fn helper_install(
+    State(state): State<Arc<AppState>>,
+    axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Query(q): Query<TokenQuery>,
+) -> Response {
+    if !addr.ip().is_loopback() && !token_ok(&state, &headers, q.token.as_deref()) {
+        return (StatusCode::UNAUTHORIZED, "token required").into_response();
+    }
+    match tokio::task::spawn_blocking(crate::collectors::power::install_helper).await {
+        Ok(Ok(msg)) => {
+            state.power_wake.notify_one();
+            Json(serde_json::json!({ "ok": true, "detail": msg })).into_response()
+        }
+        Ok(Err(e)) => Json(serde_json::json!({ "ok": false, "detail": e.to_string() })).into_response(),
+        Err(e) => Json(serde_json::json!({ "ok": false, "detail": e.to_string() })).into_response(),
+    }
+}
 
 #[derive(Deserialize)]
 struct PowerSudoPatch {

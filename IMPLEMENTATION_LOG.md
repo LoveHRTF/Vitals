@@ -5,6 +5,25 @@
 
 ---
 
+## 2026-12-29（第十七轮·补22）· 特权助手：root LaunchDaemon + unix socket（build 2026-12-29X）
+
+按 DESIGN「特权助手」节实施（iStat Menus 同款架构，本机已验证其 root daemon 存在）：
+
+- **`vitals-helper`**（server 新 bin，随 App Resources 分发——tauri 对 `../` 资源保留相对路径 `Resources/_up_/target/release/vitals-helper`，install_helper 多候选回落）：
+  - root LaunchDaemon `com.vitals.helper`（RunAtLoad+KeepAlive），socket `/var/run/vitals-helper.sock` 0666 多客户端广播 newline-delimited JSON；
+  - powermetrics 流（cpu_power,gpu_power,ane_power -i 1000）逐行 `{"pm":…}`；子进程退出 5s 自重启；
+  - SMC v4 尝试：SMCEndpoint1/AppleSMC/AppleSMCKeysEndpoint open + selector 0–7 sweep 读 F0Ac/F1Ac/F2Ac；通 → `{"type":"fans",…}` 真实 rpm；**实测 macOS 27 root 上下文 open 仍被拒（0xE00002C2/0x10000003）→ 风扇保持温度推断**（iStat daemon 用的是更深的私有入口，暂未逆出）。
+- **App 侧**：power 采集器优先连 socket（`{"pm"}` 喂 parse_line、`{"fans"}` 覆盖推断）；socket 不在回落 `sudo -n powermetrics` 子进程（现状不变）。当前迭代子进程在跑时不抢换，下轮迭代/重启切 socket。
+- **安装**：`POST /api/v1/helper/install` → osascript 管理员弹窗一次：cp 二进制到 /Library/PrivilegedHelperTools + base64 传 plist（直接塞双引号进 do shell script 字符串会炸 osascript，改 base64 -D）+ launchctl bootstrap。About「采集器诊断」加「特权助手」行（状态 + 安装按钮，10s 轮询）。
+- **路由**：`GET /api/v1/helper/status` {installed, socket}。
+- IOKit 链接坑：同包 bin 不吃 build.rs 的 framework 旗标 → helper 改走 lib 的 `vitalsd::ffi::iokit`（依赖边让 framework 链接传播），lib ffi 补 `IOServiceNameMatching`。
+
+实测：daemon root 跑起（ppid 1）、自带 powermetrics（含 ane_power）、socket 流正常；status {installed:true, socket:true}。风扇仍 inferred（SMC v4 root open 被拒）。
+
+测试 T15-20：status 端点 + About 行；107/107 过（一次 live-clock 瞬断 flake 后复跑绿）；click_tour 干净。
+
+---
+
 ## 2026-12-29（第十七轮·补21）· 逐核细图撑满卡宽 + 风扇转速曲线提前起转（build 2026-12-29U）
 
 用户：1)（截图）逐核心·全部还是老样子——右边空一大段、卡太高；2) 风扇转速检测不到，风扇明明在转；3) 补充：风扇显示只有在疯狂转的时候才能显示。

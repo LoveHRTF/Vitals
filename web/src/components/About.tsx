@@ -50,6 +50,14 @@ export function About() {
   const [ntfy, setNtfy] = useState('')
   // 日志保留天数（补15：默认 7 天，过期采样删除）
   const [retDays, setRetDays] = useState<number | null>(null)
+  // 补22：特权助手状态
+  const [helper, setHelper] = useState<{ installed: boolean; socket: boolean } | null>(null)
+  useEffect(() => {
+    const load = () => api.helperStatus().then(setHelper).catch(() => {})
+    load()
+    const iv = setInterval(load, 10000)
+    return () => clearInterval(iv)
+  }, [])
   useEffect(() => {
     if (config) setRetDays(config.log_retention_days ?? 7)
   }, [config?.log_retention_days])
@@ -244,6 +252,21 @@ export function About() {
         <div className="kv" style={{ marginTop: 10 }}>
           <span className="k">vitalsd 自身占用</span>
           <span className="v">{self ? `CPU ${self.cpu_pct.toFixed(1)}% · RSS ${self.rss_mb.toFixed(0)} MB` : '—'}</span>
+        </div>
+        <div className="kv">
+          <span className="k">特权助手（root daemon）</span>
+          <span className="v">
+            {/* 补22：功耗/频率/GPU/ANE + SMC 风扇深度指标，装完零弹窗 */}
+            {helper == null ? '—' : helper.installed ? (helper.socket ? '运行中 · 零弹窗' : '已安装 · socket 未起') : '未安装'}
+            {!helper?.installed && (
+              <button className="link-btn" style={{ marginLeft: 8 }} disabled={busy} onClick={async () => {
+                setBusy(true)
+                try { await api.helperInstall() } catch { /* 弹窗取消 */ }
+                setBusy(false)
+                api.helperStatus().then(setHelper).catch(() => {})
+              }}>安装</button>
+            )}
+          </span>
         </div>
         <div className="kv">
           <span className="k">版本</span>

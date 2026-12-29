@@ -15,6 +15,7 @@ pub const K_IO_MAIN_PORT_DEFAULT: u32 = 0;
 
 extern "C" {
     pub fn IOServiceGetMatchingService(port: u32, matching: CFTypeRef) -> io_service_t;
+    pub fn IOServiceNameMatching(name: *const c_char) -> io_service_t;
     pub fn IOServiceGetMatchingServices(port: u32, matching: CFTypeRef, iterator: *mut io_iterator_t) -> kern_return_t;
     pub fn IOIteratorNext(iterator: io_iterator_t) -> io_object_t;
     pub fn IOObjectRelease(obj: io_object_t) -> kern_return_t;

@@ -4,11 +4,13 @@
 //! 逐行解析 "CPU power: X mW" / "GPU power:" / "ANE power:"。
 //! sudo -n 失败（无缓存凭据）→ available=false，60s 后重试（用户可先 `sudo -v`）。
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
+
+use crate::types::FanMetrics;
 
 #[derive(Clone, Debug, Default)]
 pub struct PowerState {
@@ -56,17 +58,24 @@ impl PowerManager {
                     s.clone()
                 };
                 let _ = st;
-                match run_powermetrics(&state).await {
-                    Ok(()) => {
-                        // 进程正常结束（被杀等）→ 60s 后重启
-                        let mut s = state.lock().unwrap();
-                        s.available = false;
-                        s.detail = "powermetrics exited; retrying in 60s".into();
-                    }
-                    Err(e) => {
-                        let mut s = state.lock().unwrap();
-                        s.available = false;
-                        s.detail = format!("powermetrics unavailable: {} — run `sudo -v` to cache credentials, or enable passwordless sudo", e);
+                // 补22：优先 root 特权助手 socket（零弹窗、单实例）；没有/连不上回落 sudo -n 子进程
+                let mut helper_ok = false;
+                if std::path::Path::new(HELPER_SOCK).exists() {
+                    helper_ok = run_helper(&state).await.is_ok();
+                }
+                if !helper_ok {
+                    match run_powermetrics(&state).await {
+                        Ok(()) => {
+                            // 进程正常结束（被杀等）→ 60s 后重启
+                            let mut s = state.lock().unwrap();
+                            s.available = false;
+                            s.detail = "powermetrics exited; retrying in 60s".into();
+                        }
+                        Err(e) => {
+                            let mut s = state.lock().unwrap();
+                            s.available = false;
+                            s.detail = format!("powermetrics unavailable: {} — run `sudo -v` to cache credentials, or enable passwordless sudo", e);
+                        }
                     }
                 }
                 tokio::select! {
@@ -77,6 +86,90 @@ impl PowerManager {
         });
         state_out
     }
+}
+
+/// 补22：特权助手 unix socket（root LaunchDaemon vitals-helper 广播 powermetrics 行 + SMC 风扇）
+pub const HELPER_SOCK: &str = "/var/run/vitals-helper.sock";
+
+/// helper 读到的真实风扇（SMC v4 client，root daemon）；空 = helper 没读到 → 走温度推断
+static HELPER_FANS: OnceLock<Mutex<Vec<FanMetrics>>> = OnceLock::new();
+
+fn helper_fans_slot() -> &'static Mutex<Vec<FanMetrics>> {
+    HELPER_FANS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+pub fn helper_fans() -> Vec<FanMetrics> {
+    helper_fans_slot().lock().unwrap().clone()
+}
+
+fn helper_fans_set(v: &serde_json::Value) {
+    let Some(arr) = v.as_array() else { return };
+    let mut out = Vec::new();
+    for f in arr {
+        let name = f.get("name").and_then(|n| n.as_str()).unwrap_or("Fan").to_string();
+        let rpm = f.get("rpm").and_then(|n| n.as_f64()).unwrap_or(0.0) as u32;
+        out.push(FanMetrics { name, rpm, inferred: false });
+    }
+    if !out.is_empty() {
+        *helper_fans_slot().lock().unwrap() = out;
+    }
+}
+
+/// 极简 base64（plist 过 osascript 用）
+fn b64_encode(data: &[u8]) -> String {
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in data.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
+        out.push(T[((n >> 18) & 63) as usize] as char);
+        out.push(T[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { T[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { T[(n & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+/// 装 root LaunchDaemon（补22）：helper 二进制进 /Library/PrivilegedHelperTools +
+/// com.vitals.helper.plist + launchctl bootstrap。一次管理员弹窗，之后零弹窗。
+pub fn install_helper() -> anyhow::Result<String> {
+    let exe = std::env::current_exe()?;
+    // App bundle：Contents/MacOS/vitalsd → Contents/Resources/…；tauri 对 "../…" 资源保留相对路径
+    // （Resources/_up_/target/release/vitals-helper），dev 树回落 target/release/vitals-helper
+    let base = exe.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("/"));
+    let candidates = [
+        base.join("../Resources/vitals-helper"),
+        base.join("../Resources/_up_/target/release/vitals-helper"),
+        base.join("vitals-helper"),
+        base.join("../../target/release/vitals-helper"),
+    ];
+    let src = candidates.iter().find(|p| p.exists()).cloned()
+        .unwrap_or_else(|| candidates[0].clone());
+    if !src.exists() {
+        anyhow::bail!("helper 二进制不存在: {}", src.display());
+    }
+    let plist = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+<plist version=\"1.0\">\n\
+<dict>\n\
+<key>Label</key><string>com.vitals.helper</string>\n\
+<key>ProgramArguments</key><array><string>/Library/PrivilegedHelperTools/vitals-helper</string></array>\n\
+<key>RunAtLoad</key><true/>\n\
+<key>KeepAlive</key><true/>\n\
+</dict>\n\
+</plist>\n";
+    // plist 走 base64（内含双引号，直接塞进 osascript 的 do shell script 字符串会炸）
+    let b64 = b64_encode(plist.as_bytes());
+    let script = format!(
+        "do shell script \"mkdir -p /Library/PrivilegedHelperTools /Library/LaunchDaemons && cp '{}' /Library/PrivilegedHelperTools/vitals-helper && chown root:wheel /Library/PrivilegedHelperTools/vitals-helper && chmod 755 /Library/PrivilegedHelperTools/vitals-helper && printf '%s' '{}' | base64 -D > /Library/LaunchDaemons/com.vitals.helper.plist && chown root:wheel /Library/LaunchDaemons/com.vitals.helper.plist && chmod 644 /Library/LaunchDaemons/com.vitals.helper.plist && (launchctl bootstrap system /Library/LaunchDaemons/com.vitals.helper.plist 2>/dev/null || launchctl load -w /Library/LaunchDaemons/com.vitals.helper.plist)\" with administrator privileges with prompt \"Vitals 安装 root 特权助手：功耗/频率/GPU 利用率/ANE + SMC 风扇深度指标，装完零弹窗。\"",
+        src.display(),
+        b64
+    );
+    let out = std::process::Command::new("/usr/bin/osascript").arg("-e").arg(&script).output()?;
+    if !out.status.success() {
+        anyhow::bail!("授权未完成: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok("特权助手已安装（com.vitals.helper root LaunchDaemon）".into())
 }
 
 /// 装 /etc/sudoers.d/vitals-powermetrics（免密 /usr/bin/powermetrics）。
@@ -104,6 +197,42 @@ pub fn revoke_sudoers() -> anyhow::Result<String> {
         anyhow::bail!("撤销未完成: {}", String::from_utf8_lossy(&out.stderr).trim());
     }
     Ok("已移除免密 powermetrics sudo".into())
+}
+
+/// 连 root 特权助手 socket（补22）：收 {"pm": line} 喂 parse_line，{"fans": [...]} 存真实风扇。
+async fn run_helper(state: &Arc<Mutex<PowerState>>) -> anyhow::Result<()> {
+    use tokio::io::AsyncReadExt;
+    let stream = tokio::net::UnixStream::connect(HELPER_SOCK).await?;
+    let (rd, mut wr) = stream.into_split();
+    let mut lines = BufReader::new(rd).lines();
+    {
+        let mut s = state.lock().unwrap();
+        s.available = true;
+        s.detail = "vitals-helper root daemon".into();
+    }
+    let _ = wr.write_all(b"{\"hello\":true}\n").await;
+    loop {
+        match lines.next_line().await {
+            Ok(Some(line)) => {
+                let v: serde_json::Value = match serde_json::from_str(&line) {
+                    Ok(v) => v,
+                    Err(_) => continue,
+                };
+                if let Some(pm) = v.get("pm").and_then(|p| p.as_str()) {
+                    let mut s = state.lock().unwrap();
+                    if parse_line(&mut s, pm) {
+                        s.updated_ms = chrono::Utc::now().timestamp_millis();
+                        s.available = true;
+                    }
+                }
+                if let Some(f) = v.get("fans") {
+                    helper_fans_set(f);
+                }
+            }
+            Ok(None) => return Ok(()),
+            Err(e) => return Err(e.into()),
+        }
+    }
 }
 
 async fn run_powermetrics(state: &Arc<Mutex<PowerState>>) -> anyhow::Result<()> {

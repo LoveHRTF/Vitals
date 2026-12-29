@@ -131,6 +131,11 @@ impl CollectorSet {
         // SMC（macOS 27 不可用 → missing + 原因）
         if trace { eprintln!("[trace] smc.sample"); }
         let (smc_temps, mut fans) = self.smc.sample();
+        // 补22：root 特权助手（SMC v4 client）读到的真实 rpm 优先；空 → 温度推断兜底
+        let helper = crate::collectors::power::helper_fans();
+        if !helper.is_empty() {
+            fans = helper;
+        }
         diags.push(if self.smc.available {
             CollectorDiag { name: "smc".into(), status: "ok".into(), detail: format!("{} keys", self.smc.key_count) }
         } else {

@@ -12,6 +12,10 @@ path = "src/lib.rs"
 name = "vitalsd"
 path = "src/main.rs"
 
+[[bin]]
+name = "vitals-helper"
+path = "src/bin/vitals-helper.rs"
+
 [dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util", "process", "signal"] }
 axum = { version = "0.8", features = ["ws"] }
