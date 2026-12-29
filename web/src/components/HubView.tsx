@@ -96,7 +96,7 @@ export function HubView() {
                   onClick={() => setExpanded('mem')} />
                 <Card id={`${c.id}-gpu`} title="GPU" icon={<IconGpu />}
                   value={s.gpu.power_w != null ? s.gpu.power_w.toFixed(1) : null} unit="W"
-                  sub={s.gpu.temp_c != null ? `${s.gpu.temp_c.toFixed(0)} °C` : '利用率无路径'}
+                  sub={s.gpu.temp_c != null ? `${s.gpu.temp_c.toFixed(0)} °C` : '—'}
                   points={snapPoints(s, (x) => x.gpu.power_w)} color={GREEN}
                   onClick={() => setExpanded('gpu')} />
                 <Card id={`${c.id}-temp`} title="温度" icon={<IconTemp />}

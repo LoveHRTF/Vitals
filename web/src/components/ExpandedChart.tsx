@@ -78,13 +78,13 @@ const CARD_CHARTS: Record<string, ChartBlock[]> = {
     ], height: 220, threshold: 150 },
   ],
   gpu: [
-    { title: 'GPU 功耗（利用率 macOS 27 无路径）', series: [
+    { title: 'GPU 功耗', series: [
       { name: 'gpu.power_w', label: 'GPU power', color: GREEN, unit: 'W', fmt: fmtW },
       { name: 'gpu.temp_c', label: 'GPU temp (tdev)', color: AMBER, unit: '°C', fmt: fmtC },
     ], height: 220 },
   ],
   ane: [
-    { title: 'ANE 功耗（利用率无路径）', series: [
+    { title: 'ANE 功耗', series: [
       { name: 'ane.power_w', label: 'ANE power', color: GREEN, unit: 'W', fmt: fmtW },
     ], height: 180 },
   ],
@@ -107,7 +107,7 @@ const CARD_CHARTS: Record<string, ChartBlock[]> = {
     ], height: 200 },
   ],
   fan: [
-    { title: '风扇（SMC，macOS ≤26）', series: [
+    { title: '风扇', series: [
       { name: 'fan.rpm', label: 'RPM', color: GREEN, unit: 'rpm', fmt: fmtRpm },
     ], height: 180 },
   ],

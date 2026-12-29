@@ -213,7 +213,7 @@ export function Monitor() {
           id="gpu" title="GPU" icon={<IconGpu />}
           value={cur?.gpu.util != null ? (cur.gpu.util! * 100).toFixed(0) : null} unit="%"
           sub={
-            gpuPower != null ? <>{gpuPower.toFixed(1)} W{gpuTemp != null && <> · {gpuTemp.toFixed(0)} °C</>}</> : <span className="warn">利用率：macOS 27 无路径</span>
+            gpuPower != null ? <>{gpuPower.toFixed(1)} W{gpuTemp != null && <> · {gpuTemp.toFixed(0)} °C</>}</> : null
           }
           points={points['gpu.power_w']} color={GREEN} formatValue={fmtW}
           xDomain={xDomain} onClick={() => open('gpu')}
@@ -241,7 +241,7 @@ export function Monitor() {
         <Card
           id="ane" title="ANE" icon={<IconAne />}
           value={anePower != null ? anePower.toFixed(2) : null} unit="W"
-          sub={anePower != null ? <> neural engine 功耗 · 利用率 macOS 27 无路径</> : <span>利用率：无路径 · 功耗靠 powermetrics</span>}
+          sub={anePower != null ? <span>神经网络引擎</span> : null}
           points={points['ane.power_w']} color={GREEN} formatValue={fmtW}
           xDomain={xDomain} onClick={() => open('ane')}
         />
@@ -273,13 +273,7 @@ export function Monitor() {
         <Card
           id="fan" title="风扇" icon={<IconFan />}
           value={fan ? fan.rpm.toFixed(0) : null} unit="rpm"
-          sub={fan ? (
-            fan.inferred
-              ? (fan.rpm === 0
-                  ? <span>静音停转（idle 正常）</span>
-                  : <>{fan.name} · 推断转速<span className="warn">（macOS 27 无 SMC 实测）</span></>)
-              : <>{fan.name}</>
-          ) : <span>SMC 不可用（macOS 27）</span>}
+          sub={fan ? (fan.rpm === 0 ? <span>静音</span> : <span>{fan.name}</span>) : null}
           points={points['fan.rpm']} color={GREEN} formatValue={fmtRpm}
           xDomain={xDomain} onClick={() => open('fan')}
         />
