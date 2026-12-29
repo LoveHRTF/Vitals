@@ -15,6 +15,7 @@
 ## P3 · macOS 27.3 上私有 API 可用性未验证 ✅已决（补23）
 - IOReport / AppleSMC 在 macOS 27 (Tahoe 后继) 上是否仍如文稿假设般可用，需本机实测。实测结果记入日志；若某通道缺失，按文稿降级策略卡片显示 "—"。
 - **实测结论**：IOReport 值 API 已死（功耗走 powermetrics）；AppleSMC **可用但 ABI 与 Stats 不同**——macOS 27 真实客户端是 80 字节 Message（command@42/result@40/bytes@48），Stats 的 84 字节 SMCKeyData_t 错位 → 0xE00002C2。root helper 两遍读（GET_KEY_INFO→READ_BYTES）已通，风扇真实 rpm（补23，`server/proto/fanrpm.c`）。
+- **公开来源（补25 追记）**：80 字节布局并非孤本——danieljustus/symaira-cockpit issue #185（M4/macOS 27 上经典协议全空 + 80 字节 SMCParamStruct 逐偏移 + 两遍读）与 yzddmr6/onepluspad-2pro-macos PR #329（libSMC 符号级：type-0 open、selector 2、command@0x2a）均已公开文档化；URL 记在 `server/proto/fanrpm.c` 头注释。教训：私有 API 黑盒探测前先搜现成逆向结果。
 
 ## P4 · Tauri 托盘在 macOS 26+ 的系统限制 ❓已知风险，按文稿办
 - 文稿 §9 已列此风险（Stats 同样遇到，需系统设置允许菜单栏项）。按文稿：文档说明即可，不另做处理。

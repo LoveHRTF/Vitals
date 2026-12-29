@@ -145,6 +145,12 @@ body {
 .card-charts { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 3px; }
 .card-chart { flex: 1 1 0; min-height: 0; display: flex; flex-direction: row; align-items: center; gap: 6px; min-width: 0; }
 .card-chart-label { flex: none; width: 30px; text-align: right; font-size: 10px; font-weight: 600; letter-spacing: 0.2px; }
+/* 补25：双图模式（分核心类型/逐核心·分类型）P/E 标签改角标 absolute——不再占 row 空间；
+   spark stretch 撑满整行高（原来 align-items:center + svg viewBox 比例缩到 66px，行 139px 空一半） */
+.card-charts:not(.compact) .card-chart { align-items: stretch; position: relative; }
+/* .card .spark 的 margin-top:auto（单图沉底用）在 row 容器里会吃光 cross 自由空间废掉 stretch，清掉 */
+.card-charts:not(.compact) .card-chart .spark { margin-top: 0; }
+.card-charts:not(.compact) .card-chart-label { position: absolute; top: 2px; right: 6px; z-index: 1; }
 .card-chart .spark { flex: 1 1 auto; min-width: 0; min-height: 0; height: auto !important; }
 .card-charts.compact .card-chart { flex: none; }
 /* 补21：细图行 spark 必须 flex 撑满卡宽（flex:none 会缩回 svg  intrinsic 300px → 右边空一大段） */

@@ -1,4 +1,14 @@
 // Build: clang -std=c11 -Wall -Wextra -O2 fanrpm.c -framework IOKit -o fanrpm
+//
+// Provenance（补25 追记）：80 字节 SMCParamStruct / 两遍读（kSMCReadKeyInfo=9 → kSMCReadKey=5，
+// selector 2 = kSMCHandleYPCCommand，IOServiceOpen type 0）的公开来源：
+//   - danieljustus/symaira-cockpit issue #185 + SMCService.swift / smc/iokit.rs（80 字节布局逐偏移、两遍读）
+//     https://github.com/danieljustus/symaira-cockpit/issues/185
+//     https://github.com/danieljustus/symaira-cockpit/blob/main/crates/symcockpit-macos/src/smc/iokit.rs
+//   - yzddmr6/onepluspad-2pro-macos PR #329（libSMC 符号级：type-0 open、0x50 vs 0xa8 线结构、command@0x2a、index@0x2c、result@0x28，macOS 27.3）
+//     https://github.com/yzddmr6/onepluspad-2pro-macos/pull/329
+//   对照：exelban/stats 仍是 84 字节 SMCKeyData_t（keyInfo 后多 UInt16 padding → command@44/bytes@52），
+//   在 macOS 26/27 上 0xE00002C2——本文件的 80 字节布局才是新 AppleSMCClient 的线格式。
 #include <IOKit/IOKitLib.h>
 #include <mach/mach_error.h>
 #include <math.h>

@@ -5,6 +5,19 @@
 
 ---
 
+## 2026-12-29（第十七轮·补25）· CPU 双图占满整行 + P/E 角标 + 电池/风扇/硬盘纵轴修正（build 2026-12-29AC）
+
+用户：1) "分核心类型""逐核心·分类型"的 P/E 标签不该在 row 上占空间，浪费高度让 0–100% 图变矮；2) 电池卡纵轴固定 0–100%；3) 风扇/硬盘速率轴不出现负数。
+
+- **双图几何根因**（probe 实测）：行高 139px 但 spark 只有 66px——`.card-chart` 是 row 容器 + `align-items: center`，spark 高度由 svg viewBox 比例决定（619×34 → 66px），上下各空 ~36px；P/E 标签还另占左侧 30px 列。
+- **修复**：非 compact 行改 `align-items: stretch` + `position: relative`；P/E 标签改 absolute 右上角标（不占 row 空间）；spark 撑满整行（plotH 66→139）。坑：`.card .spark` 的 `margin-top: auto`（单图沉底用）在 row 容器里吃光 cross 自由空间废掉 stretch，需清零。
+- **纵轴**：Sparkline 加 `yFloor`——风扇/硬盘 idle 全 0 时自动轴退化 `mn-=0.5/mx+=0.5` 冒负刻度，钳下限 0、全 0 数据轴改 0..1；电池卡 `yDomain=[0,1]` 固定 0–100%。probe：battery "100%/0%"、fan "1 rpm/0 rpm"、disk "1.0 MB/s/0 KB/s"，无负数。
+- **SMC provenance 追记**：80 字节 SMCParamStruct 的公开来源找到并记入 `server/proto/fanrpm.c` 头注释 + PUZZLE P3——symaira-cockpit issue #185（80 字节逐偏移 + 两遍读）、onepluspad-2pro-macos PR #329（libSMC 符号级 macOS 27.3）；Stats 84 字节是对照错源。用户点破：CodeX 30 秒网搜即得，我方黑盒猜了半天——教训"私有 API 先搜逆向结果"记入 P3。
+
+测试：probe 几何（type/core-type 双图 plotH=139 满行、标签角标化）+ 轴 probe + r2_ui_test 107/107；compact（逐核心·全部）16 行细图不受影响。
+
+---
+
 ## 2026-12-29（第十七轮·补24）· 零转速模式修正：rpm 0 是真实读数（build 2026-12-29Z）
 
 用户实测：低温 idle（45°C）下 `fanrpm` 直读 `F0Ac=0.0 F1Ac=0.0`（与实际一致，零转速停转模式），但 Vitals 仍显示 1350/1454。

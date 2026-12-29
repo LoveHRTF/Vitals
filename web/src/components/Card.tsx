@@ -27,6 +27,8 @@ export interface CardProps {
   /// 补17：多序列 sparkline（CPU 分类型/逐核心模式）+ 固定纵轴
   multi?: SparkSeries[]
   yDomain?: [number, number]
+  /// 用户反馈 2026-12-29：纵轴下限（风扇 rpm/硬盘速率 idle 全 0 时自动轴退化出负数）
+  yFloor?: number
   /// 补18：多图模式——卡内上下排多张独立 sparkline（各带标签），>1 项时替代单图
   charts?: { label: string; color: string; series: SparkSeries[] }[]
   /// 补18b：逐核心·全部——16 行细图（无纵坐标列），卡高自适应内容
@@ -35,7 +37,7 @@ export interface CardProps {
 
 type MenuCb = { hide: () => void; items?: { label: string; active?: boolean; onClick: () => void }[] }
 
-export function Card({ id, title, icon, value, unit, sub, extra, points = [], color, threshold, alert, big, formatValue, xDomain, onClick, onMenu, onResizeStart, multi, yDomain, charts, chartsCompact }: CardProps) {
+export function Card({ id, title, icon, value, unit, sub, extra, points = [], color, threshold, alert, big, formatValue, xDomain, onClick, onMenu, onResizeStart, multi, yDomain, yFloor, charts, chartsCompact }: CardProps) {
   const [menuOpen, setMenuOpen] = useState(false)
   const hasCharts = !!charts && charts.length > 1
   return (
@@ -76,7 +78,7 @@ export function Card({ id, title, icon, value, unit, sub, extra, points = [], co
           ))}
         </div>
       ) : (
-        <Sparkline points={points} color={alert ? 'var(--red)' : color} height={big ? 64 : 44} threshold={threshold} formatValue={formatValue} xDomain={xDomain} multi={multi} yDomain={yDomain} />
+        <Sparkline points={points} color={alert ? 'var(--red)' : color} height={big ? 64 : 44} threshold={threshold} formatValue={formatValue} xDomain={xDomain} multi={multi} yDomain={yDomain} yFloor={yFloor} />
       )}
       {onResizeStart && (
         <span

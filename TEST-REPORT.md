@@ -481,3 +481,16 @@ P0 用例（T1 全部、T2-01/02/05、T4-01、T5-01/04/05、T6-01/02、T8-01/02/
 | T15-26 | ✅ | 重启 Vitals.app 后 snapshot：`Fan 0: 1344 rpm / Fan 1: 1481 rpm, inferred:false`——与 fanrpm 直读同量级（idle ±5%）；风扇卡真实 rpm |
 | T15-26 补24 | ✅ | 零转速模式：45°C idle 风扇实际停转，fanrpm 直读 0.0；修 helper `rpm>0` 过滤（0 被滤致 UI 冻结旧值 1350）→ snapshot `rpm:0, inferred:false`，UI 显示"静音"，与直读一致 |
 | 已知遗留 | ⚠️ | helper socket 被 kickstart 重建后 App 侧 run_helper 连接失效，需 60s 重连或重启 App 才吃到 fans/power——下轮做断线即时重连 |
+
+## R2 补25 执行记录（2026-12-29 · build 2026-12-29AC · CPU 双图占满 + 轴修正 + SMC provenance）
+
+| ID | 结果 | 说明 |
+|----|------|------|
+| 双图占满整行 | ✅ | probe：行高 139、plotH 66→139（align-items:stretch + 清 `.card .spark` 的 margin-top:auto——row 容器里 auto margin 吃光 cross 空间废掉 stretch） |
+| P/E 角标 | ✅ | 非 compact 行标签 absolute 右上，不占 row 空间；spark 拿满宽（619→655px） |
+| 电池轴 | ✅ | yDomain=[0,1]：probe "100%/0%" 固定 |
+| 风扇/硬盘轴 | ✅ | yFloor=0：idle 全 0 轴 0..1（probe fan "1 rpm/0 rpm"、disk "1.0 MB/s/0 KB/s"），无负刻度 |
+| compact 回归 | ✅ | 逐核心·全部 16 行细图布局不变 |
+| T15-27 | ✅ | 上述 probe 全过 |
+| 回归 | ✅ | r2_ui_test 107/107，0 JS 错误 |
+| SMC provenance | ✅ | 80 字节 SMCParamStruct 公开来源记入 proto/fanrpm.c 头注释 + P3：symaira-cockpit #185、onepluspad-2pro PR #329；Stats 84B 为对照错源 |

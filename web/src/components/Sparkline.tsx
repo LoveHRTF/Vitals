@@ -17,6 +17,8 @@ interface Props {
   xDomain?: [number, number]
   /** 固定纵轴（CPU 卡模式 0–100%）；缺省按数据自动缩放 */
   yDomain?: [number, number]
+  /** 纵轴下限（rpm/速率类非负量；防 idle 全 0 时自动轴出负刻度） */
+  yFloor?: number
   /** 多序列（补17）：提供时按线渲染（无面积填充），单序列走 points/color */
   multi?: SparkSeries[]
   /** 补18b：隐藏纵坐标列（逐核心·全部 的 16 行细图，轴固定 0–100 不逐行标） */
@@ -25,7 +27,7 @@ interface Props {
 
 const W = 300
 
-export function Sparkline({ points, color, height = 44, threshold = null, formatValue, formatTime, xDomain, yDomain, multi, hideYAxis }: Props) {
+export function Sparkline({ points, color, height = 44, threshold = null, formatValue, formatTime, xDomain, yDomain, yFloor, multi, hideYAxis }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const plotRef = useRef<HTMLDivElement>(null)
   const [hover, setHover] = useState<{ x: number; y: number; t: number } | null>(null)
@@ -40,7 +42,12 @@ export function Sparkline({ points, color, height = 44, threshold = null, format
     if (!isFinite(mn)) { mn = 0; mx = 0 }
     if (threshold != null) { mn = Math.min(mn, threshold); mx = Math.max(mx, threshold) }
     if (yDomain) { mn = yDomain[0]; mx = yDomain[1] }
-    if (mx - mn < 1e-9) { mn -= 0.5; mx += 0.5 }
+    // 用户反馈 2026-12-29：纵轴下限钳制（风扇 rpm/硬盘速率 idle 全 0 → 自动轴 ±0.5 出负数刻度）
+    if (yFloor != null) { mn = Math.max(mn, yFloor); if (mx < mn) mx = mn }
+    if (mx - mn < 1e-9) {
+      if (yFloor != null) { mx = mn > 0 ? mn * 1.25 : 1 } // 全 0 数据：轴 0..1，不冒负数
+      else { mn -= 0.5; mx += 0.5 }
+    }
     let t0 = xDomain ? xDomain[0] : Infinity
     let t1 = xDomain ? xDomain[1] : -Infinity
     for (const s of series) {
@@ -66,7 +73,7 @@ export function Sparkline({ points, color, height = 44, threshold = null, format
       return { d, area, color: s.color, filled }
     })
     return { paths: out, min: mn, max: mx }
-  }, [series, height, threshold, xDomain, yDomain]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [series, height, threshold, xDomain, yDomain, yFloor]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const onMove = (e: React.MouseEvent) => {
     const el = plotRef.current

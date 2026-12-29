@@ -755,6 +755,7 @@ export function Monitor() {
             : null
         }
         points={points['batt.pct']} color={GREEN} formatValue={(v) => `${(v * 100).toFixed(0)}%`}
+        yDomain={[0, 1]} // 用户反馈 2026-12-29：电池纵轴固定 0–100%
         xDomain={xDomain} onClick={() => open('battery')} onMenu={menuFor('battery')} onResizeStart={resizeFor('battery')}
       />
     ),
@@ -768,6 +769,7 @@ export function Monitor() {
             : null
         }
         points={points['fan.rpm']} color={GREEN} formatValue={fmtRpm}
+        yFloor={0} // 用户反馈 2026-12-29：rpm 非负量，idle 停转全 0 时轴不冒负数
         xDomain={xDomain} onClick={() => open('fan')} onMenu={menuFor('fan')} onResizeStart={resizeFor('fan')}
       />
     ),
@@ -809,6 +811,7 @@ export function Monitor() {
           </>
         }
         points={hist} color={BLUE} formatValue={fmtRate}
+        yFloor={0} // 用户反馈 2026-12-29：速率非负量，idle 全 0 时轴不冒负数
         alert={alert}
         xDomain={xDomain} onClick={() => open(`disk-${d.name}`)} onMenu={menuFor(`disk-${d.name}`)} onResizeStart={resizeFor(`disk-${d.name}`)}
       />
