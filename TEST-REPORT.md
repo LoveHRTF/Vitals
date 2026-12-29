@@ -525,3 +525,11 @@ P0 用例（T1 全部、T2-01/02/05、T4-01、T5-01/04/05、T6-01/02、T8-01/02/
 | live WS 死兜底 | ✅ | 帧环空/停更 >5s → snapshot.history ring 组点，图不跟数字一起死 |
 | T15-29 补 | ✅ | sqlite board_w=19.3 非空；/history n=26 有值 |
 | 回归 | ✅ | 107/107（1 flake 复跑绿） |
+
+## R2 补27c 执行记录（2026-12-29 · build 2026-12-29AJ · SMC 连接泄漏 hang）
+
+| ID | 结果 | 说明 |
+|----|------|------|
+| 根因 | ✅ | pwr 1s/fans 5s 各开一条 AppleSMC 连接不 close → 上千泄漏后内核 SMC client 饱和、struct method 全 hang；pm 流独立故只冻板级+风扇 |
+| 修 | ✅ | smc_open_conn 每线程持连接复用；helper 重启释放泄漏连接 |
+| 验证 | ✅ | pwr×4/3.5s、fans×1、pm 正常；board 7.3→8.2 在动；卡 60s 12 值；107/107 |

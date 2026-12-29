@@ -5,6 +5,16 @@
 
 ---
 
+## 2026-12-29（第十七轮·补27c）· SMC 连接泄漏：helper 十几分钟后 PSTR/风扇全 hang（build 2026-12-29AJ）
+
+用户：功耗修得卡死不动。查：helper 19 分钟前自己重启过；直连 smc_pwr 挂死；socket 里 pm 流正常但 pwr/fans 全停播。
+
+- **根因**：`smc_board_pwr` 每 1s、`try_smc_fans` 每 5s 各 `IOServiceOpen("AppleSMC")` 一条新连接，**从不 IOServiceClose**。十几分钟泄漏上千条 io_connect_t 后内核 SMC client 饱和，IOConnectCallStructMethod 全部 hang → PSTR/风扇线程卡死停播；powermetrics 是独立进程不受影响，于是只剩 cpu/gpu 瓦数、板级和风扇冻住。
+- **修**：`smc_open_conn(conn)` 每线程持有一条连接复用（读失败不重开）；两个线程闭包各持 `conn: u32`。helper 重启释放旧连接，内核侧饱和随之恢复。
+- **验证**：socket 3.5s 内 pwr×4 + fans×1 + pm×312；snapshot board 7.34→8.23→8.12 在动；功耗卡 60s 12 个不同值（负载 18-21.8W）；r2_ui_test 107/107。
+
+---
+
 ## 2026-12-29（第十七轮·补27b）· 功耗图复活：hist 列缺失 + insert 占位符错 + hub 覆写 + live 兜底（build 2026-12-29AI）
 
 用户：功耗数字对了，图被你干没了。三个独立断点：

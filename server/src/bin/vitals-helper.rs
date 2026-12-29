@@ -96,26 +96,32 @@ fn smc_decode(dtype: u32, bytes: &[u8]) -> Option<f64> {
     }
 }
 
-fn try_smc_fans(clients: &Clients) {
+/// 补27c：AppleSMC 连接每线程持有一条、读失败不重开——之前每 tick IOServiceOpen 不 close，
+/// 十几分钟泄漏上千连接后内核 SMC client 饱和，IOConnectCallStructMethod 全 hang（风扇/PSTR 停播）。
+fn smc_open_conn(conn: &mut u32) -> bool {
     use vitalsd::ffi::iokit::{io_matching_services, mach_task_self, IOServiceOpen};
-    // Stats 路径：IOServiceMatching("AppleSMC") → mach_task_self + type 0 open（probe6 证实可开，
-    // 而 NULL task 在 macOS 27 上给 0xE00002C2）。
+    if *conn != 0 {
+        return true;
+    }
     let svcs = io_matching_services("AppleSMC");
     if svcs.is_empty() {
-        return;
+        return false;
     }
     let task = unsafe { mach_task_self() };
-    let mut conn: u32 = 0;
-    let mut opened = false;
     for &svc in &svcs {
         let mut c: u32 = 0;
         if unsafe { IOServiceOpen(svc, task, 0, &mut c) } == 0 {
-            conn = c;
-            opened = true;
-            break;
+            *conn = c;
+            return true;
         }
     }
-    if !opened {
+    false
+}
+
+fn try_smc_fans(clients: &Clients, conn: &mut u32) {
+    // Stats 路径：IOServiceMatching("AppleSMC") → mach_task_self + type 0 open（probe6 证实可开，
+    // 而 NULL task 在 macOS 27 上给 0xE00002C2）。
+    if !smc_open_conn(conn) {
         return;
     }
     // 探测 F0Ac..F3Ac。经典两步读在 macOS 27 上失效（sel 2 → invalid argument，方法表被重构），
@@ -123,7 +129,7 @@ fn try_smc_fans(clients: &Clients) {
     let mut fans = Vec::new();
     for i in 0..4u8 {
         let key: [u8; 4] = [b'F', b'0' + i, b'A', b'c'];
-        if let Some((_, dtype, bytes)) = smc_read_key(conn, &key) {
+        if let Some((_, dtype, bytes)) = smc_read_key(*conn, &key) {
             if let Some(rpm) = smc_decode(dtype, &bytes) {
                 // 0.0 是真实读数（低温零转速模式），不能滤掉——否则风扇一停转 UI 就冻结在旧值。
                 if rpm >= 0.0 && rpm < 10000.0 {
@@ -146,28 +152,12 @@ fn try_smc_fans(clients: &Clients) {
 /// 补27：板级整机功率 = SMC PSTR（'flt '，瓦）。1s 线程广播 {"type":"pwr","board_w"}。
 /// PSTR 在 macOS 27 活着（pass0 GET_KEY_INFO 回 type='flt '/size=4；pass1 READ_BYTES 数据在 data[0..4]，
 /// 该遍 reply 的 size/type 字段不回传、恒 0——读数据别信那两个字段）。普通用户态即可 open。
-fn smc_board_pwr(clients: &Clients) {
-    use vitalsd::ffi::iokit::{io_matching_services, mach_task_self, IOServiceOpen};
-    let svcs = io_matching_services("AppleSMC");
-    if svcs.is_empty() {
-        return;
-    }
-    let task = unsafe { mach_task_self() };
-    let mut conn: u32 = 0;
-    let mut opened = false;
-    for &svc in &svcs {
-        let mut c: u32 = 0;
-        if unsafe { IOServiceOpen(svc, task, 0, &mut c) } == 0 {
-            conn = c;
-            opened = true;
-            break;
-        }
-    }
-    if !opened {
+fn smc_board_pwr(clients: &Clients, conn: &mut u32) {
+    if !smc_open_conn(conn) {
         return;
     }
     let key: [u8; 4] = [b'P', b'S', b'T', b'R'];
-    if let Some((_, dtype, bytes)) = smc_read_key(conn, &key) {
+    if let Some((_, dtype, bytes)) = smc_read_key(*conn, &key) {
         if let Some(w) = smc_decode(dtype, &bytes) {
             if w.is_finite() && w > 0.0 && w < 2000.0 {
                 broadcast(clients, &format!("{}\n", serde_json::json!({ "type": "pwr", "board_w": w })));
@@ -237,16 +227,22 @@ fn main() {
     spawn_powermetrics(&clients);
     {
         let clients = clients.clone();
-        std::thread::spawn(move || loop {
-            smc_board_pwr(&clients);
-            std::thread::sleep(Duration::from_secs(1));
+        std::thread::spawn(move || {
+            let mut conn: u32 = 0;
+            loop {
+                smc_board_pwr(&clients, &mut conn);
+                std::thread::sleep(Duration::from_secs(1));
+            }
         });
     }
     {
         let clients = clients.clone();
-        std::thread::spawn(move || loop {
-            try_smc_fans(&clients);
-            std::thread::sleep(Duration::from_secs(5));
+        std::thread::spawn(move || {
+            let mut conn: u32 = 0;
+            loop {
+                try_smc_fans(&clients, &mut conn);
+                std::thread::sleep(Duration::from_secs(5));
+            }
         });
     }
     // 主线程睡死（launchd KeepAlive 管生命周期）
