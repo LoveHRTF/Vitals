@@ -5,6 +5,29 @@
 
 ---
 
+## 2026-12-28（第十四轮）· 非 Live 模式也每秒刷新（build 2026-12-28W）
+
+用户：Live 模式对了，非 Live（时间预设/历史）模式也得刷新。
+
+### 根因
+hist 模式下大数字优先 **stale snapshot**——而 snapshot 轮询只在 live 模式跑（App.tsx 有 `if live` 守卫），一切到 hist 模式 snapshot 就冻在切换前的值；历史兜底又是 15s 轮询。结果 hist 模式卡片冻住不刷新。
+
+### 关键观察
+**WS 流与 timeMode 无关**——hist 模式下帧照样 1Hz 在推。所以大数字直接用最新 WS 帧即可在 hist 模式也秒级刷新。
+
+### 修
+- `latest()`：大数字一律优先最新 WS 帧（≤3s 新）——**所有模式**都 1Hz；帧停更 >3s 才回退（hist→历史末点，live→null 由 snapshot 兜底）。
+- `lv`：两模式都帧优先。
+- 历史轮询 15s→3s（喂 hist 模式的 sparkline 窗口图）。
+- snapshot 轮询全模式跑（喂 memTotal/pressure/battery/fan 这些不走 lv 的字段）。
+
+### 实测（28W，1h 预设 hist 模式）
+cpu 10→6→19→17→10→14%、power 1.7→1.1→0.9→2.4→1.7→2.0W、temp/disk/net **全部逐秒刷新**；sparkline 仍显示所选历史窗口。
+
+注：固定Past窗口（自定义选上周某段）大数字显示当前值（帧）、sparkline 显示该窗口——预设都是 now-ending 所以大数字≈窗口末点，一致。
+
+---
+
 ## 2026-12-28（第十三轮）· "只有 CPU 每秒刷新"根因 = WKWebView 持久缓存喂旧前端（build 2026-12-28V）
 
 用户精确描述：**Live 模式下只有 CPU 每秒更新，其他卡/其他模式都不每秒刷新。**
