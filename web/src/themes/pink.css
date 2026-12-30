@@ -1,0 +1,208 @@
+/* 粉色可爱：糖果色、圆滚滚、像贴纸。
+   - 粉色波点底，奶粉色的大圆角卡片，一圈粉边，底下一道实心的“贴纸”阴影。
+   - 没有纯白：卡片、输入框、按钮上的字、开关的圆钮都带一点粉。
+   - 字体：拉丁字母和数字用 Fredoka（圆头、胖乎乎，随包内嵌）；中文正文用圆体，标题用娃娃体。
+   - 控件都是药丸形；选中是粉色渐变，底下一道深粉色的厚度。
+   - 曲线换成糖果色：薄荷绿、蜜桃橙、天蓝、草莓红、香芋紫，线头是圆的。
+   - 动效最活泼：什么都带回弹，标题前的小爱心在跳，设置图标是一朵会转的小花。
+   只有浅色。 */
+
+:root[data-theme="pink"] {
+  color-scheme: light;
+  --bg: #ffe6ef;
+  --chrome: #ffe6ef;
+  --card: #fff5f9;
+  --border: #ffc4d9;
+  --text: #5b2a45;
+  --text2: #a35f7f;
+  --bg2: #ffdfea;
+  --menu-bg: rgba(255, 243, 248, 0.98);
+
+  --green: #1fb894;
+  --amber: #ff9838;
+  --blue: #4f9dff;
+  --red: #ff4d6d;
+  --violet: #a57bff;
+  --accent: #ff5c9a;
+  --accent-ink: #fff3f8;
+  --grid: #ffdce8;
+  --track: #ffe9f1;
+
+  --radius: 22px;
+  --font: "Fredoka Variable", "Yuanti SC", "Yuanti TC", ui-rounded, "Arial Rounded MT Bold", "PingFang SC", system-ui, sans-serif;
+  --display: "Fredoka Variable", "Yuanti SC", "Yuanti TC", ui-rounded, "Arial Rounded MT Bold", "PingFang SC", system-ui, sans-serif;
+  /* 标题：中文用更孩子气的娃娃体，没装就退回圆体 */
+  --title: "Fredoka Variable", "Wawati SC", "Yuanti SC", ui-rounded, "PingFang SC", system-ui, sans-serif;
+  --spark-fill-top: 0.32;
+  --spark-fill-bottom: 0.02;
+
+  --cream: #fff5f9;        /* 代替白色的底 */
+  --milk: #fff0f6;         /* 压在粉色渐变上的字、开关圆钮 */
+  --candy: linear-gradient(to bottom, #ff8fb9, #ff5c9a);
+  --candy-edge: #e23f80;
+  --line: #ffbfd6;
+  --sticker: 0 0 0 1px var(--line), 0 4px 0 #ffc6da;
+  --dots: radial-gradient(circle, #ffd2e1 2.5px, transparent 3px) 0 0 / 22px 22px;
+}
+
+:root[data-theme="pink"] body { letter-spacing: 0.01em; }
+:root[data-theme="pink"] .app { background: var(--bg); }
+:root[data-theme="pink"] .main { background: var(--dots); }
+
+/* ---- 顶栏 ---- */
+:root[data-theme="pink"] .topbar { background: var(--bg); border-bottom: 2px dashed var(--line); }
+:root[data-theme="pink"] .topbar .brand, :root[data-theme="pink"] .panel-head .brand { font-family: var(--title); font-size: 19px; font-weight: 700; letter-spacing: 0; color: var(--accent); }
+:root[data-theme="pink"] .brand::before { content: "\2665\FE0E"; display: inline-block; margin-right: 6px; font-size: 16px; color: #ff7fae; animation: pink-heartbeat 1.5s ease-in-out infinite; }
+:root[data-theme="pink"] .brand .dot { color: #ffab3d; }
+
+:root[data-theme="pink"] .time-presets { gap: 5px; }
+:root[data-theme="pink"] .time-presets button {
+  background: var(--cream); color: var(--text2);
+  border: 1px solid var(--line); border-radius: 999px;
+  padding: 4px 12px; font-weight: 600;
+  box-shadow: 0 2px 0 #ffd0e0;
+}
+:root[data-theme="pink"] .time-presets button:hover { color: var(--accent); border-color: #ff9cc0; transform: translateY(-1px); }
+:root[data-theme="pink"] .time-presets button.active {
+  background: var(--candy); border-color: var(--candy-edge); color: var(--milk); font-weight: 700;
+  box-shadow: 0 2px 0 var(--candy-edge);
+}
+
+:root[data-theme="pink"] .icon-btn {
+  background: var(--cream); color: var(--accent);
+  border: 1px solid var(--line); border-radius: 999px;
+  box-shadow: 0 2px 0 #ffd0e0;
+}
+:root[data-theme="pink"] .topbar .icon-btn { width: 32px; height: 32px; }
+:root[data-theme="pink"] .topbar .icon-btn .settings-icon { width: 20px; height: 20px; }
+:root[data-theme="pink"] .icon-btn:hover { border-color: #ff9cc0; }
+:root[data-theme="pink"] .icon-btn.active, :root[data-theme="pink"] .icon-btn.primary {
+  background: var(--candy); border-color: var(--candy-edge); color: var(--milk); box-shadow: 0 2px 0 var(--candy-edge);
+}
+:root[data-theme="pink"] .icon-btn.card-menu-btn { background: none; border: none; box-shadow: none; color: #e08bb0; }
+
+:root[data-theme="pink"] input {
+  background: var(--cream) !important; color: var(--text);
+  border: 1px solid var(--line) !important; border-radius: 12px !important; outline: none;
+}
+:root[data-theme="pink"] input:focus { box-shadow: 0 0 0 3px rgba(255, 92, 154, 0.3); }
+:root[data-theme="pink"] .custom-range input { color-scheme: light; }
+
+/* ---- 卡片：贴纸 ---- */
+:root[data-theme="pink"] .card,
+:root[data-theme="pink"] .about-card {
+  background: var(--cream);
+  border: 1px solid var(--line);
+  box-shadow: var(--sticker);
+}
+:root[data-theme="pink"] .card:hover { border-color: #ff9cc0; box-shadow: 0 0 0 1px #ff9cc0, 0 6px 0 #ffb3ce; translate: 0 -2px; }
+:root[data-theme="pink"] .grid-item.dragging > .card { box-shadow: 0 0 0 1px #ff9cc0, 0 24px 44px rgba(226, 63, 128, 0.32); rotate: -2.5deg; scale: 1.05; translate: none; }
+:root[data-theme="pink"] .card .card-title { font-family: var(--title); color: #c2527f; font-weight: 600; }
+:root[data-theme="pink"] .card .card-value { font-family: var(--display); font-weight: 700; letter-spacing: -0.01em; color: var(--text); }
+:root[data-theme="pink"] .card.danger .card-value { color: var(--red); }
+:root[data-theme="pink"] .reading-label,
+:root[data-theme="pink"] .card .card-value-meta,
+:root[data-theme="pink"] .inline-stats,
+:root[data-theme="pink"] .airflow-values,
+:root[data-theme="pink"] .cluster-values { font-family: var(--font); }
+:root[data-theme="pink"] .card-resize { right: 9px; bottom: 9px; border-color: #ff9cc0; border-radius: 0 0 6px 0; }
+:root[data-theme="pink"] .resize-guide { border-radius: 22px; background: rgba(255, 92, 154, 0.1); }
+:root[data-theme="pink"] .resize-tip { border: none; border-radius: 999px; padding: 3px 10px; background: var(--candy); color: var(--milk); }
+:root[data-theme="pink"] .spark-line { stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+:root[data-theme="pink"] .mem-bar { height: 8px; border-radius: 999px; gap: 2px; }
+:root[data-theme="pink"] .mem-bar > span { border-radius: 999px; }
+:root[data-theme="pink"] .core-cell { border-radius: 4px; }
+
+/* ---- 浮层 ---- */
+:root[data-theme="pink"] .card-menu-pop,
+:root[data-theme="pink"] .spark-tooltip {
+  background: var(--menu-bg); border: 1px solid var(--line);
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+  box-shadow: 0 0 0 1px var(--line), 0 10px 26px rgba(226, 63, 128, 0.22);
+}
+:root[data-theme="pink"] .card-menu-pop { border-radius: 16px; padding: 6px; min-width: 150px; }
+:root[data-theme="pink"] .card-menu-pop button { border-radius: 10px; padding: 6px 11px; font-size: 13px; font-weight: 500; white-space: nowrap; }
+:root[data-theme="pink"] .card-menu-pop button:hover:not(:disabled) { background: #ffdfea; color: var(--accent); }
+:root[data-theme="pink"] .card-menu-sep { background: #ffd6e4; }
+:root[data-theme="pink"] .spark-tooltip { border-radius: 12px; padding: 6px 10px; }
+
+:root[data-theme="pink"] .modal-backdrop,
+:root[data-theme="pink"] .prompt-overlay {
+  background: rgba(255, 160, 195, 0.5);
+  -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px);
+}
+:root[data-theme="pink"] .modal,
+:root[data-theme="pink"] .prompt-box {
+  background: #fff1f6; border: 1px solid var(--line); border-radius: 26px;
+  box-shadow: 0 0 0 1px var(--line), 0 6px 0 #ffb3ce, 0 30px 60px rgba(226, 63, 128, 0.28);
+}
+:root[data-theme="pink"] .prompt-box { border-radius: 20px; }
+:root[data-theme="pink"] .modal h2 { font-family: var(--title); font-size: 21px; font-weight: 700; color: var(--accent); }
+:root[data-theme="pink"] .uplot-wrap,
+:root[data-theme="pink"] .heatmap-wrap canvas,
+:root[data-theme="pink"] .timeline-wrap canvas { border-radius: 14px; }
+:root[data-theme="pink"] .uplot-wrap { background: #fff8fb; box-shadow: 0 0 0 1px #ffd6e4; }
+:root[data-theme="pink"] .section-title { font-family: var(--title); color: #c2527f; font-weight: 600; }
+
+:root[data-theme="pink"] .chip,
+:root[data-theme="pink"] .copy-row button,
+:root[data-theme="pink"] .error-screen button {
+  background: var(--cream); color: #c2527f;
+  border: 1px solid var(--line); border-radius: 999px;
+  padding: 4px 13px; font-weight: 600; text-decoration: none;
+  box-shadow: 0 2px 0 #ffd0e0;
+}
+:root[data-theme="pink"] .chip:hover,
+:root[data-theme="pink"] .copy-row button:hover { color: var(--accent); border-color: #ff9cc0; transform: translateY(-1px); }
+:root[data-theme="pink"] .chip.on { background: var(--candy); border-color: var(--candy-edge); color: var(--milk); box-shadow: 0 2px 0 var(--candy-edge); }
+
+/* ---- 设置页 ---- */
+:root[data-theme="pink"] .about-card h3 { font-family: var(--title); font-size: 16px; font-weight: 700; color: var(--accent); }
+:root[data-theme="pink"] .kv,
+:root[data-theme="pink"] .diag-row { border-bottom-color: #ffdce8; }
+/* 开关：打开时圆钮上有一颗小爱心 */
+:root[data-theme="pink"] .toggle { width: 44px; height: 24px; background: #ffcbdc; box-shadow: inset 0 0 0 1px #ffb3cd; }
+:root[data-theme="pink"] .toggle.on { background: var(--candy); box-shadow: inset 0 0 0 1px var(--candy-edge); }
+:root[data-theme="pink"] .toggle .knob {
+  width: 20px; height: 20px; display: flex; align-items: center; justify-content: center;
+  background: var(--milk); box-shadow: 0 1px 3px rgba(226, 63, 128, 0.4);
+}
+:root[data-theme="pink"] .toggle.on .knob { left: 22px; }
+:root[data-theme="pink"] .toggle.on .knob::after { content: "\2665\FE0E"; font-size: 11px; line-height: 1; color: var(--accent); animation: pink-pop 0.4s var(--spring); }
+:root[data-theme="pink"] .link-btn { color: #c2527f; }
+:root[data-theme="pink"] .link-btn:hover { color: var(--accent); }
+:root[data-theme="pink"] .event-row { border-color: var(--line); border-radius: 14px; }
+:root[data-theme="pink"] .proc-table th { color: #c2527f; }
+:root[data-theme="pink"] .proc-table td { border-bottom-color: #ffdce8; }
+:root[data-theme="pink"] .smart-details pre { background: #ffeaf2; border-radius: 14px; }
+
+/* ---- 动效：什么都带回弹 ---- */
+:root[data-theme="pink"] { --spring: cubic-bezier(0.34, 1.8, 0.5, 1); --ease: cubic-bezier(0.3, 1.3, 0.5, 1); --t: 0.24s; --t-slow: 0.36s; }
+@keyframes pink-heartbeat { 0%, 100% { transform: scale(1); } 12% { transform: scale(1.28); } 24% { transform: scale(1); } 36% { transform: scale(1.18); } 48% { transform: scale(1); } }
+@keyframes pink-pop { from { transform: scale(0); } }
+@keyframes pink-in { from { opacity: 0; transform: scale(0.7) rotate(-2deg); } 60% { opacity: 1; } }
+@keyframes pink-card-in { from { opacity: 0; transform: translateY(16px) scale(0.92); } }
+@keyframes pink-wiggle { 0%, 100% { rotate: 0deg; } 25% { rotate: -8deg; } 75% { rotate: 8deg; } }
+:root[data-theme="pink"] .modal { animation: pink-in 0.42s var(--spring); }
+:root[data-theme="pink"] .card-menu-pop, :root[data-theme="pink"] .prompt-box { animation: pink-in 0.3s var(--spring); }
+:root[data-theme="pink"] .grid-item > .card, :root[data-theme="pink"] .about-card { animation-name: pink-card-in; animation-duration: 0.5s; animation-timing-function: var(--spring); }
+:root[data-theme="pink"] .card:hover .card-icon { animation: pink-wiggle 0.45s ease-in-out; }
+:root[data-theme="pink"] .icon-btn:hover .settings-icon { transform: rotate(90deg) scale(1.1); }
+:root[data-theme="pink"] .icon-btn.active .settings-icon { transform: rotate(180deg); }
+:root[data-theme="pink"] .time-presets button:active, :root[data-theme="pink"] .chip:active, :root[data-theme="pink"] .icon-btn:active { transform: translateY(2px) scale(0.96); box-shadow: none; }
+:root[data-theme="pink"] .toggle:active .knob { width: 25px; }
+:root[data-theme="pink"] .toggle.on:active .knob { left: 17px; }
+
+/* ---- 菜单栏面板 ---- */
+:root[data-theme="pink"] .panel-head { border-bottom: 2px dashed var(--line); }
+:root[data-theme="pink"] .panel-foot { border-top: 2px dashed var(--line); }
+:root[data-theme="pink"] .app.panel { border-color: var(--line); }
+
+/* ---- 手机 ---- */
+@media (max-width: 640px), (max-height: 480px) {
+  :root[data-theme="pink"] .modal { border: none; border-radius: 0; box-shadow: none; animation: sheet-in 0.36s var(--spring); }
+  :root[data-theme="pink"] .modal .close-row { background: #fff1f6; }
+}
+@media (hover: none) {
+  :root[data-theme="pink"] .card:hover { border-color: var(--line); box-shadow: var(--sticker); translate: none; }
+}

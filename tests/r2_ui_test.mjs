@@ -1,6 +1,6 @@
 // 用真实的本机采集值核对卡片；配置、注释和历史仅写入临时测试实例。
 import assert from 'node:assert/strict'
-import { withUi } from './ui_fixture.mjs'
+import { settle, withUi } from './ui_fixture.mjs'
 
 await withUi(async page => {
   const card = id => page.locator(`[data-card="${id}"]`)
@@ -25,9 +25,10 @@ await withUi(async page => {
   const reload = async () => {
     await page.reload()
     await card('cpu').locator('.spark-plot path').first().waitFor()
+    await settle(page)
   }
   const modal = page.locator('.modal')
-  const close = () => modal.locator('.close-row button').click()
+  const close = () => modal.locator('.close-row .win-close').click()
   const cpu = card('cpu')
   const temp = card('temp')
   const tier = (id, size) => page.locator(`.grid-item.size-${size} [data-card="${id}"]`)
@@ -43,12 +44,25 @@ await withUi(async page => {
   const link = new URL(await modal.getByText('Export JSON').getAttribute('href'), page.url())
   assert.equal(Number(link.searchParams.get('to')) - Number(link.searchParams.get('from')), 300)
   assert.ok((await page.request.post('/api/v1/config', { data: {language: 'zh'} })).ok())
-  await page.evaluate(() => window.dispatchEvent(new Event('vitals-language')))
+  await page.evaluate(() => window.dispatchEvent(new Event('vitals-config')))
   await page.locator('html[lang="zh-CN"]').waitFor()
   await modal.getByText('导出 JSON').waitFor()
   await modal.getByText('利用率', {exact:true}).waitFor()
   await close()
   assert.equal(await page.locator('.time-presets .active').textContent(), '5m')
+  // 自定义：点了就是选中——按钮高亮、输入框出现并拿到焦点，时间范围固定在点的那一刻
+  await page.locator('.time-presets button').last().click()
+  assert.equal(await page.locator('.time-presets .active').textContent(), '自定义')
+  assert.equal(await page.locator('.time-presets .active').count(), 1)
+  await page.locator('.custom-range input').first().waitFor()
+  assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('.custom-range input')), true)
+  const frozen = await page.locator('.custom-range input').first().inputValue()
+  await page.locator('.custom-range input').first().fill('2026-12-29T10:00')
+  assert.equal(await page.locator('.time-presets .active').textContent(), '自定义')
+  assert.notEqual(await page.locator('.custom-range input').first().inputValue(), frozen)
+  await page.locator('.time-presets button').first().click()
+  assert.equal(await page.locator('.time-presets .active').textContent(), '5m')
+  assert.equal(await page.locator('.custom-range').count(), 0)
   await reload()
   assert.equal(await card('mem').locator('.card-title').textContent(), '统一内存')
   console.log('Current data, hardware and layout')
@@ -307,18 +321,52 @@ await withUi(async page => {
   await tier('temp', 'small').waitFor()
   // 用相邻的两张固定卡，避免接入多块外置盘时拖动起点落在视口外。
   await temp.scrollIntoViewIfNeeded()
+  await settle(page)
   const src = await temp.boundingBox()
   const dst = await card('power').boundingBox()
   await page.mouse.move(src.x + 40, src.y + 16)
   await page.mouse.down()
   await page.mouse.move(src.x + 80, src.y + 16, { steps: 5 })
-  await page.locator('.dragging[style*="translate"]').waitFor()
+  // 卡片浮起来跟着光标，原来的格子留下当落点
+  await page.locator('.grid-item.dragging > .card[style*="translate"]').waitFor()
+  const before = await ids()
+  assert.ok(before.indexOf('temp') > before.indexOf('power'))
   await page.mouse.move(dst.x + 50, dst.y + 50, { steps: 8 })
-  await page.locator('.drag-over [data-card="power"]').waitFor()
+  // 光标到了功耗卡上：还没松手，两张卡就已经换了位置，功耗卡滑着让位
+  await page.waitForFunction(() => {
+    const order = [...document.querySelectorAll('[data-card]')].map(c => c.dataset.card)
+    return order.indexOf('temp') === order.indexOf('power') - 1
+  })
+  await page.locator('.grid-item[style*="transition: transform"] [data-card="power"]').waitFor()
+  // 浮起的卡片还在光标下（没有跟着格子跳走）
+  const held = await temp.boundingBox()
+  assert.ok(Math.abs(held.x + 40 - (dst.x + 50)) < 24 && Math.abs(held.y + 16 - (dst.y + 50)) < 24, 'the dragged card stays under the pointer')
   await save(() => page.mouse.up())
+  // 松手：卡片从手里的位置飞进落点
+  await page.locator('[data-card="temp"][style*="transition: transform"]').waitFor()
+  await page.locator('.grid-item.dragging').waitFor({ state: 'detached' })
   const order = await ids()
   assert.equal(order.indexOf('temp'), order.indexOf('power') - 1)
-  await page.locator('.grid-item[style*="transition: transform"] [data-card="temp"]').waitFor()
+  assert.deepEqual((await get('config')).card_order.filter(id => id === 'temp' || id === 'power'), ['temp', 'power'])
+  // Esc 取消：顺序退回，不保存
+  {
+    const from = await temp.boundingBox()
+    const to = await card('gpu').boundingBox()
+    await page.mouse.move(from.x + 40, from.y + 16)
+    await page.mouse.down()
+    await page.mouse.move(from.x + 70, from.y + 16, { steps: 4 })
+    await page.locator('.grid-item.dragging').waitFor()
+    await page.mouse.move(to.x + 60, to.y + 60, { steps: 8 })
+    await page.waitForFunction(() => {
+      const order = [...document.querySelectorAll('[data-card]')].map(c => c.dataset.card)
+      return order.indexOf('temp') < order.indexOf('gpu') + 1 && order.indexOf('temp') !== order.indexOf('power') - 1
+    })
+    await page.keyboard.press('Escape')
+    await page.locator('.grid-item.dragging').waitFor({ state: 'detached' })
+    await page.mouse.up()
+    assert.deepEqual(await ids(), order)
+    await page.waitForTimeout(450) // 拖放结束后短时间内的点击会被吞掉
+  }
   await reload()
   assert.deepEqual(await ids(), order)
   const resize = async (delta, size) => {

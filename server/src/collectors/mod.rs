@@ -48,6 +48,34 @@ fn load_avg() -> [f64; 3] {
     }
 }
 
+/// 完整诊断文本：机型 / 系统版本、HID 温度传感器及分组、SMC 键、逐盘容量与可用空间、powermetrics
+/// 支持的 sampler（以 root 运行时再带一个样本）。在没验证过的机型或系统版本上跑一遍、把输出贴回来，
+/// 就能看出哪条路径没走通。只读，不需要 root，不起服务。
+pub fn probe_report() -> String {
+    use crate::ffi::mach::sysctl_str;
+    let mut out = String::new();
+    out.push_str(&format!("vitals {} (build {})\n", env!("CARGO_PKG_VERSION"), crate::BUILD_ID));
+    out.push_str(&format!("model: {}\n", sysctl_str("hw.model").unwrap_or_default()));
+    out.push_str(&format!("product: {}\n", device::product_name()));
+    out.push_str(&format!("chip: {}\n", sysctl_str("machdep.cpu.brand_string").unwrap_or_default()));
+    out.push_str(&format!("macOS: {} ({})\n", sysctl_str("kern.osproductversion").unwrap_or_default(), sysctl_str("kern.osversion").unwrap_or_default()));
+    out.push_str("\n=== HID temperature sensors ([group] name = °C) ===\n");
+    let temps = TempCollector::new().sample();
+    if temps.is_empty() {
+        out.push_str("  (none — IOHIDEventSystemClient returned no AppleVendor temperature services)\n");
+    }
+    for t in &temps {
+        out.push_str(&format!("  [{}] {} = {:.1}\n", t.group, t.name, t.temp_c));
+    }
+    out.push_str("\n=== SMC ===\n");
+    out.push_str(&smc::probe_report());
+    out.push_str("\n=== disks ===\n");
+    out.push_str(&disk::probe_report());
+    out.push_str("\n=== powermetrics ===\n");
+    out.push_str(&power::probe_report());
+    out
+}
+
 /// 已知的无风扇机型标识（exelban/stats SystemKit 的机型表）：MacBook Air M1–M5、MacBook Neo。
 /// 只有 M1 的 Air 带 "MacBookAir" 前缀，M2 起统一成 "MacNN,M"，看不出产品线。
 const FANLESS_MODELS: &[&str] = &[
@@ -91,6 +119,9 @@ pub struct SampledParts {
     pub proc_count: u32,
     pub thread_count: u32,
     pub tcp: u32,
+    /// 设备信息的当前副本：静态字段同启动时，根卷容量 / 可用空间随磁盘扫描每 60s 刷新，
+    /// uptime 每轮刷新。（`CollectorSet::device` 也是这一份。）
+    pub device: DeviceInfo,
 }
 
 pub struct CollectorSet {
@@ -157,12 +188,21 @@ impl CollectorSet {
         // 读不到的项回落到特权助手广播的同名数据（root 上下文），再回落到推断。
         if trace { eprintln!("[trace] smc.sample"); }
         let smc = self.smc.sample();
+        // CPU 温度后备：HID 那边一个 CPU 传感器都没有时，改读 SMC 的 Tp* / Te* 核心温度键
+        // （各代机型都有，macmon 在 macOS 14+ 上就是走这条路）。HID 有 CPU 传感器时不读。
+        let smc_cpu_temps = if cpu_temp.is_none() { self.smc.cpu_temps() } else { Vec::new() };
+        let cpu_temp = cpu_temp.or_else(|| smc_cpu_temps.iter().map(|(_, v)| *v).fold(None, |a: Option<f64>, v| Some(a.map_or(v, |x| x.max(v)))));
         let fans_known: Option<Vec<FanMetrics>> = smc.fans.clone().or_else(crate::collectors::power::helper_fans);
         // Some(空) = SMC 明确报告 FNum=0 → 无风扇机型（任何机型）
         let smc_fanless = matches!(&fans_known, Some(v) if v.is_empty());
         let mut fans = fans_known.unwrap_or_default();
         diags.push(if self.smc.available {
-            CollectorDiag { name: "smc".into(), status: "ok".into(), detail: self.smc.detail.clone() }
+            let detail = if smc_cpu_temps.is_empty() {
+                self.smc.detail.clone()
+            } else {
+                format!("{}; CPU temp via SMC Tp*/Te* ({} keys, HID has no CPU sensor)", self.smc.detail, smc_cpu_temps.len())
+            };
+            CollectorDiag { name: "smc".into(), status: "ok".into(), detail }
         } else {
             CollectorDiag { name: "smc".into(), status: "missing".into(), detail: self.smc.detail.clone() }
         });
@@ -251,7 +291,17 @@ impl CollectorSet {
 
         // SSD 温度+健康（smartctl，60s 慢 tick）
         if trace { eprintln!("[trace] ssd.sample"); }
-        let ssds = self.ssd.sample();
+        let mut ssds = self.ssd.sample();
+        // 没装 smartctl（system_profiler 降级档）时没有盘温：内置盘用 HID 的 NAND 传感器补上——
+        // 它量的就是内置 SSD 的闪存温度。只在恰好一块内置盘、且该盘没有 SMART 温度时才补。
+        if let Some(nand) = group_max("nand") {
+            let internal: Vec<&str> = disk_devs.iter().filter(|d| !d.external).map(|d| d.name.as_str()).collect();
+            if let [only] = internal[..] {
+                for s in ssds.iter_mut().filter(|s| s.bsd == only && s.temp_c.is_none()) {
+                    s.temp_c = Some(nand);
+                }
+            }
+        }
         diags.push(CollectorDiag {
             name: "ssd".into(),
             status: if ssds.is_empty() { "missing" } else { "ok" }.into(),
@@ -324,6 +374,18 @@ impl CollectorSet {
         for (name, v) in smc.gpu_temps {
             all_temps.push(TempSensor { name, temp_c: v, group: "gpu".into() });
         }
+        for (name, v) in smc_cpu_temps {
+            all_temps.push(TempSensor { name, temp_c: v, group: "cpu".into() });
+        }
+
+        // 设备信息里会变的两项：根卷容量（磁盘扫描线程每 60s 取一次）和 uptime
+        if let Some((total, free)) = self.disk.root_storage() {
+            self.device.storage_total_gb = total;
+            self.device.storage_free_gb = free;
+        }
+        if let Some(up) = device::uptime_s() {
+            self.device.uptime_s = up;
+        }
 
         SampledParts {
             cpu: CpuMetrics {
@@ -360,6 +422,7 @@ impl CollectorSet {
             proc_count,
             thread_count,
             tcp,
+            device: self.device.clone(),
         }
     }
 }

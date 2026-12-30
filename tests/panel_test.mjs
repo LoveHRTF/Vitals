@@ -1,0 +1,85 @@
+// 菜单栏面板（设置里的 tray_popover）：同一个前端加 ?panel=1。所有卡片排成一列、跟着当前风格，
+// 底部是“打开 / 退出”；卡片不能拖、不能改大小、点了不展开。开关在设置页里，默认关。
+import assert from 'node:assert/strict'
+import { settle, withUi } from './ui_fixture.mjs'
+
+await withUi(async page => {
+  const config = async () => (await page.request.get('/api/v1/config')).json()
+  assert.equal((await config()).tray_popover, false, 'the panel is off by default')
+
+  // 设置页里的开关
+  await page.locator('.topbar .icon-btn').last().click()
+  const row = page.locator('.switch-row').filter({ hasText: 'status panel' })
+  await row.waitFor()
+  const saved = page.waitForResponse(r => r.url().endsWith('/config') && r.request().method() === 'POST')
+  await row.locator('.toggle').click()
+  assert.deepEqual((await saved).request().postDataJSON(), { tray_popover: true })
+  assert.equal((await config()).tray_popover, true)
+  assert.equal(await row.locator('.toggle').getAttribute('aria-pressed'), 'true')
+  // 网页上没有换界面风格的地方（只能在桌面 App 的菜单里换）
+  assert.doesNotMatch(await page.locator('.main').textContent(), /Theme|Appearance|界面风格|主题/)
+
+  const actions = []
+  for (const theme of ['classic', 'metal', 'frosted', 'glass', 'web', 'pink']) {
+    assert.ok((await page.request.post('/api/v1/config', { data: { theme } })).ok())
+    await page.setViewportSize({ width: 372, height: 660 })
+    await page.goto('/?panel=1')
+    await page.locator('[data-card="cpu"] .spark-line').first().waitFor()
+    await settle(page)
+    const got = await page.evaluate(() => {
+      const cards = [...document.querySelectorAll('.grid-item')].map(el => el.getBoundingClientRect())
+      const foot = document.querySelector('.panel-foot').getBoundingClientRect()
+      return {
+        theme: document.documentElement.dataset.theme,
+        panel: document.documentElement.classList.contains('panel'),
+        transparent: getComputedStyle(document.body).backgroundColor,
+        count: cards.length,
+        lefts: new Set(cards.map(r => Math.round(r.left))).size,
+        stacked: cards.every((r, i) => i === 0 || r.top >= cards[i - 1].bottom),
+        fits: cards.every(r => r.left >= 0 && r.right <= innerWidth) && document.documentElement.scrollWidth <= innerWidth,
+        overflow: [...document.querySelectorAll('.card .card-value')].filter(v => v.scrollWidth > v.clientWidth + 0.5).length,
+        footInView: foot.bottom <= innerHeight + 0.5 && foot.top > innerHeight - 80,
+        topbar: document.querySelectorAll('.topbar, .card-menu-btn:not([style*="none"])').length,
+        chips: [...document.querySelectorAll('.panel-foot .chip')].map(c => c.textContent),
+        summary: document.querySelector('.panel-summary').textContent,
+      }
+    })
+    assert.equal(got.theme, theme, `${theme}: the panel follows the theme`)
+    assert.equal(got.panel, true)
+    assert.equal(got.transparent, 'rgba(0, 0, 0, 0)', `${theme}: the page behind the rounded panel is transparent`)
+    assert.ok(got.count >= 8, `${theme}: all cards are listed`)
+    assert.equal(got.lefts, 1, `${theme}: one column`)
+    assert.ok(got.stacked && got.fits, `${theme}: cards are stacked and fit the panel`)
+    assert.equal(got.overflow, 0, `${theme}: no reading overflows`)
+    assert.ok(got.footInView, `${theme}: Open / Quit stay at the bottom`)
+    assert.deepEqual(got.chips, ['Open Vitals', 'Quit'])
+    assert.match(got.summary, /^CPU \d+% · MEM [\d.]+ GB$/)
+    assert.equal(await page.locator('.topbar').count(), 0)
+    assert.equal(await page.locator('.card-menu-btn').first().isVisible(), false)
+    assert.equal(await page.locator('.card-resize').first().isVisible(), false)
+
+    // 点卡片不展开；拖卡片不动
+    await page.locator('[data-card="cpu"] .card-value').click()
+    assert.equal(await page.locator('.modal').count(), 0, `${theme}: cards do not expand in the panel`)
+    const box = await page.locator('[data-card="cpu"]').boundingBox()
+    await page.mouse.move(box.x + 60, box.y + 20)
+    await page.mouse.down()
+    await page.mouse.move(box.x + 90, box.y + 200, { steps: 6 })
+    assert.equal(await page.locator('.grid-item.dragging').count(), 0, `${theme}: cards cannot be dragged in the panel`)
+    await page.mouse.up()
+  }
+
+  // “打开 / 退出”是两次导航，原生外壳拦下来执行（这里用路由代替外壳）
+  await page.route('**/__panel/*', route => { actions.push(new URL(route.request().url()).pathname); return route.fulfill({ status: 204 }) })
+  await page.locator('.panel-foot .chip').first().click()
+  await page.locator('.panel-foot .chip').last().click()
+  await page.waitForFunction(() => true)
+  assert.deepEqual(actions, ['/__panel/open', '/__panel/quit'])
+
+  // 中文
+  assert.ok((await page.request.post('/api/v1/config', { data: { language: 'zh' } })).ok())
+  await page.goto('/?panel=1')
+  await page.locator('.panel-foot .chip').first().waitFor()
+  assert.deepEqual(await page.locator('.panel-foot .chip').allTextContents(), ['打开 Vitals', '退出'])
+  console.log('Menu bar panel passed')
+})

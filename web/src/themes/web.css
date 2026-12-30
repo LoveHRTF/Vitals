@@ -1,0 +1,236 @@
+/* 现代 Web 风格：当下 Web 控制台的样子。
+   - 近黑 / 纯白的中性底，1px 发丝边框，小圆角，不用阴影堆层次。
+   - 标题是小号大写标签，小号数据文字用等宽字体，曲线下面是渐隐的面积。
+   - 主色不是彩色，是前景色本身：选中态 = 反色（深色下白底黑字）。
+   - 页面底是点阵网格；键盘焦点有清楚的焦点环。
+   深浅色跟随系统。 */
+
+:root[data-theme="web"] {
+  color-scheme: dark;
+  --bg: #09090b;
+  --chrome: #09090b;
+  --card: #0e0e11;
+  --border: #27272a;
+  --text: #fafafa;
+  --text2: #a1a1aa;
+  --bg2: #18181b;
+  --menu-bg: #0e0e11;
+
+  --green: #34d399;
+  --amber: #fbbf24;
+  --blue: #60a5fa;
+  --red: #f87171;
+  --violet: #a78bfa;
+  --accent: #fafafa;
+  --accent-ink: #09090b;
+  --grid: #1f1f23;
+  --track: #18181b;
+
+  --radius: 10px;
+  --font: "Inter", "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+  --mono: "Geist Mono", "JetBrains Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --spark-fill-top: 0.3;
+  --spark-fill-bottom: 0;
+
+  --border-strong: #3f3f46;
+  --knob: #fafafa;
+  --ring: rgba(161, 161, 170, 0.55);
+  --dots: rgba(255, 255, 255, 0.075);
+  --sheen: rgba(255, 255, 255, 0.035);
+  --overlay: rgba(0, 0, 0, 0.72);
+  --pop-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4), 0 16px 40px -8px rgba(0, 0, 0, 0.7);
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="web"] {
+    color-scheme: light;
+    --bg: #fafafa;
+    --chrome: #ffffff;
+    --card: #ffffff;
+    --border: #e4e4e7;
+    --text: #09090b;
+    --text2: #71717a;
+    --bg2: #f4f4f5;
+    --menu-bg: #ffffff;
+
+    --green: #059669;
+    --amber: #d97706;
+    --blue: #2563eb;
+    --red: #dc2626;
+    --violet: #7c3aed;
+    --accent: #18181b;
+    --accent-ink: #fafafa;
+    --grid: #ededf0;
+    --track: #f1f1f3;
+    --spark-fill-top: 0.2;
+
+    --border-strong: #c4c4cc;
+    --knob: #ffffff;
+    --ring: rgba(113, 113, 122, 0.5);
+    --dots: rgba(0, 0, 0, 0.09);
+    --sheen: rgba(0, 0, 0, 0);
+    --overlay: rgba(9, 9, 11, 0.45);
+    --pop-shadow: 0 0 0 1px rgba(0, 0, 0, 0.03), 0 16px 40px -10px rgba(0, 0, 0, 0.2);
+  }
+}
+
+:root[data-theme="web"] body { font-feature-settings: "cv11", "ss01"; }
+:root[data-theme="web"] :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* ---- 顶栏 ---- */
+:root[data-theme="web"] .topbar { background: var(--chrome); position: relative; z-index: 5; }
+:root[data-theme="web"] .topbar .brand {
+  display: inline-flex; align-items: center; gap: 8px;
+  font-size: 15px; font-weight: 600; letter-spacing: -0.3px;
+}
+/* 品牌标记：一个小方块 */
+:root[data-theme="web"] .topbar .brand::before {
+  content: ""; width: 18px; height: 18px; border-radius: 5px;
+  background: linear-gradient(135deg, var(--green), var(--blue));
+}
+:root[data-theme="web"] .topbar .brand .dot { display: none; }
+
+/* 时间范围：一组标签页 */
+:root[data-theme="web"] .time-presets {
+  gap: 2px; padding: 2px; border-radius: 8px;
+  background: var(--bg2); border: 1px solid var(--border);
+}
+:root[data-theme="web"] .time-presets button {
+  border: none; border-radius: 6px; padding: 3px 10px;
+  font-family: var(--mono); font-size: 12px; font-weight: 500; letter-spacing: -0.2px;
+}
+:root[data-theme="web"] .time-presets button:last-child { font-family: var(--font); letter-spacing: 0; }
+:root[data-theme="web"] .time-presets button.active { font-weight: 600; }
+
+:root[data-theme="web"] .icon-btn { border-radius: 8px; }
+:root[data-theme="web"] .icon-btn:hover { background: var(--bg2); border-color: var(--border-strong); }
+:root[data-theme="web"] .icon-btn.active { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+:root[data-theme="web"] .icon-btn.card-menu-btn { border-color: transparent; border-radius: 6px; }
+:root[data-theme="web"] .prompt-actions .icon-btn { height: 32px; padding: 0 14px; font-size: 13px; font-weight: 500; }
+
+:root[data-theme="web"] input {
+  background: var(--bg) !important; border: 1px solid var(--border) !important; border-radius: 6px !important;
+  color: var(--text); outline: none;
+}
+:root[data-theme="web"] input:focus { border-color: var(--border-strong) !important; box-shadow: 0 0 0 3px var(--ring); }
+:root[data-theme="web"] .custom-range input { color-scheme: inherit; }
+
+/* ---- 页面底：点阵网格 ---- */
+:root[data-theme="web"] .main {
+  background-image: radial-gradient(circle at 1px 1px, var(--dots) 1px, transparent 0);
+  background-size: 22px 22px;
+  scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent;
+}
+
+/* ---- 卡片 ---- */
+:root[data-theme="web"] .card {
+  background: linear-gradient(to bottom, var(--sheen), transparent 42%), var(--card);
+}
+:root[data-theme="web"] .card:hover {
+  border-color: var(--border-strong);
+  box-shadow: 0 12px 32px -18px rgba(0, 0, 0, 0.55);
+}
+:root[data-theme="web"] .grid-item.dragging > .card { box-shadow: var(--pop-shadow); border-color: var(--border-strong); }
+:root[data-theme="web"] .grid-item.drag-over > .card { border-color: var(--text); box-shadow: 0 0 0 1px var(--text); }
+:root[data-theme="web"] .card .card-title {
+  font-size: 11px; font-weight: 500; letter-spacing: 0.07em; text-transform: uppercase;
+}
+:root[data-theme="web"] .card .card-icon { width: 15px; height: 15px; }
+:root[data-theme="web"] .card .card-icon svg { width: 15px; height: 15px; }
+/* 大数字用正文字体的等宽数字、收紧字距。不用等宽字体：它的小数点占一整格，
+   40px 的 "44.6" 会被撑成 "44 . 6"。等宽字体留给小号的数据文字（时间范围、提示、图例、表格） */
+:root[data-theme="web"] .card .card-value { font-weight: 600; letter-spacing: -0.04em; }
+:root[data-theme="web"] .card .card-unit,
+:root[data-theme="web"] .reading-label,
+:root[data-theme="web"] .reading-unit,
+:root[data-theme="web"] .card .card-value-meta,
+:root[data-theme="web"] .inline-stats,
+:root[data-theme="web"] .airflow-values,
+:root[data-theme="web"] .cluster-values { letter-spacing: 0; }
+:root[data-theme="web"] .spark-line { stroke-linejoin: round; }
+:root[data-theme="web"] .resize-guide { border-color: var(--text2); background: color-mix(in srgb, var(--text) 5%, transparent); }
+:root[data-theme="web"] .resize-tip {
+  background: var(--accent); color: var(--accent-ink); border: none; border-radius: 6px;
+  font-family: var(--mono); font-size: 11px;
+}
+:root[data-theme="web"] .mem-bar { height: 5px; gap: 2px; border-radius: 2px; }
+:root[data-theme="web"] .mem-bar > span { border-radius: 1px; }
+:root[data-theme="web"] .core-cell { border-radius: 1px; }
+
+/* ---- 浮层 ---- */
+:root[data-theme="web"] .card-menu-pop,
+:root[data-theme="web"] .spark-tooltip {
+  background: var(--menu-bg); border: 1px solid var(--border); border-radius: 8px;
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+  box-shadow: var(--pop-shadow);
+}
+:root[data-theme="web"] .card-menu-pop { min-width: 160px; }
+:root[data-theme="web"] .card-menu-pop button { border-radius: 4px; padding: 6px 8px; font-size: 13px; white-space: nowrap; }
+:root[data-theme="web"] .card-menu-pop button:hover:not(:disabled) { background: var(--bg2); }
+:root[data-theme="web"] .spark-tooltip { border-radius: 6px; font-family: var(--mono); font-size: 11px; letter-spacing: -0.02em; }
+
+:root[data-theme="web"] .modal-backdrop,
+:root[data-theme="web"] .prompt-overlay { background: var(--overlay); }
+:root[data-theme="web"] .modal,
+:root[data-theme="web"] .prompt-box { border-radius: 12px; box-shadow: var(--pop-shadow); }
+:root[data-theme="web"] .modal h2 { font-size: 18px; font-weight: 600; letter-spacing: -0.4px; }
+:root[data-theme="web"] .modal .modal-sub { font-family: var(--mono); font-size: 11px; letter-spacing: -0.02em; }
+:root[data-theme="web"] .modal .modal-sub .chip { font-family: var(--font); letter-spacing: 0; }
+:root[data-theme="web"] .section-title,
+:root[data-theme="web"] .chart-block .chart-label > span:first-child {
+  font-size: 11px; font-weight: 500; letter-spacing: 0.07em; text-transform: uppercase;
+}
+:root[data-theme="web"] .legend-row b,
+:root[data-theme="web"] .annot-list .annot .ts { font-family: var(--mono); letter-spacing: -0.03em; }
+:root[data-theme="web"] .heatmap-wrap canvas,
+:root[data-theme="web"] .timeline-wrap canvas { border-radius: 6px; }
+
+:root[data-theme="web"] .chip {
+  background: transparent; border-radius: 6px; padding: 3px 10px; font-weight: 500; text-decoration: none;
+}
+:root[data-theme="web"] .chip:hover { background: var(--bg2); color: var(--text); }
+:root[data-theme="web"] .chip.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+
+/* ---- 设置页 ---- */
+:root[data-theme="web"] .about-card h3 { font-size: 14px; font-weight: 600; letter-spacing: -0.2px; }
+:root[data-theme="web"] .copy-row button,
+:root[data-theme="web"] .error-screen button {
+  border-radius: 6px; color: var(--text); font-weight: 500;
+}
+:root[data-theme="web"] .copy-row button:hover { background: var(--bg2); border-color: var(--border-strong); }
+:root[data-theme="web"] .toggle { width: 36px; height: 20px; background: var(--border-strong); }
+:root[data-theme="web"] .toggle.on { background: var(--accent); }
+:root[data-theme="web"] .toggle .knob { width: 16px; height: 16px; background: var(--knob); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); }
+:root[data-theme="web"] .toggle.on .knob { left: 18px; background: var(--accent-ink); }
+:root[data-theme="web"] .link-btn { text-decoration-color: color-mix(in srgb, var(--blue) 45%, transparent); }
+:root[data-theme="web"] .link-btn:hover { color: var(--blue); text-decoration-color: var(--blue); }
+:root[data-theme="web"] .status-dot.ok { box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 20%, transparent); }
+:root[data-theme="web"] .status-dot.warn { box-shadow: 0 0 0 3px color-mix(in srgb, var(--amber) 20%, transparent); }
+:root[data-theme="web"] .status-dot.missing { box-shadow: 0 0 0 3px color-mix(in srgb, var(--red) 20%, transparent); }
+:root[data-theme="web"] .event-row { border-radius: 8px; }
+:root[data-theme="web"] .proc-table th { font-size: 11px; letter-spacing: 0.07em; text-transform: uppercase; }
+:root[data-theme="web"] .proc-table td { font-family: var(--mono); letter-spacing: -0.03em; border-bottom-color: var(--border); }
+:root[data-theme="web"] .proc-table tbody tr:hover td { background: var(--bg2); }
+:root[data-theme="web"] .smart-details pre { border: 1px solid var(--border); border-radius: 8px; font-family: var(--mono); }
+
+/* ---- 手机 ---- */
+@media (max-width: 640px), (max-height: 480px) {
+  :root[data-theme="web"] .modal { border-radius: 0; box-shadow: none; }
+}
+@media (hover: none) {
+  :root[data-theme="web"] .card:hover { border-color: var(--border); box-shadow: none; }
+}
+
+/* ---- 动效：快、克制——只做淡入和几个像素的位移 ---- */
+:root[data-theme="web"] { --t-fast: 0.08s; --t: 0.14s; --t-slow: 0.2s; --ease: cubic-bezier(0.16, 1, 0.3, 1); --spring: cubic-bezier(0.16, 1, 0.3, 1); }
+@keyframes web-in { from { opacity: 0; transform: translateY(6px) scale(0.98); } }
+@keyframes web-out { to { opacity: 0; transform: scale(0.98); } }
+:root[data-theme="web"] .modal { animation: web-in 0.18s var(--ease); transform-origin: center !important; }
+:root[data-theme="web"] .modal-backdrop.closing .modal { animation: web-out 0.12s ease-in forwards; }
+:root[data-theme="web"] .card-menu-pop, :root[data-theme="web"] .prompt-box { animation: web-in 0.12s var(--ease); }
+:root[data-theme="web"] .grid-item > .card, :root[data-theme="web"] .about-card { animation-duration: 0.22s; }
+:root[data-theme="web"] .settings-icon { transition-duration: 0.25s; }
+@media (max-width: 640px), (max-height: 480px) {
+  :root[data-theme="web"] .modal { animation: sheet-in 0.2s var(--ease); }
+  :root[data-theme="web"] .modal-backdrop.closing .modal { animation: sheet-out 0.12s ease-in forwards; }
+}

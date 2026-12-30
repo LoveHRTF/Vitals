@@ -28,6 +28,11 @@ async function start(server) {
   }
 }
 
+// 等入场动画放完（卡片是带着位移和缩放进来的，量尺寸前要等它落定）。无限循环的动画不等。
+export const settle = page => page.evaluate(() => Promise.all(document.getAnimations()
+  .filter(a => a.effect?.getComputedTiming().endTime !== Infinity)
+  .map(a => a.finished.catch(() => {}))).then(() => {}))
+
 export async function withUi(test) {
   const home = await mkdtemp(join(tmpdir(), 'vitals-ui-'))
   const env = { ...process.env, VITALS_HOME: home, RUST_LOG: 'vitalsd=info' }
@@ -51,6 +56,7 @@ export async function withUi(test) {
     const second = await nextFrame()
     assert.ok(second.ts_ms > first.ts_ms, 'WebSocket timestamps must advance')
     await page.locator('[data-card="cpu"] .spark-plot path').first().waitFor()
+    await settle(page)
     await test(page)
     assert.deepEqual(errors, [], 'Browser errors: ' + errors.join('\n'))
   } finally {

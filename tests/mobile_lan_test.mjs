@@ -1,7 +1,7 @@
 // 局域网开关（About 页）与手机 / 平板布局。
 // 测试实例只绑回环地址：开关的请求在浏览器侧拦截，不让它真的去绑 0.0.0.0。
 import assert from 'node:assert/strict'
-import { withUi } from './ui_fixture.mjs'
+import { settle, withUi } from './ui_fixture.mjs'
 
 await withUi(async page => {
   console.log('LAN toggle in About')
@@ -116,11 +116,12 @@ await withUi(async page => {
     await p.locator('[data-card="cpu"] .card-title').tap()
     const modal = p.locator('.modal')
     await modal.locator('.u-over').first().waitFor()
+    await settle(p) // 全屏面板是从下面滑上来的
     assert.deepEqual(await modal.evaluate(el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height] }), [0, 0, width, width === 390 ? 844 : 568])
     await fits(p, `modal @${width}`)
     assert.equal(await modal.locator('.pointer-hint').evaluateAll(els => els.filter(el => getComputedStyle(el).display !== 'none').length), 0)
     await modal.evaluate(el => el.scrollTo(0, el.scrollHeight))
-    const closeBtn = modal.locator('.close-row button')
+    const closeBtn = modal.locator('.close-row .win-close')
     assert.ok(await closeBtn.evaluate(el => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight }))
     await closeBtn.tap()
     await modal.waitFor({ state: 'detached' })
@@ -145,6 +146,7 @@ await withUi(async page => {
   await fits(land.p, 'monitor landscape')
   await land.p.locator('[data-card="cpu"] .card-title').tap()
   await land.p.locator('.modal .u-over').first().waitFor()
+  await settle(land.p)
   assert.deepEqual(await land.p.locator('.modal').evaluate(el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height] }), [0, 0, 844, 390])
   assert.deepEqual(land.errors, [])
   await land.ctx.close()

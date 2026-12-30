@@ -1,11 +1,13 @@
 import { tr } from './i18n'
-import React, { useEffect } from 'react'
+import React, { useEffect, useLayoutEffect, useState } from 'react'
 import { api } from './api'
 import { About } from './components/About'
 import { ExpandedView } from './components/ExpandedChart'
 import { Monitor } from './components/Monitor'
 import { TopBar } from './components/TopBar'
+import { IS_PANEL, panelAction } from './panel'
 import { useStore } from './store'
+import { applyTheme, resetThemeCache, storedTheme } from './theme'
 import { startWs, stopWs } from './ws'
 
 // 崩溃兜底：React 树任何未捕获渲染错误 → 恢复界面而非白屏
@@ -35,11 +37,49 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { 
   }
 }
 
+// 菜单栏面板：一列卡片 + 底部的“打开 / 退出”。卡片只读——点击、拖拽都在这里拦掉。
+function Panel() {
+  const snapshot = useStore((s) => s.snapshot)
+  const stop = (e: React.SyntheticEvent) => { e.stopPropagation(); e.preventDefault() }
+  const cpu = snapshot?.cpu?.util
+  const mem = snapshot?.mem
+  return (<>
+    <div className="panel-head">
+      <span className="brand">Vitals<span className="dot">.</span></span>
+      <span className="panel-summary">
+        {cpu != null && `CPU ${(cpu * 100).toFixed(0)}%`}
+        {mem?.used_gb != null && ` · ${tr('MEM', '内存')} ${mem.used_gb.toFixed(1)} GB`}
+      </span>
+    </div>
+    <div className="main" onClickCapture={stop} onMouseDownCapture={(e) => e.stopPropagation()}>
+      <Monitor />
+    </div>
+    <div className="panel-foot">
+      <button className="chip" onClick={() => panelAction('open')}>{tr('Open Vitals', '打开 Vitals')}</button>
+      <button className="chip" onClick={() => panelAction('quit')}>{tr('Quit', '退出')}</button>
+    </div>
+  </>)
+}
+
 export default function App() {
   const { view, setSnapshot, setConfig, config } = useStore()
 
   const language = config?.language ?? 'en'
   useEffect(() => { document.documentElement.lang = language === 'zh' ? 'zh-CN' : 'en' }, [language])
+
+  // 界面风格：配置到手前沿用上次的；系统深浅色切换时一并重画。
+  // 图表（canvas / uPlot）的颜色是画的时候读的，所以换风格时整棵树重新挂载。
+  const [theme, setTheme] = useState(storedTheme)
+  const [scheme, setScheme] = useState(0)
+  useLayoutEffect(() => {
+    if (config?.theme) setTheme(applyTheme(config.theme))
+  }, [config?.theme])
+  useEffect(() => {
+    const dark = window.matchMedia('(prefers-color-scheme: dark)')
+    const onChange = () => { resetThemeCache(); setScheme((n) => n + 1) }
+    dark.addEventListener('change', onChange)
+    return () => dark.removeEventListener('change', onChange)
+  }, [])
 
   // JS 错误遥测（白屏排查）+ WS 断连 watchdog
   useEffect(() => {
@@ -81,26 +121,41 @@ export default function App() {
 
   // 首屏：snapshot + config；WS 启动
   useEffect(() => {
-    api.snapshot().then(setSnapshot).catch(() => {})
-    const refreshConfig = () => api.config().then(setConfig).catch(() => {})
+    // 配置：首屏取一次；之后每秒的快照带着配置版本号，和手里的对不上就重新取。
+    // 原生菜单切换后发的 vitals-config 事件只是让它快一步——事件丢了、那一次请求失败了、
+    // 或者是局域网里另一台设备上的网页，都靠版本号在一两秒内跟上。
+    let fetching = false
+    const refreshConfig = () => {
+      if (fetching) return
+      fetching = true
+      api.config().then(setConfig).catch(() => {}).finally(() => { fetching = false })
+    }
+    const onSnapshot = (snap: Parameters<typeof setSnapshot>[0]) => {
+      setSnapshot(snap)
+      const have = useStore.getState().config
+      if (snap?.config_rev != null && (!have || have.rev !== snap.config_rev)) refreshConfig()
+    }
+    api.snapshot().then(onSnapshot).catch(() => {})
     refreshConfig()
-    window.addEventListener('vitals-language', refreshConfig)
+    window.addEventListener('vitals-config', refreshConfig)
     startWs()
     const iv = setInterval(() => {
-      api.snapshot().then(setSnapshot).catch(() => {})
+      api.snapshot().then(onSnapshot).catch(() => {})
     }, 1000)
-    return () => { clearInterval(iv); stopWs(); window.removeEventListener('vitals-language', refreshConfig) }
+    return () => { clearInterval(iv); stopWs(); window.removeEventListener('vitals-config', refreshConfig) }
   }, [setSnapshot, setConfig])
 
   return (
     <AppErrorBoundary>
-    <div className="app">
-      <TopBar />
-      <div className="main">
-        {view === 'monitor' && <Monitor />}
-        {view === 'about' && <About />}
-      </div>
-      <ExpandedView />
+    <div className={`app${IS_PANEL ? ' panel' : ''}`} key={`${theme}-${scheme}`}>
+      {IS_PANEL ? <Panel /> : (<>
+        <TopBar />
+        <div className="main">
+          {view === 'monitor' && <Monitor />}
+          {view === 'about' && <About />}
+        </div>
+        <ExpandedView />
+      </>)}
     </div>
     </AppErrorBoundary>
   )

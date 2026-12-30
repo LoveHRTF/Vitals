@@ -174,6 +174,10 @@ export function About() {
           <span>{tr('Show CPU and memory in the menu bar', '菜单栏托盘读数（CPU / MEM 文字）')}</span>
           <Toggle on={cfg?.tray_readout ?? false} onChange={(v) => patch({ tray_readout: v })} />
         </div>
+        <div className="switch-row">
+          <span>{tr('Show a status panel when the menu bar icon is clicked', '点菜单栏图标时显示状态面板（所有卡片排成一列）')}</span>
+          <Toggle on={cfg?.tray_popover ?? false} onChange={(v) => patch({ tray_popover: v })} />
+        </div>
         <div className="kv">
           <span className="k">{tr('Port', '端口')}</span>
           <span className="v">

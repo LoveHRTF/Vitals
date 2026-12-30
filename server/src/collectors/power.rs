@@ -33,6 +33,8 @@ pub struct PowerState {
     cur_cluster: Option<String>,
     /// GPU HW active residency %（= GPU 利用率，macOS 27 唯一路径）
     pub gpu_util: Option<f64>,
+    /// 当前采样块里已经见过 GPU active residency 行（见过就不再用 idle residency 反推）
+    gpu_active_seen: bool,
     /// CPU Speed Limit 出现 → 正在降频
     pub throttled: bool,
     pub updated_ms: i64,
@@ -73,11 +75,19 @@ impl PowerManager {
                 // 以前 EOF 返回 Ok → helper_ok=true → 跳过子进程回落干等 60s 重连 = 功耗冻住盲窗。
                 // 现在短命连接/EOF 一律算失败：立刻落 sudo -n 子进程兜底，60s 后再试 socket。
                 let mut helper_ok = false;
+                // helper 连上了但它的 powermetrics 一行都不出（HelperPmSilent）：把原因留到诊断里，
+                // 不要被下面 sudo 回落的报错盖掉
+                let mut helper_pm_silent: Option<String> = None;
                 if std::path::Path::new(HELPER_SOCK).exists() {
                     let t0 = std::time::Instant::now();
                     let r = run_helper(&state).await;
                     helper_data_clear(&state);
                     helper_ok = r.is_ok() && t0.elapsed().as_secs() >= 10;
+                    if let Err(e) = &r {
+                        if e.downcast_ref::<HelperPmSilent>().is_some() {
+                            helper_pm_silent = Some(e.to_string());
+                        }
+                    }
                 }
                 if !helper_ok {
                     match run_powermetrics(&state).await {
@@ -90,7 +100,10 @@ impl PowerManager {
                         Err(e) => {
                             let mut s = state.lock().unwrap();
                             s.available = false;
-                            s.detail = format!("powermetrics unavailable: {} — run `sudo -v` to cache credentials, or enable passwordless sudo", e);
+                            s.detail = match &helper_pm_silent {
+                                Some(h) => format!("{}; sudo fallback also unavailable: {}", h, e),
+                                None => format!("powermetrics unavailable: {} — run `sudo -v` to cache credentials, or enable passwordless sudo", e),
+                            };
                         }
                     }
                 }
@@ -225,6 +238,23 @@ pub fn revoke_sudoers() -> anyhow::Result<String> {
     Ok("已移除免密 powermetrics sudo".into())
 }
 
+/// helper 的 SMC 广播（fans / pwr）照常在发，但 powermetrics 那一路超过这么久没有任何一行。
+/// helper 里 powermetrics 起不来时会这样（它每 5s 重启一次、stderr 丢弃）：例如某个 sampler
+/// 在这台机器的 macOS 上不认识，整条命令直接退出。以前这种情况连接一直"正常"，诊断显示 ok，
+/// 而 CPU/GPU/ANE 功耗、簇频率、GPU 利用率全是空。
+const HELPER_PM_SILENCE: Duration = Duration::from_secs(20);
+
+#[derive(Debug)]
+struct HelperPmSilent;
+
+impl std::fmt::Display for HelperPmSilent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "vitals-helper is connected but its powermetrics stream has been silent for {}s (powermetrics failed to start under the helper?)", HELPER_PM_SILENCE.as_secs())
+    }
+}
+
+impl std::error::Error for HelperPmSilent {}
+
 /// 连 root 特权助手 socket（补22）：收 {"pm": line} 喂 parse_line，{"fans": [...]} 存真实风扇。
 async fn run_helper(state: &Arc<Mutex<PowerState>>) -> anyhow::Result<()> {
     let stream = tokio::net::UnixStream::connect(HELPER_SOCK).await?;
@@ -236,7 +266,12 @@ async fn run_helper(state: &Arc<Mutex<PowerState>>) -> anyhow::Result<()> {
         s.detail = "vitals-helper root daemon".into();
     }
     let _ = wr.write_all(b"{\"hello\":true}\n").await;
+    // 最近一次收到 powermetrics 行（不论解析出字段没有）的时刻
+    let mut last_pm = std::time::Instant::now();
     loop {
+        if last_pm.elapsed() >= HELPER_PM_SILENCE {
+            return Err(HelperPmSilent.into());
+        }
         // 补26：读 watchdog——helper 静默 >10s 视为死连接（被踢/半开），返回 Err 落子进程兜底
         let next = match tokio::time::timeout(Duration::from_secs(10), lines.next_line()).await {
             Ok(v) => v,
@@ -249,6 +284,7 @@ async fn run_helper(state: &Arc<Mutex<PowerState>>) -> anyhow::Result<()> {
                     Err(_) => continue,
                 };
                 if let Some(pm) = v.get("pm").and_then(|p| p.as_str()) {
+                    last_pm = std::time::Instant::now();
                     let mut s = state.lock().unwrap();
                     if parse_line(&mut s, pm) {
                         s.updated_ms = chrono::Utc::now().timestamp_millis();
@@ -319,6 +355,65 @@ async fn run_powermetrics(state: &Arc<Mutex<PowerState>>) -> anyhow::Result<()> 
             Err(e) => return Err(e.into()),
         }
     }
+}
+
+/// `powermetrics --help` 里 "The following samplers are supported by --samplers:" 下面列的 sampler 名。
+/// `--samplers` 里只要有一个不认识的名字，整条命令就以 "unrecognized sampler" 退出——
+/// 各版本 macOS 支持的 sampler 不一样（bandwidth、smc 都是这样没的）。
+fn samplers_in_help(help: &str) -> Vec<String> {
+    help.lines()
+        .skip_while(|l| !l.contains("samplers are supported by --samplers"))
+        .skip(1)
+        .take_while(|l| !l.contains("sampler groups"))
+        .filter_map(|l| l.split_whitespace().next())
+        .map(|s| s.to_string())
+        .collect()
+}
+
+/// 诊断输出：这台机器的 powermetrics 认哪些 sampler、特权助手在不在；以 root 运行时再采一个样本，
+/// 列出解析器认出来的字段。不需要 root 也能跑（只是没有样本那一段）。
+pub fn probe_report() -> String {
+    let mut out = String::new();
+    out.push_str(&format!("helper socket {}: {}\n", HELPER_SOCK, if std::path::Path::new(HELPER_SOCK).exists() { "present" } else { "absent" }));
+    match super::command::run("/usr/bin/powermetrics", &["--help"], Duration::from_secs(5)) {
+        Ok(o) => {
+            let samplers = samplers_in_help(&String::from_utf8_lossy(&o.stdout));
+            out.push_str(&format!("samplers supported: {}\n", if samplers.is_empty() { "(could not parse --help)".to_string() } else { samplers.join(" ") }));
+            for need in ["cpu_power", "gpu_power", "ane_power"] {
+                if !samplers.is_empty() && !samplers.iter().any(|s| s == need) {
+                    out.push_str(&format!("  !! sampler {} is not supported here\n", need));
+                }
+            }
+        }
+        Err(e) => out.push_str(&format!("powermetrics --help failed: {}\n", e)),
+    }
+    if unsafe { libc::geteuid() } != 0 {
+        out.push_str("(not root: run this probe with sudo to include a live powermetrics sample)\n");
+        return out;
+    }
+    // 两组 sampler 都试：特权助手用的那组（带 ane_power）和 sudo 回落用的那组
+    for samplers in ["cpu_power,gpu_power,ane_power", "cpu_power,gpu_power"] {
+        match super::command::run("/usr/bin/powermetrics", &["--samplers", samplers, "-i", "500", "-n", "1"], Duration::from_secs(15)) {
+            Ok(o) => {
+                let text = String::from_utf8_lossy(&o.stdout);
+                let mut st = PowerState::default();
+                let recognised: Vec<&str> = text.lines().filter(|l| parse_line(&mut st, l)).collect();
+                out.push_str(&format!(
+                    "--samplers {}: exit {:?}, {} lines, {} recognised → cpu={:?}W gpu={:?}W ane={:?}W clusters={:?} gpu_util={:?}%\n",
+                    samplers, o.status.code(), text.lines().count(), recognised.len(), st.cpu_w, st.gpu_w, st.ane_w, st.clusters, st.gpu_util
+                ));
+                // 原文里与功耗 / 频率 / 占用有关的行（不含进程表），方便对照解析器漏了什么
+                for l in text.lines().filter(|l| {
+                    let low = l.to_ascii_lowercase();
+                    low.contains("power") || low.contains("cluster") || low.contains("gpu") || low.contains("sampled system activity")
+                }) {
+                    out.push_str(&format!("  | {}\n", l.chars().take(120).collect::<String>()));
+                }
+            }
+            Err(e) => out.push_str(&format!("--samplers {}: failed: {}\n", samplers, e)),
+        }
+    }
+    out
 }
 
 /// 冒号后取第一个数（"X: 1234 MHz" / "X:   5.90%" / "X: 3233 mW"）
@@ -399,6 +494,7 @@ fn parse_line(s: &mut PowerState, line: &str) -> bool {
         s.throttled = false;
         s.block_seen.clear();
         s.cur_cluster = None;
+        s.gpu_active_seen = false;
         return false;
     }
     if let Some(cpu) = cpu_index(&lower) {
@@ -444,10 +540,24 @@ fn parse_line(s: &mut PowerState, line: &str) -> bool {
         }
         return false;
     }
-    if lower.contains("gpu hw active residency:") {
+    // macOS 14 起是 "GPU HW active residency:"；macOS 13 及更早没有 "HW"（"GPU active residency:"，
+    // Mac13,1 / 22F82 的公开输出）。两种写法都认。
+    if lower.contains("gpu hw active residency:") || lower.contains("gpu active residency:") {
         if let Some(v) = num_after_colon(line) {
             s.gpu_util = Some(v);
+            s.gpu_active_seen = true;
             return true;
+        }
+        return false;
+    }
+    // 兜底：这个采样块里没出现 active residency 行时，用 "GPU idle residency: 92.85%" 反推。
+    // 已知各版本里 active 行都排在 idle 行前面，所以有 active 行的机器走不到这里。
+    if lower.contains("gpu idle residency:") {
+        if !s.gpu_active_seen {
+            if let Some(idle) = num_after_colon(line).filter(|v| (0.0..=100.0).contains(v)) {
+                s.gpu_util = Some(((100.0 - idle) * 100.0).round() / 100.0);
+                return true;
+            }
         }
         return false;
     }
@@ -582,6 +692,80 @@ mod tests {
         let s = feed("E-Cluster HW active frequency: 1500 MHz\nCPU 0 frequency: 1 MHz\n\
             S-Cluster HW active frequency: 4200 MHz\nCPU 6 frequency: 1 MHz\nP-Cluster HW active frequency: 3100 MHz\nCPU 8 frequency: 1 MHz\n");
         assert_eq!((level_freq(&m6, &s, 0), level_freq(&m6, &s, 1), level_freq(&m6, &s, 2)), (Some(4200.0), Some(3100.0), Some(1500.0)));
+    }
+
+    #[test]
+    fn real_base_chip_block_on_macos_14() {
+        // 公开贴出的原文（Mac14,2，macOS 14.4 / 23E214，philipturner/applegpuinfo#6 的评论），
+        // 只留了处理器和 GPU 两段。基础款 M2 与 M1 一样是 E + P 两个簇、各 4 核，输出形状相同；
+        // 这是能找到的最接近「M1 + macOS 14」的真实样本。每个 CPU 的三行顺序是
+        // frequency → active residency → idle residency。
+        let s = feed(include_str!("fixtures/powermetrics_m2_macos14.txt"));
+        assert_eq!((s.cpu_w, s.gpu_w, s.ane_w), (Some(0.79), Some(0.004), Some(0.0)));
+        assert_eq!(s.gpu_util, Some(7.15)); // 后面的 idle residency 行不能把它改掉
+        assert!(!s.throttled);
+        assert_eq!(s.clusters.get("E"), Some(&1053.0));
+        assert_eq!(s.clusters.get("P"), Some(&831.0));
+        assert_eq!(s.clusters.len(), 2);
+        assert_eq!(s.cpu_cluster.len(), 8);
+        assert_eq!((s.cpu_cluster[&0].as_str(), s.cpu_cluster[&3].as_str()), ("E", "E"));
+        assert_eq!((s.cpu_cluster[&4].as_str(), s.cpu_cluster[&7].as_str()), ("P", "P"));
+        // M1 / 基础款 M2 的拓扑：CPU 0–3 是 E（perflevel1），4–7 是 P（perflevel0）
+        let t = types(&[("E", 4, 1), ("P", 4, 0)]);
+        assert_eq!((level_freq(&t, &s, 0), level_freq(&t, &s, 1)), (Some(831.0), Some(1053.0)));
+    }
+
+    #[test]
+    fn sampler_list_from_help_text() {
+        // 本机（macOS 27.2）`powermetrics --help` 的这一段原文；2023 年 12 月公开贴出的一份
+        // （laixintao/mactop#1）列的是同样十个名字，ane_power 那行的说明少了 "dedicated rail"。
+        let help = "    SIGINT/SIGTERM/SIGHUP   stop sampling and exit\n\n\
+            The following samplers are supported by --samplers:\n\n\
+            \x20   tasks             per task cpu usage and wakeup stats\n\
+            \x20   battery           battery and backlight info\n\
+            \x20   network           network usage info\n\
+            \x20   disk              disk usage info\n\
+            \x20   interrupts        interrupt distribution\n\
+            \x20   cpu_power         cpu power and frequency info\n\
+            \x20   thermal           thermal pressure notifications\n\
+            \x20   sfi               selective forced idle information\n\
+            \x20   gpu_power         gpu power and frequency info\n\
+            \x20   ane_power         dedicated rail ane power and frequency info\n\n\
+            and the following sampler groups are supported by --samplers:\n\n\
+            \x20   all           tasks,battery,network,disk,interrupts,cpu_power,thermal,sfi,gpu_power,ane_power\n";
+        assert_eq!(
+            samplers_in_help(help),
+            ["tasks", "battery", "network", "disk", "interrupts", "cpu_power", "thermal", "sfi", "gpu_power", "ane_power"]
+        );
+        assert!(samplers_in_help("usage: something else").is_empty());
+    }
+
+    #[test]
+    fn gpu_utilisation_across_wordings() {
+        // macOS 13.4（Mac13,1 / 22F82，ultralytics/ultralytics#2854 里贴的原文）：没有 "HW"
+        let s = feed("*** Sampled system activity (Sat Jul 15 09:25:35 2023 -0500) (503.21ms elapsed) ***\n\
+            **** GPU usage ****\n\
+            GPU active frequency: 1197 MHz\n\
+            GPU active residency:  70.74% (389 MHz: .47% 486 MHz:   0% 648 MHz: 5.0% 778 MHz: 2.0% 972 MHz: 6.9% 1296 MHz:  56%)\n\
+            GPU requested frequency: (389 MHz:   0% 486 MHz:   0% 648 MHz: 4.9% 778 MHz: 3.5% 972 MHz: 5.0% 1296 MHz:  57%)\n\
+            GPU idle residency:  29.26%\n\
+            GPU Power: 12802 mW\n");
+        assert_eq!(s.gpu_util, Some(70.74));
+        assert_eq!(s.gpu_w, Some(12.802));
+        // 只有 idle 行（没见过的写法）：用 100 − idle 反推
+        let mut s = feed("*** Sampled system activity ***\nGPU idle residency:  92.85%\nGPU Power: 4 mW\n");
+        assert_eq!(s.gpu_util, Some(7.15));
+        // 下一个采样块有 active 行：以它为准，idle 行不再覆盖
+        for l in ["*** Sampled system activity ***", "GPU HW active residency:  13.05% (338 MHz:  13%)", "GPU idle residency:  86.95%"] {
+            parse_line(&mut s, l);
+        }
+        assert_eq!(s.gpu_util, Some(13.05));
+        // 簇和单核的 idle residency 行与 GPU 无关
+        let before = s.gpu_util;
+        parse_line(&mut s, "*** Sampled system activity ***");
+        parse_line(&mut s, "E-Cluster idle residency:  42.15%");
+        parse_line(&mut s, "CPU 0 idle residency:  83.44%");
+        assert_eq!(s.gpu_util, before);
     }
 
     #[test]

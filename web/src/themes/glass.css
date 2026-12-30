@@ -1,0 +1,258 @@
+/* 液态玻璃：Liquid Glass（macOS 26 引入，27 改成整条磨砂顶栏、提高对比度）。
+   - 顶栏是一整条磨砂玻璃，浮在内容上方，内容从下面滚过去；控件是玻璃胶囊。
+   - 卡片是半透明的玻璃面板：上缘一道高光、一圈细亮边，大圆角。
+   - 配色用系统色（蓝 / 绿 / 橙 / 红 / 紫），字体是系统的 SF Pro，深浅色跟随系统。
+   卡片下面是静态背景，模糊它等于没模糊，所以卡片只用半透明填充；真正的
+   backdrop-filter 只给顶栏、菜单和弹出层——它们下面才有会动的内容。 */
+
+:root[data-theme="glass"] {
+  color-scheme: dark;
+  --bg: #17171a;
+  --chrome: #17171a;
+  --card: #2b2b2f;
+  --border: rgba(255, 255, 255, 0.1);
+  --text: #f5f5f7;
+  --text2: #a1a1a8;
+  --bg2: rgba(120, 120, 128, 0.24);
+  --menu-bg: rgba(44, 44, 48, 0.72);
+
+  --green: #30d158;
+  --amber: #ff9f0a;
+  --blue: #0a84ff;
+  --red: #ff453a;
+  --violet: #bf5af2;
+  --accent: #0a84ff;
+  --accent-ink: #ffffff;
+  --grid: #2e2e33;
+  --track: #26262a;
+
+  --radius: 24px;
+  /* 系统字体 SF Pro（大字号自动用 Display 光学尺寸），中文苹方——和系统自带 App 一致，不用圆体 */
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "PingFang SC", "Helvetica Neue", sans-serif;
+  --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, "PingFang SC", "Helvetica Neue", sans-serif;
+  --spark-fill-top: 0.3;
+  --spark-fill-bottom: 0.02;
+
+  /* 玻璃材质 */
+  --glass: linear-gradient(180deg, rgba(255, 255, 255, 0.095), rgba(255, 255, 255, 0.05));
+  --glass-hover: linear-gradient(180deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.07));
+  --glass-rim: inset 0 0 0 1px rgba(255, 255, 255, 0.07), inset 0 1px 0 0 rgba(255, 255, 255, 0.2);
+  --glass-shadow: 0 10px 28px -14px rgba(0, 0, 0, 0.6);
+  --control: rgba(255, 255, 255, 0.1);
+  --control-hover: rgba(255, 255, 255, 0.16);
+  --control-rim: inset 0 0 0 0.5px rgba(255, 255, 255, 0.14), inset 0 1px 0 0 rgba(255, 255, 255, 0.22), 0 1px 3px rgba(0, 0, 0, 0.25);
+  --selected: rgba(255, 255, 255, 0.24);
+  --field: rgba(120, 120, 128, 0.24);
+  --bar: rgba(23, 23, 26, 0.66);
+  --bar-line: rgba(0, 0, 0, 0.5);
+  --sheet: rgba(38, 38, 42, 0.9);
+  /* 环境色只铺在顶栏以下：顶栏和系统标题栏要接成同一个颜色 */
+  --ambient:
+    radial-gradient(70% 62% at 6% 60%, rgba(10, 132, 255, 0.19), transparent 70%),
+    radial-gradient(64% 60% at 98% 66%, rgba(191, 90, 242, 0.15), transparent 70%),
+    radial-gradient(70% 50% at 50% 112%, rgba(48, 209, 88, 0.1), transparent 70%);
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="glass"] {
+    color-scheme: light;
+    --bg: #f2f2f7;
+    --chrome: #f2f2f7;
+    --card: #ffffff;
+    --border: rgba(60, 60, 67, 0.13);
+    --text: #1d1d1f;
+    --text2: #6e6e73;
+    --bg2: rgba(120, 120, 128, 0.14);
+    --menu-bg: rgba(250, 250, 252, 0.74);
+
+    --green: #2fb650;
+    --amber: #f08c00;
+    --blue: #007aff;
+    --red: #ff3b30;
+    --violet: #af52de;
+    --accent: #007aff;
+    --grid: #e6e6eb;
+    --track: #e9e9ee;
+    --spark-fill-top: 0.24;
+
+    --glass: linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.68));
+    --glass-hover: linear-gradient(180deg, rgba(255, 255, 255, 1), rgba(255, 255, 255, 0.86));
+    --glass-rim: inset 0 0 0 1px rgba(255, 255, 255, 0.9), inset 0 1px 0 0 #ffffff;
+    --glass-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 12px 30px -16px rgba(0, 0, 0, 0.22);
+    --control: rgba(255, 255, 255, 0.7);
+    --control-hover: rgba(255, 255, 255, 0.95);
+    --control-rim: inset 0 0 0 0.5px rgba(0, 0, 0, 0.06), inset 0 1px 0 0 #ffffff, 0 1px 3px rgba(0, 0, 0, 0.1);
+    --selected: #ffffff;
+    --field: rgba(120, 120, 128, 0.13);
+    --bar: rgba(242, 242, 247, 0.7);
+    --bar-line: rgba(0, 0, 0, 0.1);
+    --sheet: rgba(250, 250, 252, 0.92);
+    --ambient:
+      radial-gradient(70% 62% at 6% 60%, rgba(0, 122, 255, 0.14), transparent 70%),
+      radial-gradient(64% 60% at 98% 66%, rgba(175, 82, 222, 0.12), transparent 70%),
+      radial-gradient(70% 50% at 50% 112%, rgba(52, 199, 89, 0.1), transparent 70%);
+  }
+}
+
+:root[data-theme="glass"] .app { position: relative; background: var(--ambient), var(--bg); }
+
+/* ---- 顶栏：整条磨砂玻璃，浮在内容上方 ---- */
+:root[data-theme="glass"] .topbar {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 20;
+  border-bottom: none;
+  background: var(--bar);
+  -webkit-backdrop-filter: blur(30px) saturate(1.8);
+  backdrop-filter: blur(30px) saturate(1.8);
+  box-shadow: 0 0.5px 0 var(--bar-line);
+}
+:root[data-theme="glass"] .main { padding-top: calc(var(--topbar-h, 56px) + 16px); }
+:root[data-theme="glass"] .topbar .brand { font-size: 15px; font-weight: 700; letter-spacing: -0.2px; }
+
+:root[data-theme="glass"] .time-presets {
+  gap: 0; padding: 3px; border-radius: 999px;
+  background: var(--control); box-shadow: var(--control-rim);
+}
+:root[data-theme="glass"] .time-presets button {
+  border: none; border-radius: 999px; padding: 4px 11px;
+  color: var(--text); font-weight: 500; opacity: 0.78;
+}
+:root[data-theme="glass"] .time-presets button:hover { opacity: 1; }
+:root[data-theme="glass"] .time-presets button.active {
+  background: var(--selected); color: var(--text); opacity: 1; font-weight: 600;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18), inset 0 0.5px 0 rgba(255, 255, 255, 0.35);
+}
+
+:root[data-theme="glass"] .icon-btn {
+  border: none; border-radius: 999px; color: var(--text);
+  background: var(--control); box-shadow: var(--control-rim);
+}
+:root[data-theme="glass"] .topbar .icon-btn { width: 32px; height: 32px; }
+:root[data-theme="glass"] .icon-btn:hover { background: var(--control-hover); }
+:root[data-theme="glass"] .icon-btn.active, :root[data-theme="glass"] .icon-btn.primary {
+  background: var(--accent); color: #ffffff;
+}
+:root[data-theme="glass"] .icon-btn.card-menu-btn { background: transparent; box-shadow: none; color: var(--text2); }
+:root[data-theme="glass"] .icon-btn.card-menu-btn:hover { background: var(--control); }
+
+:root[data-theme="glass"] input {
+  background: var(--field) !important; border: none !important; border-radius: 8px !important;
+  color: var(--text); outline: none;
+}
+:root[data-theme="glass"] input:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent); }
+:root[data-theme="glass"] .custom-range input { color-scheme: inherit; }
+
+/* ---- 卡片：玻璃面板 ---- */
+:root[data-theme="glass"] .card,
+:root[data-theme="glass"] .about-card {
+  background: var(--glass);
+  border: 1px solid transparent;
+  box-shadow: var(--glass-rim), var(--glass-shadow);
+}
+:root[data-theme="glass"] .card:hover { background: var(--glass-hover); border-color: transparent; }
+:root[data-theme="glass"] .grid-item.dragging > .card {
+  box-shadow: var(--glass-rim), 0 24px 48px -12px rgba(0, 0, 0, 0.55);
+  background: var(--sheet);
+  -webkit-backdrop-filter: blur(30px) saturate(1.8); backdrop-filter: blur(30px) saturate(1.8);
+}
+:root[data-theme="glass"] .grid-item.drag-over > .card {
+  box-shadow: var(--glass-rim), 0 0 0 2px var(--accent);
+}
+:root[data-theme="glass"] .card .card-title { font-weight: 600; letter-spacing: -0.08px; }
+:root[data-theme="glass"] .card .card-value {
+  font-family: var(--display); font-weight: 600; letter-spacing: -0.4px;
+}
+:root[data-theme="glass"] .reading-label,
+:root[data-theme="glass"] .card .card-value-meta,
+:root[data-theme="glass"] .inline-stats,
+:root[data-theme="glass"] .airflow-values,
+:root[data-theme="glass"] .cluster-values { font-family: var(--font); }
+:root[data-theme="glass"] .card-resize { right: 9px; bottom: 9px; border-radius: 0 0 6px 0; }
+:root[data-theme="glass"] .resize-guide { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+:root[data-theme="glass"] .resize-tip {
+  border: none; border-radius: 999px; padding: 3px 10px; color: #ffffff; background: var(--accent);
+}
+:root[data-theme="glass"] .spark-line { stroke-linejoin: round; stroke-linecap: round; }
+:root[data-theme="glass"] .mem-bar { height: 6px; border-radius: 999px; gap: 1.5px; }
+:root[data-theme="glass"] .mem-bar > span { border-radius: 999px; }
+:root[data-theme="glass"] .core-cell { border-radius: 3px; }
+
+/* ---- 浮层：菜单、提示、展开视图 ---- */
+:root[data-theme="glass"] .card-menu-pop,
+:root[data-theme="glass"] .spark-tooltip {
+  background: var(--menu-bg); border: none; border-radius: 14px;
+  -webkit-backdrop-filter: blur(30px) saturate(1.8); backdrop-filter: blur(30px) saturate(1.8);
+  box-shadow: var(--glass-rim), 0 12px 32px -8px rgba(0, 0, 0, 0.4);
+}
+:root[data-theme="glass"] .card-menu-pop { padding: 5px; min-width: 150px; }
+:root[data-theme="glass"] .card-menu-pop button { border-radius: 9px; padding: 6px 10px; font-size: 13px; white-space: nowrap; }
+:root[data-theme="glass"] .card-menu-pop button:hover:not(:disabled) { background: var(--accent); color: #ffffff; }
+:root[data-theme="glass"] .spark-tooltip { border-radius: 12px; padding: 7px 11px; }
+
+:root[data-theme="glass"] .modal-backdrop { background: rgba(0, 0, 0, 0.36); }
+:root[data-theme="glass"] .modal,
+:root[data-theme="glass"] .prompt-box {
+  background: var(--sheet); border: none; border-radius: 26px;
+  -webkit-backdrop-filter: blur(40px) saturate(1.8); backdrop-filter: blur(40px) saturate(1.8);
+  box-shadow: var(--glass-rim), 0 30px 80px -20px rgba(0, 0, 0, 0.6);
+}
+:root[data-theme="glass"] .prompt-box { border-radius: 20px; }
+:root[data-theme="glass"] .modal h2 { font-size: 20px; font-weight: 700; letter-spacing: -0.3px; }
+:root[data-theme="glass"] .heatmap-wrap canvas,
+:root[data-theme="glass"] .timeline-wrap canvas { border-radius: 10px; }
+
+:root[data-theme="glass"] .chip {
+  border: none; background: var(--control); box-shadow: var(--control-rim);
+  color: var(--text); padding: 4px 12px; text-decoration: none;
+}
+:root[data-theme="glass"] .chip:hover { background: var(--control-hover); }
+:root[data-theme="glass"] .chip.on { background: var(--accent); color: #ffffff; }
+
+/* ---- 设置页 ---- */
+:root[data-theme="glass"] .about-card h3 { font-size: 15px; font-weight: 600; letter-spacing: -0.2px; }
+:root[data-theme="glass"] .copy-row button,
+:root[data-theme="glass"] .error-screen button {
+  border: none; border-radius: 999px; color: var(--text);
+  background: var(--control); box-shadow: var(--control-rim);
+}
+:root[data-theme="glass"] .copy-row button:hover { background: var(--control-hover); }
+/* 系统开关：更宽的轨道，胶囊形滑块 */
+:root[data-theme="glass"] .toggle { width: 44px; height: 24px; background: rgba(120, 120, 128, 0.36); }
+:root[data-theme="glass"] .toggle.on { background: var(--green); }
+:root[data-theme="glass"] .toggle .knob {
+  width: 27px; height: 20px; border-radius: 999px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+}
+:root[data-theme="glass"] .toggle.on .knob { left: 15px; }
+:root[data-theme="glass"] .link-btn { text-decoration: none; }
+:root[data-theme="glass"] .link-btn:hover { color: var(--accent); text-decoration: underline; }
+:root[data-theme="glass"] .event-row { border: none; border-radius: 12px; }
+:root[data-theme="glass"] .proc-table td { border-bottom-color: var(--border); }
+:root[data-theme="glass"] .smart-details pre { background: var(--field); border-radius: 12px; }
+
+/* ---- 手机 ---- */
+@media (max-width: 640px), (max-height: 480px) {
+  /* 全屏展开视图用不透明底：钉在顶部的关闭栏下面不能透出滚动的内容 */
+  :root[data-theme="glass"] .modal {
+    border-radius: 0; background: var(--card); box-shadow: none;
+    -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+}
+@media (hover: none) {
+  :root[data-theme="glass"] .card:hover { background: var(--glass); }
+}
+
+/* ---- 动效：液态——弹层带着模糊凝出来，控件悬停时微微鼓起，开关的滑块按下去会被拉长 ---- */
+:root[data-theme="glass"] { --spring: cubic-bezier(0.3, 1.5, 0.5, 1); }
+@keyframes glass-in { from { opacity: 0; transform: scale(0.9); filter: blur(10px); } }
+@keyframes glass-out { to { opacity: 0; transform: scale(0.95); filter: blur(8px); } }
+:root[data-theme="glass"] .modal { animation: glass-in 0.34s var(--spring); }
+:root[data-theme="glass"] .modal-backdrop.closing .modal { animation: glass-out 0.15s ease-in forwards; }
+:root[data-theme="glass"] .card-menu-pop, :root[data-theme="glass"] .prompt-box { animation: glass-in 0.22s var(--spring); }
+:root[data-theme="glass"] .time-presets button:hover:not(.active), :root[data-theme="glass"] .topbar .icon-btn:hover, :root[data-theme="glass"] .chip:hover { transform: scale(1.05); }
+:root[data-theme="glass"] .time-presets button:active, :root[data-theme="glass"] .topbar .icon-btn:active, :root[data-theme="glass"] .chip:active { transform: scale(0.94); }
+:root[data-theme="glass"] .toggle:active .knob { width: 32px; }
+:root[data-theme="glass"] .toggle.on:active .knob { left: 10px; }
+@media (max-width: 640px), (max-height: 480px) {
+  :root[data-theme="glass"] .modal { animation: sheet-in 0.3s var(--ease); }
+  :root[data-theme="glass"] .modal-backdrop.closing .modal { animation: sheet-out 0.15s ease-in forwards; }
+}

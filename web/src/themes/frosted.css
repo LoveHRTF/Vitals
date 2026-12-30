@@ -1,0 +1,287 @@
+/* 毛玻璃：OS X Yosemite（10.10）到 macOS 10.15 那一代——“X” 的最后一代。
+   - 扁平：没有凝胶和金属渐变，控件是白色小圆角加一道细边，选中是纯色。
+   - 半透明：工具栏、菜单、窗口是磨砂的，后面的颜色模糊着透上来；
+     卡片是一层半透明的白（深色下是半透明的深灰），压在一片柔和的彩色底上。
+   - 字体：Helvetica Neue（Yosemite 把系统字体从 Lucida Grande 换成了它），中文是同一代的冬青黑体；
+     大数字用细体，这是那一代最明显的特征。
+   - 配色是当时的系统色（蓝 #007aff、绿 #4cd964、橙 #ff9500、红 #ff3b30、紫 #5856d6）。
+   - 展开视图是磨砂窗口，标题栏上只有一个扁平的红色关闭按钮。
+   深浅色跟随系统（10.14 起才有深色模式）。 */
+
+:root[data-theme="frosted"] {
+  color-scheme: dark;
+  --bg: #262628;
+  --chrome: #262628;
+  --card: #323234;
+  --border: rgba(255, 255, 255, 0.12);
+  --text: #f2f2f2;
+  --text2: #a7a7ab;
+  --bg2: rgba(255, 255, 255, 0.1);
+  --menu-bg: rgba(48, 48, 50, 0.7);
+
+  --green: #4cd964;
+  --amber: #ff9f0a;
+  --blue: #1a8cff;
+  --red: #ff453a;
+  --violet: #8583f2;
+  --accent: #1a8cff;
+  --accent-ink: #ffffff;
+  --grid: #3d3d40;
+  --track: #38383b;
+
+  --radius: 8px;
+  --font: "Helvetica Neue", "Hiragino Sans GB", "PingFang SC", Helvetica, Arial, sans-serif;
+  --display: "Helvetica Neue", "HelveticaNeue-Light", "Hiragino Sans GB", "PingFang SC", Helvetica, Arial, sans-serif;
+  --spark-fill-top: 0.26;
+  --spark-fill-bottom: 0.03;
+
+  --pane: rgba(58, 58, 61, 0.58);
+  --pane-hover: rgba(68, 68, 71, 0.66);
+  --pane-line: rgba(255, 255, 255, 0.11);
+  --pane-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --bar: rgba(38, 38, 40, 0.72);
+  --bar-line: rgba(0, 0, 0, 0.55);
+  --sheet: rgba(44, 44, 46, 0.93);
+  --button: #636366;
+  --button-line: rgba(255, 255, 255, 0.08);
+  --button-ink: #ffffff;
+  --button-on: #a1a1a6;
+  --button-on-ink: #1c1c1e;
+  --field: rgba(255, 255, 255, 0.08);
+  /* 桌面的颜色：只铺在工具栏以下，工具栏要和系统标题栏接成同一个颜色 */
+  --wash:
+    radial-gradient(60% 55% at 12% 58%, rgba(64, 132, 255, 0.3), transparent 72%),
+    radial-gradient(58% 55% at 92% 52%, rgba(255, 94, 138, 0.22), transparent 72%),
+    radial-gradient(75% 55% at 55% 110%, rgba(255, 159, 10, 0.2), transparent 72%);
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="frosted"] {
+    color-scheme: light;
+    --bg: #ececec;
+    --chrome: #ececec;
+    --card: #ffffff;
+    --border: rgba(0, 0, 0, 0.12);
+    --text: #262626;
+    --text2: #737378;
+    --bg2: rgba(0, 0, 0, 0.06);
+    --menu-bg: rgba(246, 246, 246, 0.74);
+
+    --green: #34b74c;
+    --amber: #f08a00;
+    --blue: #007aff;
+    --red: #ff3b30;
+    --violet: #5856d6;
+    --accent: #007aff;
+    --grid: #e0e0e2;
+    --track: #e4e4e6;
+    --spark-fill-top: 0.2;
+
+    --pane: rgba(255, 255, 255, 0.66);
+    --pane-hover: rgba(255, 255, 255, 0.82);
+    --pane-line: rgba(0, 0, 0, 0.11);
+    --pane-shadow: 0 1px 2px rgba(0, 0, 0, 0.07);
+    --bar: rgba(236, 236, 236, 0.74);
+    --bar-line: rgba(0, 0, 0, 0.2);
+    --sheet: rgba(244, 244, 244, 0.93);
+    --button: #ffffff;
+    --button-line: rgba(0, 0, 0, 0.16);
+    --button-ink: #262626;
+    --button-on: #6e6e73;
+    --button-on-ink: #ffffff;
+    --field: #ffffff;
+    --wash:
+      radial-gradient(60% 55% at 12% 58%, rgba(90, 170, 255, 0.42), transparent 72%),
+      radial-gradient(58% 55% at 92% 52%, rgba(255, 140, 170, 0.36), transparent 72%),
+      radial-gradient(75% 55% at 55% 110%, rgba(255, 190, 90, 0.4), transparent 72%);
+  }
+}
+
+:root[data-theme="frosted"] body { font-size: 13px; }
+:root[data-theme="frosted"] .app { position: relative; background: var(--wash), var(--bg); }
+
+/* ---- 工具栏：磨砂，浮在内容上方 ---- */
+:root[data-theme="frosted"] .topbar {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 20;
+  border-bottom: none;
+  background: var(--bar);
+  -webkit-backdrop-filter: blur(24px) saturate(1.8);
+  backdrop-filter: blur(24px) saturate(1.8);
+  box-shadow: 0 1px 0 var(--bar-line);
+}
+:root[data-theme="frosted"] .main { padding-top: calc(var(--topbar-h, 52px) + 16px); }
+:root[data-theme="frosted"] .topbar .brand { font-size: 15px; font-weight: 500; letter-spacing: 0; }
+
+/* 扁平的分段控件 */
+:root[data-theme="frosted"] .time-presets { gap: 0; flex-wrap: nowrap; border-radius: 4px; box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.18); }
+:root[data-theme="frosted"] .time-presets button {
+  background: var(--button); color: var(--button-ink);
+  border: 1px solid var(--button-line); border-left-width: 0; border-radius: 0;
+  padding: 3px 11px; font-size: 12px; line-height: 15px;
+}
+:root[data-theme="frosted"] .time-presets button:first-child { border-left-width: 1px; border-radius: 4px 0 0 4px; }
+:root[data-theme="frosted"] .time-presets button:last-child { border-radius: 0 4px 4px 0; }
+:root[data-theme="frosted"] .time-presets button:hover { border-color: var(--button-line); color: var(--button-ink); }
+:root[data-theme="frosted"] .time-presets button:active { filter: brightness(0.9); }
+:root[data-theme="frosted"] .time-presets button.active {
+  background: var(--button-on); color: var(--button-on-ink); border-color: transparent; font-weight: 400;
+}
+
+:root[data-theme="frosted"] .icon-btn {
+  background: var(--button); color: var(--button-ink);
+  border: 1px solid var(--button-line); border-radius: 4px;
+  box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.18);
+}
+:root[data-theme="frosted"] .topbar .icon-btn { width: 32px; height: 23px; }
+:root[data-theme="frosted"] .icon-btn:active { filter: brightness(0.9); }
+:root[data-theme="frosted"] .icon-btn.active { background: var(--button-on); color: var(--button-on-ink); border-color: transparent; }
+:root[data-theme="frosted"] .icon-btn.primary { background: var(--accent); color: #ffffff; border-color: transparent; font-weight: 400; }
+:root[data-theme="frosted"] .prompt-actions .icon-btn { height: 22px; padding: 0 16px; }
+:root[data-theme="frosted"] .icon-btn.card-menu-btn { background: none; border: none; box-shadow: none; color: var(--text2); }
+
+:root[data-theme="frosted"] input {
+  background: var(--field) !important; color: var(--text);
+  border: 1px solid var(--button-line) !important; border-radius: 4px !important; outline: none;
+}
+:root[data-theme="frosted"] input:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent); }
+:root[data-theme="frosted"] .custom-range input { color-scheme: inherit; }
+
+/* ---- 卡片：一层半透明的磨砂 ---- */
+:root[data-theme="frosted"] .card,
+:root[data-theme="frosted"] .about-card {
+  background: var(--pane);
+  border: 1px solid var(--pane-line);
+  box-shadow: var(--pane-shadow);
+}
+:root[data-theme="frosted"] .card:hover { background: var(--pane-hover); border-color: var(--pane-line); }
+:root[data-theme="frosted"] .grid-item.dragging > .card {
+  background: var(--sheet);
+  -webkit-backdrop-filter: blur(24px) saturate(1.8); backdrop-filter: blur(24px) saturate(1.8);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.35);
+}
+:root[data-theme="frosted"] .grid-item.drag-over > .card { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+:root[data-theme="frosted"] .card .card-title { font-weight: 500; }
+/* 细体的大数字 */
+:root[data-theme="frosted"] .card .card-value { font-family: var(--display); font-weight: 300; letter-spacing: -0.5px; }
+:root[data-theme="frosted"] .reading-label,
+:root[data-theme="frosted"] .card .card-value-meta,
+:root[data-theme="frosted"] .inline-stats,
+:root[data-theme="frosted"] .airflow-values,
+:root[data-theme="frosted"] .cluster-values { font-family: var(--font); }
+:root[data-theme="frosted"] .cluster-values { font-weight: 300; }
+:root[data-theme="frosted"] .card-resize { right: 4px; bottom: 4px; }
+:root[data-theme="frosted"] .resize-guide { border-radius: 8px; background: color-mix(in srgb, var(--accent) 10%, transparent); }
+:root[data-theme="frosted"] .resize-tip { border: none; border-radius: 4px; background: var(--accent); color: #ffffff; font-weight: 400; }
+:root[data-theme="frosted"] .spark-line { stroke-width: 1.25; }
+:root[data-theme="frosted"] .mem-bar { height: 4px; border-radius: 2px; gap: 1px; }
+:root[data-theme="frosted"] .mem-bar > span { border-radius: 1px; }
+:root[data-theme="frosted"] .core-cell { border-radius: 1px; }
+
+/* ---- 浮层：磨砂菜单、提示 ---- */
+:root[data-theme="frosted"] .card-menu-pop,
+:root[data-theme="frosted"] .spark-tooltip {
+  background: var(--menu-bg); border: none;
+  -webkit-backdrop-filter: blur(24px) saturate(1.8); backdrop-filter: blur(24px) saturate(1.8);
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.25), 0 10px 28px rgba(0, 0, 0, 0.28);
+}
+:root[data-theme="frosted"] .card-menu-pop { border-radius: 6px; padding: 4px 0; min-width: 150px; }
+:root[data-theme="frosted"] .card-menu-pop button { border-radius: 0; padding: 3px 20px; font-size: 13px; color: var(--text); white-space: nowrap; }
+:root[data-theme="frosted"] .card-menu-pop button.on { color: var(--text); }
+:root[data-theme="frosted"] .card-menu-pop button:hover:not(:disabled) { background: var(--accent); color: #ffffff; }
+:root[data-theme="frosted"] .card-menu-sep { margin: 4px 0; }
+:root[data-theme="frosted"] .spark-tooltip { border-radius: 4px; padding: 4px 8px; }
+
+/* ---- 展开视图：磨砂窗口 ---- */
+:root[data-theme="frosted"] .modal-backdrop,
+:root[data-theme="frosted"] .prompt-overlay { background: rgba(0, 0, 0, 0.3); }
+:root[data-theme="frosted"] .modal {
+  --modal-pad: 20px;
+  padding: 0 var(--modal-pad) max(18px, env(safe-area-inset-bottom));
+  background: var(--sheet); border: none; border-radius: 6px;
+  -webkit-backdrop-filter: blur(36px) saturate(1.8); backdrop-filter: blur(36px) saturate(1.8);
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.4), 0 22px 70px rgba(0, 0, 0, 0.5);
+}
+:root[data-theme="frosted"] .modal .close-row {
+  justify-content: flex-start; align-items: center; gap: 8px;
+  margin: 0 calc(-1 * var(--modal-pad)) 12px; padding: env(safe-area-inset-top) 8px 0;
+  height: calc(22px + env(safe-area-inset-top)); box-sizing: content-box;
+  border-bottom: 1px solid var(--pane-line);
+}
+/* 扁平的红色关闭按钮（展开视图不能最小化 / 放大，所以没有黄、绿）。鼠标移上去才显示 × */
+:root[data-theme="frosted"] .modal .close-row .win-close {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  box-sizing: border-box; width: 12px; height: 12px; min-width: 0; padding: 0; margin: 0;
+  border-radius: 50%; border: 0.5px solid; cursor: pointer; box-shadow: none;
+  color: transparent; font-family: var(--display); font-size: 10px; font-weight: 500; line-height: 1;
+}
+:root[data-theme="frosted"] .modal .close-row .win-close { font-size: 0; background: #ff5f57; border-color: #e0443e; }
+:root[data-theme="frosted"] .modal .close-row .win-close::before { content: "×"; font-size: 10px; }
+:root[data-theme="frosted"] .modal .close-row:hover .win-close { color: #7e0508; }
+:root[data-theme="frosted"] .modal .close-row button:active { filter: brightness(0.8); }
+:root[data-theme="frosted"] .modal h2 {
+  position: relative; z-index: 6; pointer-events: none;
+  margin: -35px 76px 13px; height: 22px; line-height: 22px;
+  font-size: 13px; font-weight: 400; text-align: center;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+:root[data-theme="frosted"] .prompt-box {
+  background: var(--sheet); border: none; border-radius: 6px;
+  -webkit-backdrop-filter: blur(36px) saturate(1.8); backdrop-filter: blur(36px) saturate(1.8);
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.4), 0 22px 70px rgba(0, 0, 0, 0.5);
+}
+:root[data-theme="frosted"] .uplot-wrap,
+:root[data-theme="frosted"] .heatmap-wrap canvas,
+:root[data-theme="frosted"] .timeline-wrap canvas { border-radius: 4px; }
+:root[data-theme="frosted"] .section-title { font-weight: 500; }
+
+:root[data-theme="frosted"] .chip,
+:root[data-theme="frosted"] .copy-row button,
+:root[data-theme="frosted"] .error-screen button {
+  background: var(--button); color: var(--button-ink);
+  border: 1px solid var(--button-line); border-radius: 4px;
+  padding: 2px 12px; text-decoration: none; box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.18);
+}
+:root[data-theme="frosted"] .chip:active,
+:root[data-theme="frosted"] .copy-row button:active { filter: brightness(0.9); }
+:root[data-theme="frosted"] .chip.on { background: var(--accent); color: #ffffff; border-color: transparent; font-weight: 400; }
+
+/* ---- 设置页 ---- */
+:root[data-theme="frosted"] .about-card h3 { font-size: 14px; font-weight: 500; }
+/* 扁平开关：绿色轨道，白色圆钮 */
+:root[data-theme="frosted"] .toggle { width: 40px; height: 24px; background: rgba(120, 120, 128, 0.36); }
+:root[data-theme="frosted"] .toggle.on { background: #4cd964; }
+:root[data-theme="frosted"] .toggle .knob { top: 1.5px; left: 1.5px; width: 21px; height: 21px; box-shadow: 0 2px 4px rgba(0, 0, 0, 0.28), 0 0 0 0.5px rgba(0, 0, 0, 0.08); }
+:root[data-theme="frosted"] .toggle.on .knob { left: 17.5px; }
+:root[data-theme="frosted"] .link-btn:hover { color: var(--accent); }
+:root[data-theme="frosted"] .event-row { border-radius: 4px; }
+:root[data-theme="frosted"] .proc-table td { border-bottom-color: var(--pane-line); }
+:root[data-theme="frosted"] .smart-details pre { background: var(--bg2); border-radius: 4px; }
+
+/* ---- 手机 ---- */
+@media (max-width: 640px), (max-height: 480px) {
+  /* 全屏展开视图用不透明底：钉在顶部的标题栏下面不能透出滚动的内容 */
+  :root[data-theme="frosted"] .modal {
+    border-radius: 0; background: var(--bg); box-shadow: none;
+    -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+  :root[data-theme="frosted"] .modal .close-row { background: var(--bg); }
+  /* 触屏没有悬停：一直显示 × */
+  :root[data-theme="frosted"] .modal .close-row .win-close { width: 16px; height: 16px; color: #7e0508; }
+  :root[data-theme="frosted"] .modal .close-row .win-close::before { font-size: 13px; }
+}
+@media (hover: none) {
+  :root[data-theme="frosted"] .card:hover { background: var(--pane); }
+  :root[data-theme="frosted"] .modal .close-row .win-close { color: #7e0508; }
+}
+@media (pointer: coarse) {
+  :root[data-theme="frosted"] .time-presets button { padding: 6px 13px; }
+  :root[data-theme="frosted"] .topbar .icon-btn { width: 38px; height: 30px; }
+  :root[data-theme="frosted"] .chip, :root[data-theme="frosted"] .copy-row button { padding: 5px 13px; }
+}
+
+/* ---- 动效：展开窗口像系统窗口那样从小放大 ---- */
+@keyframes frosted-window-in { from { opacity: 0; transform: scale(0.86); } 70% { opacity: 1; } }
+:root[data-theme="frosted"] .modal { animation-name: frosted-window-in; }
+:root[data-theme="frosted"] .toggle:active .knob { width: 25px; }
+:root[data-theme="frosted"] .toggle.on:active .knob { left: 13.5px; }
+@media (max-width: 640px), (max-height: 480px) { :root[data-theme="frosted"] .modal { animation-name: sheet-in; } }

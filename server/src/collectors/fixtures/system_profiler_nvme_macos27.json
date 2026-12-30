@@ -1,0 +1,95 @@
+{
+  "SPNVMeDataType": [
+    {
+      "_items": [
+        {
+          "_name": "APPLE SSD AP1024Z",
+          "bsd_name": "disk0",
+          "detachable_drive": "no",
+          "device_model": "APPLE SSD AP1024Z",
+          "device_revision": "241.40.4",
+          "device_serial": "REDACTED0001",
+          "partition_map_type": "guid_partition_map_type",
+          "removable_media": "no",
+          "size": "1 TB",
+          "size_in_bytes": 1000555581440,
+          "smart_status": "Verified",
+          "spnvme_trim_support": "Yes",
+          "volumes": [
+            {
+              "_name": "iSCPreboot",
+              "bsd_name": "disk0s1",
+              "iocontent": "Apple_APFS_ISC",
+              "size": "576.7 MB",
+              "size_in_bytes": 576716800
+            },
+            {
+              "_name": "Macintosh HD",
+              "bsd_name": "disk0s2",
+              "iocontent": "Apple_APFS",
+              "size": "994.61 GB",
+              "size_in_bytes": 994610155520
+            },
+            {
+              "_name": "Recovery",
+              "bsd_name": "disk0s3",
+              "iocontent": "Apple_APFS_Recovery",
+              "size": "5.37 GB",
+              "size_in_bytes": 5368664064
+            }
+          ]
+        }
+      ],
+      "_name": "Apple SSD Controller"
+    },
+    {
+      "_items": [
+        {
+          "_name": "Samsung SSD 970 PRO 512GB",
+          "bsd_name": "disk4",
+          "detachable_drive": "no",
+          "device_model": "Samsung SSD 970 PRO 512GB",
+          "device_revision": "1B2QEXP7",
+          "device_serial": "REDACTED0002",
+          "partition_map_type": "guid_partition_map_type",
+          "removable_media": "no",
+          "size": "512.11 GB",
+          "size_in_bytes": 512110190592,
+          "smart_status": "Verified",
+          "spnvme_linkspeed": "8.0 GT/s",
+          "spnvme_linkwidth": "x4",
+          "spnvme_trim_support": "Yes",
+          "volumes": [
+            {
+              "_name": "NO NAME",
+              "bsd_name": "disk4s1",
+              "file_system": "MS-DOS FAT32",
+              "iocontent": "EFI",
+              "size": "104.9 MB",
+              "size_in_bytes": 104857600
+            },
+            {
+              "_name": "disk4s2",
+              "bsd_name": "disk4s2",
+              "iocontent": "Microsoft Reserved",
+              "size": "16.8 MB",
+              "size_in_bytes": 16777216
+            },
+            {
+              "_name": "Scratch",
+              "bsd_name": "disk4s3",
+              "file_system": "ExFAT",
+              "free_space": "252.52 GB",
+              "free_space_in_bytes": 252515188736,
+              "iocontent": "Microsoft Basic Data",
+              "size": "511.99 GB",
+              "size_in_bytes": 511987154944,
+              "writable": "yes"
+            }
+          ]
+        }
+      ],
+      "_name": "Generic SSD Controller"
+    }
+  ]
+}

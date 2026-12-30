@@ -26,6 +26,8 @@ pub struct AppState {
     pub mdns: Mutex<Option<crate::mdns::MdnsHandle>>,
     pub device: crate::types::DeviceInfo,
     pub last_snapshot: Mutex<Snapshot>,
+    /// 配置每保存一次 +1，随快照和配置响应发给页面（见 Snapshot::config_rev）
+    pub config_rev: std::sync::atomic::AtomicU64,
     /// 本次启动带了 --lan：只对本进程生效，不写回 config.json。
     /// 以前 --lan 会持久化 lan_enabled=true，而界面已无关闭开关 → 用过一次就永久暴露。
     pub lan_override: bool,
@@ -83,6 +85,7 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
         mdns: Mutex::new(None),
         device: device.clone(),
         last_snapshot: Mutex::new(Snapshot::default()),
+        config_rev: std::sync::atomic::AtomicU64::new(1),
         lan_override: opts.lan,
         bind_override: opts.bind.is_some(),
     });
@@ -122,7 +125,8 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
                 let snap = Snapshot {
                     ts: iso.clone(),
                     ts_ms: now_ms,
-                    device: st.device.clone(),
+                    // 采集器那份会刷新（根卷可用空间每 60 秒、运行时间每轮）；st.device 是启动时的快照
+                    device: parts.device.clone(),
                     cpu: parts.cpu.clone(),
                     gpu: parts.gpu.clone(),
                     ane: parts.ane.clone(),
@@ -140,6 +144,7 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
                     wifi: parts.wifi.clone(),
                     tcp_established: parts.tcp,
                     history: None,
+                    config_rev: 0, // 请求时填（routes::snapshot）
                 };
                 let frame = Frame::from_snapshot(&snap);
                 st.ring.push(frame.clone());

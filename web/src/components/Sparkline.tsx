@@ -1,7 +1,7 @@
 // 手写 SVG sparkline（DESIGN §6：单序列面积图，线 2px，填充 12%，≤300 点，零依赖）
 // 补17：yDomain 固定纵轴（CPU 卡三模式 0–100%）；multi 多序列线（分类型/逐核心）。
 // hover：crosshair + tooltip（时间 + 数值；多序列逐序列列值）。
-import { useMemo, useRef, useState } from 'react'
+import { useId, useMemo, useRef, useState } from 'react'
 
 export interface SparkPoint { t: number; v: number }
 export interface SparkSeries { points: SparkPoint[]; color: string; label?: string; dash?: number[] }
@@ -30,6 +30,8 @@ const W = 300
 export function Sparkline({ points, color, height = 44, formatValue, formatTime, xDomain, yDomain, yFloor, multi, hideYAxis }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const plotRef = useRef<HTMLDivElement>(null)
+  // 面积填充的渐变（上下两端的不透明度由界面风格的 CSS 变量给；默认风格两端相同 = 平涂）
+  const gradientId = `spark${useId().replace(/[^a-zA-Z0-9]/g, '')}`
   const [hover, setHover] = useState<{ x: number; y: number; t: number } | null>(null)
 
   const series: SparkSeries[] = multi && multi.length ? multi : [{ points, color }]
@@ -162,8 +164,18 @@ export function Sparkline({ points, color, height = 44, formatValue, formatTime,
               )}
               {paths.map((p, i) => (
                 <g key={i}>
-                  {p.filled && <path d={p.area} fill={p.color} opacity={0.12} />}
-                  <path d={p.d} fill="none" stroke={p.color} strokeDasharray={series[i].dash?.join(" ")} strokeWidth={multi ? 1.5 : 2} vectorEffect="non-scaling-stroke" />
+                  {p.filled && (
+                    <>
+                      <defs>
+                        <linearGradient id={`${gradientId}-${i}`} x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0" style={{ stopColor: p.color, stopOpacity: 'var(--spark-fill-top, 0.12)' }} />
+                          <stop offset="1" style={{ stopColor: p.color, stopOpacity: 'var(--spark-fill-bottom, 0.12)' }} />
+                        </linearGradient>
+                      </defs>
+                      <path className="spark-area" d={p.area} fill={`url(#${gradientId}-${i})`} />
+                    </>
+                  )}
+                  <path className="spark-line" d={p.d} fill="none" stroke={p.color} strokeDasharray={series[i].dash?.join(" ")} strokeWidth={multi ? 1.5 : 2} vectorEffect="non-scaling-stroke" />
                 </g>
               ))}
               {hover && (

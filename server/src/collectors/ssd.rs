@@ -99,37 +99,64 @@ impl SsdCollector {
         let Ok(v) = serde_json::from_slice::<serde_json::Value>(&output.stdout) else {
             return Vec::new();
         };
-        let mut out = Vec::new();
-        // SPNVMeDataType -json → { "SPNVMeDataType": [ { ...per device... } ] }
-        let arr = v.get("SPNVMeDataType").and_then(|x| x.as_array());
-        if let Some(devs) = arr {
-            for d in devs {
-                let model = d.get("_name").and_then(|x| x.as_str()).unwrap_or("NVMe").to_string();
-                let serial = d.get("serial-number").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                let fw = d.get("firmware-version").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                let bsd = d.get("bsd-name").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                let smart = d.get("smart-status").and_then(|x| x.as_str()).unwrap_or("");
-                out.push(SsdInfo {
-                    report: Some(std::sync::Arc::new(d.clone())),
-                    bsd: bsd.trim_start_matches("/dev/").to_string(),
-                    model,
-                    serial,
-                    fw,
-                    temp_c: None,
-                    pct_used: None,
-                    available_spare: None,
-                    poh: None,
-                    tb_read: None,
-                    tb_written: None,
-                    media_errors: None,
-                    critical_warning: None,
-                    life_pct: None,
-                    overall: if smart.contains("Verified") || smart.contains("OK") { "PASSED".into() } else { smart.to_string() },
-                });
-            }
-        }
-        out
+        parse_system_profiler_nvme(&v)
     }
+}
+
+/// `system_profiler SPNVMeDataType -json` → 每块 NVMe 盘一条（只有型号 / 序列号 / 固件 / SMART 结论，
+/// 没有数字温度和健康度）。
+///
+/// 实际结构是两层：顶层数组里是**控制器**（"Apple SSD Controller" / "Generic SSD Controller"），
+/// 盘在各控制器的 `_items` 里；键名是下划线写法（`bsd_name` / `device_model` / `device_serial` /
+/// `device_revision` / `smart_status`）。以前把控制器当成盘来读、键名又写成了连字符，结果每一条的
+/// BSD 名都是空串：前端按 BSD 名对不上盘，**没装 smartctl 的机器上所有盘永远显示「无 SMART」**
+/// ——开发机装了 smartctl 走不到这条路，所以一直没发现。
+pub fn parse_system_profiler_nvme(v: &serde_json::Value) -> Vec<SsdInfo> {
+    let text = |d: &serde_json::Value, keys: &[&str]| -> String {
+        keys.iter().find_map(|k| d.get(*k).and_then(|x| x.as_str())).unwrap_or("").to_string()
+    };
+    let mut out = Vec::new();
+    let Some(top) = v.get("SPNVMeDataType").and_then(|x| x.as_array()) else { return out };
+    for entry in top {
+        // 控制器 → 它下面的盘；没有 `_items` 的条目按盘本身处理（容错）
+        let disks: Vec<&serde_json::Value> = match entry.get("_items").and_then(|x| x.as_array()) {
+            Some(items) => items.iter().collect(),
+            None => vec![entry],
+        };
+        for d in disks {
+            let bsd = text(d, &["bsd_name", "bsd-name"]);
+            if bsd.is_empty() {
+                continue; // 对不上盘的条目没有用
+            }
+            let model = Some(text(d, &["device_model", "_name"])).filter(|m| !m.is_empty()).unwrap_or_else(|| "NVMe".into());
+            let smart = text(d, &["smart_status", "smart-status"]);
+            let overall = if smart.contains("Verified") || smart.contains("OK") {
+                "PASSED".to_string()
+            } else if smart.contains("Failing") || smart.contains("Fail") {
+                "FAILED".to_string()
+            } else {
+                smart
+            };
+            out.push(SsdInfo {
+                report: Some(std::sync::Arc::new(d.clone())),
+                bsd: bsd.trim_start_matches("/dev/").to_string(),
+                model,
+                serial: text(d, &["device_serial", "serial-number"]),
+                fw: text(d, &["device_revision", "firmware-version"]),
+                temp_c: None,
+                pct_used: None,
+                available_spare: None,
+                poh: None,
+                tb_read: None,
+                tb_written: None,
+                media_errors: None,
+                critical_warning: None,
+                life_pct: None,
+                overall,
+            });
+        }
+    }
+    out
 }
 
 /// USB/NVMe 桥接兜底类型链：裸探测（`smartctl -j -x diskN`）识别不出设备类型、
@@ -171,24 +198,20 @@ fn physical_disks() -> Option<Vec<String>> {
     if !output.status.success() {
         return None;
     }
-    let text = String::from_utf8_lossy(&output.stdout).into_owned();
-    let mut disks = Vec::new();
-    for line in text.lines() {
-        if !line.contains("physical)") {
-            continue;
-        }
-        // 形如 "/dev/disk0 (internal, physical):" → 取 disk 后纯数字的整盘名
-        if let Some(start) = line.find("/dev/disk") {
-            let rest = &line[start + "/dev/".len()..];
-            let name: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
-            // name 形如 "disk0"（整盘）或 "disk0s1"（分区，排除）
-            if name.starts_with("disk") && name[4..].chars().all(|c| c.is_ascii_digit()) && !name[4..].is_empty() {
-                disks.push(format!("/dev/{}", name));
-            }
-        }
-    }
+    Some(physical_disks_in(&String::from_utf8_lossy(&output.stdout)))
+}
+
+/// `diskutil list` 文本 → 物理整盘的设备路径。标题行形如 "/dev/disk0 (internal, physical):"；
+/// 早期 Apple Silicon 的 diskutil 内置盘只写 "(internal):"，也算（合成盘 / 磁盘映像不算）。
+fn physical_disks_in(text: &str) -> Vec<String> {
+    let mut disks: Vec<String> = text
+        .lines()
+        .filter_map(super::disk::list_header)
+        .filter(|(_, attrs)| super::disk::header_is_physical(attrs))
+        .map(|(name, _)| format!("/dev/{}", name))
+        .collect();
     disks.dedup();
-    Some(disks)
+    disks
 }
 
 /// smartctl -j -x 的 JSON → SsdInfo。NVMe 读 nvme_smart_health_information_log；
@@ -259,8 +282,48 @@ pub fn parse_smartctl(bsd: &str, v: &serde_json::Value) -> Option<SsdInfo> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_smartctl, query_disk_with, Duration, Instant, SsdCollector};
+    use super::{parse_smartctl, parse_system_profiler_nvme, physical_disks_in, query_disk_with, Duration, Instant, SsdCollector};
     use serde_json::json;
+
+    #[test]
+    fn system_profiler_fallback_finds_the_disks_under_their_controllers() {
+        // 本机（macOS 27.2）`system_profiler SPNVMeDataType -json` 的实际输出（序列号、卷名已替换）：
+        // 顶层是控制器，盘在 `_items` 里，键名是下划线写法
+        let v: serde_json::Value = serde_json::from_str(include_str!("fixtures/system_profiler_nvme_macos27.json")).unwrap();
+        let disks = parse_system_profiler_nvme(&v);
+        assert_eq!(disks.len(), 2);
+        let d0 = &disks[0];
+        assert_eq!(d0.bsd, "disk0"); // 前端按这个名字把 SMART 信息对到磁盘卡上；旧代码这里是空串
+        assert_eq!(d0.model, "APPLE SSD AP1024Z"); // 不是控制器名 "Apple SSD Controller"
+        assert_eq!(d0.fw, "241.40.4");
+        assert_eq!(d0.serial, "REDACTED0001");
+        assert_eq!(d0.overall, "PASSED");
+        assert_eq!((d0.temp_c, d0.life_pct), (None, None)); // 这条路给不出数字
+        assert_eq!(disks[1].bsd, "disk4");
+        assert_eq!(disks[1].model, "Samsung SSD 970 PRO 512GB");
+
+        // SMART 结论不是 Verified：Failing → FAILED（前端只认这个词标红）
+        let v = json!({ "SPNVMeDataType": [ { "_name": "Apple SSD Controller", "_items": [
+            { "_name": "APPLE SSD AP0256Q", "bsd_name": "disk0", "device_model": "APPLE SSD AP0256Q", "smart_status": "Failing" }
+        ] } ] });
+        assert_eq!(parse_system_profiler_nvme(&v)[0].overall, "FAILED");
+        // 没有 BSD 名的条目（对不上任何盘）不要；结构完全不认识 → 空
+        let v = json!({ "SPNVMeDataType": [ { "_name": "Apple SSD Controller" } ] });
+        assert!(parse_system_profiler_nvme(&v).is_empty());
+        assert!(parse_system_profiler_nvme(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn physical_disks_from_diskutil_list_headers() {
+        // 256 GB 的 M1 Mac mini + 一块外置盘 + 一个挂着的磁盘映像
+        let text = include_str!("fixtures/diskutil_list_m1_mini.txt");
+        assert_eq!(physical_disks_in(text), vec!["/dev/disk0", "/dev/disk4"]);
+        // macOS 11 / 12 的 Apple Silicon：内置盘标题行没有 "physical"
+        let old = "/dev/disk0 (internal):\n   0: GUID_partition_scheme 251.0 GB disk0\n\
+                   /dev/disk3 (synthesized):\n   0: APFS Container Scheme - +245.1 GB disk3\n\
+                   /dev/disk5 (disk image):\n   0: GUID_partition_scheme +1.2 GB disk5\n";
+        assert_eq!(physical_disks_in(old), vec!["/dev/disk0"]);
+    }
 
     #[test]
     fn nvme_health() {

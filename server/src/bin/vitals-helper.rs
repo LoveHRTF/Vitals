@@ -63,11 +63,17 @@ fn smc_board_pwr(clients: &Clients, slot: &mut Option<Smc>) {
 fn spawn_powermetrics(clients: &Clients) {
     let clients = clients.clone();
     std::thread::spawn(move || {
+        // 有的系统版本 / 机型不认某个采样器，powermetrics 会直接报错退出。
+        // 一启动就退出（没出过一行）时换下一组采样器再试，并把它的报错写进日志。
+        const SAMPLERS: [&str; 2] = ["cpu_power,gpu_power,ane_power", "cpu_power,gpu_power"];
+        let mut which = 0;
         loop {
+            let started = std::time::Instant::now();
+            let mut got_output = false;
             let child = std::process::Command::new("/usr/bin/powermetrics")
-                .args(["--samplers", "cpu_power,gpu_power,ane_power", "-i", "1000", "-n", "999999999"])
+                .args(["--samplers", SAMPLERS[which], "-i", "1000", "-n", "999999999"])
                 .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped())
                 .spawn();
             let mut child = match child {
                 Ok(c) => c,
@@ -76,24 +82,41 @@ fn spawn_powermetrics(clients: &Clients) {
                     continue;
                 }
             };
+            if let Some(stderr) = child.stderr.take() {
+                let samplers = SAMPLERS[which];
+                std::thread::spawn(move || {
+                    for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok).take(20) {
+                        eprintln!("vitals-helper: powermetrics ({samplers}): {line}");
+                    }
+                });
+            }
             let stdout = child.stdout.take().unwrap();
             let reader = std::io::BufReader::new(stdout);
             for line in reader.lines() {
                 match line {
-                    Ok(line) => broadcast(&clients, &format!("{}\n", serde_json::json!({ "pm": line }))),
+                    Ok(line) => {
+                        got_output = true;
+                        broadcast(&clients, &format!("{}\n", serde_json::json!({ "pm": line })))
+                    }
                     Err(_) => break,
                 }
             }
-            let _ = child.wait();
+            let status = child.wait();
+            if !got_output && started.elapsed() < Duration::from_secs(3) {
+                eprintln!("vitals-helper: powermetrics exited at once ({status:?}) with samplers {}; trying the other set", SAMPLERS[which]);
+                which = (which + 1) % SAMPLERS.len();
+            }
             std::thread::sleep(Duration::from_secs(5));
         }
     });
 }
 
 fn main() {
-    // `vitals-helper --probe`：打印 SMC 诊断后退出（不绑 socket，不需要 root）
+    // `vitals-helper --probe`：打印整机诊断后退出（不绑 socket，不需要 root）——机型、HID 温度传感器、
+    // SMC、每块盘的 diskutil / 访达口径可用空间、powermetrics 支持的采样器（sudo 下再加一段实测）。
+    // 随 App 一起分发，别的机器上传感器不全 / 容量不对时让用户跑这一条。
     if std::env::args().any(|a| a == "--probe") {
-        print!("{}", vitalsd::collectors::smc::probe_report());
+        print!("{}", vitalsd::collectors::probe_report());
         return;
     }
     let _ = std::fs::remove_file(SOCK);

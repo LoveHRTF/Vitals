@@ -133,6 +133,7 @@ async fn snapshot(
         return (StatusCode::UNAUTHORIZED, "token required").into_response();
     }
     let mut snap = state.snapshot();
+    snap.config_rev = state.config_rev.load(std::sync::atomic::Ordering::Relaxed);
     // 固定序列 + 当前每块盘的读/写（按盘名；前端在 WS 帧停更时靠这份数据画逐盘图）
     let disk_names: Vec<String> = snap
         .disk
@@ -166,7 +167,9 @@ async fn smart_report(
 }
 
 async fn device(State(state): State<Arc<AppState>>) -> Json<crate::types::DeviceInfo> {
-    Json(state.device.clone())
+    // 最近一次采样里的那份会刷新（可用空间、运行时间）；还没采到第一轮就用启动时的
+    let latest = state.last_snapshot.lock().unwrap().device.clone();
+    Json(if latest.model.is_empty() { state.device.clone() } else { latest })
 }
 
 #[derive(Deserialize)]
@@ -347,8 +350,10 @@ struct ConfigPatch {
     language: Option<crate::config::Language>,
     toolbar_time_controls: Option<bool>,
     tray_readout: Option<bool>,
+    tray_popover: Option<bool>,
     log_retention_days: Option<u32>,
     cpu_display_mode: Option<String>,
+    theme: Option<String>,
 }
 
 /// config 富化响应（get/post 共用）：About 页 "服务与访问" 卡数据（DESIGN §5）
@@ -380,8 +385,11 @@ fn config_response(state: &Arc<AppState>) -> axum::response::Response {
         "language": cfg.language,
         "toolbar_time_controls": cfg.toolbar_time_controls,
         "tray_readout": cfg.tray_readout,
+        "tray_popover": cfg.tray_popover,
+        "rev": state.config_rev.load(std::sync::atomic::Ordering::Relaxed),
         "log_retention_days": cfg.log_retention_days,
         "cpu_display_mode": cfg.cpu_display_mode,
+        "theme": cfg.theme,
     });
     axum::Json(body).into_response()
 }
@@ -444,15 +452,25 @@ async fn post_config(
             cfg.custom_series = cs;
         }
         if let Some(lang) = patch.language { cfg.language = lang; }
+        if let Some(t) = patch.theme {
+            if let Some(theme) = crate::config::canonical_theme(&t) {
+                cfg.theme = theme.to_string();
+            }
+        }
         if let Some(tt) = patch.toolbar_time_controls {
             cfg.toolbar_time_controls = tt;
         }
         if let Some(tr) = patch.tray_readout {
             cfg.tray_readout = tr;
         }
+        if let Some(tp) = patch.tray_popover {
+            cfg.tray_popover = tp;
+        }
         if let Err(e) = cfg.save() {
             return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
         }
+        // 还握着写锁时加版本号：读到新版本号的一定读得到新内容
+        state.config_rev.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     // LaunchAgent 开关（DESIGN §5 开机自启）
     if let Some(on) = patch.autostart {
@@ -645,6 +663,7 @@ async fn power_sudo(
                     let mut cfg = state.config.write().unwrap();
                     cfg.powermetrics_enabled = true;
                     let _ = cfg.save();
+                    state.config_rev.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
                 state.power_wake.notify_one();
             }

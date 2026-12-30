@@ -164,6 +164,24 @@ mod tests {
         assert_eq!(classify("NAND CH0 temp"), "nand");
         assert_eq!(classify("PMU tcal"), "other");
     }
+
+    #[test]
+    fn m1_generation_sensor_names() {
+        // M1 这一代 HID 传感器的名字（Stats values.swift 的 HIDSensorsList；macmon 的 HID 路径也只认
+        // pACC / eACC / GPU MTR 这三种）。CPU 与 GPU 都有名字明确的传感器，所以不需要靠 tdie / tdev 猜。
+        for n in ["pACC MTR Temp Sensor2", "pACC MTR Temp Sensor9", "eACC MTR Temp Sensor0", "eACC MTR Temp Sensor3"] {
+            assert_eq!(classify(n), "cpu", "{n}");
+        }
+        for n in ["GPU MTR Temp Sensor1", "GPU MTR Temp Sensor4"] {
+            assert_eq!(classify(n), "gpu", "{n}");
+        }
+        // 有读数但不归 CPU / GPU：SoC、神经引擎、图像处理器、电源管理芯片
+        for n in ["SOC MTR Temp Sensor0", "ANE MTR Temp Sensor1", "ISP MTR Temp Sensor5", "PMGR SOC Die Temp Sensor0"] {
+            assert_eq!(classify(n), "other", "{n}");
+        }
+        assert_eq!(classify("PMU tdev3"), "tdev");
+        assert_eq!(classify("NAND CH0 temp"), "nand");
+    }
 }
 
 // CFDictionary/CFNumber 构造（cf.rs 未包的可变字典 API）

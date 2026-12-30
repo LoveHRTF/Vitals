@@ -6,6 +6,15 @@
     <meta name="theme-color" content="#0c0d0f" media="(prefers-color-scheme: dark)" />
     <meta name="theme-color" content="#f5f6f7" media="(prefers-color-scheme: light)" />
     <title>Vitals</title>
+    <script>
+      // 首帧前套上次用的界面风格，免得先闪一下默认风格
+      try {
+        var t = localStorage.getItem('vitals.theme')
+        if (t) document.documentElement.dataset.theme = t
+        // 菜单栏面板（?panel=1）的窗口是透明的，圆角由页面自己画
+        if (/[?&]panel\b/.test(location.search)) document.documentElement.classList.add('panel')
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

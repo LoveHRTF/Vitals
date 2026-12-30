@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::tray::TrayIconBuilder;
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
 
 // 托盘图标：template 风格（系统按明暗菜单栏自动着色），44×44 透明底黑色心电 glyph。
@@ -91,6 +91,195 @@ fn show_main(app: &AppHandle) {
     }
 }
 
+/// 外观菜单里的界面风格：(配置值, 英文名, 中文名)。配置值与 vitalsd::config::THEMES 一致。
+/// 名字按设计语言起，不按系统版本。
+const THEMES: [(&str, &str, &str); 6] = [
+    ("classic", "Default", "默认"),
+    ("metal", "Classic Metal", "经典金属"),
+    ("frosted", "Frosted Glass", "毛玻璃"),
+    ("glass", "Liquid Glass", "液态玻璃"),
+    ("web", "Modern Web", "现代 Web"),
+    ("pink", "Cute Pink", "粉色可爱"),
+];
+
+/// 只有浅色的风格：窗口固定成浅色
+const LIGHT_ONLY: [&str; 2] = ["metal", "pink"];
+
+fn language_label(zh: bool) -> &'static str {
+    if zh { "语言" } else { "Language" }
+}
+
+fn appearance_label(zh: bool) -> &'static str {
+    if zh { "外观" } else { "Appearance" }
+}
+
+fn open_label(zh: bool) -> &'static str {
+    if zh { "打开 Vitals" } else { "Open Vitals" }
+}
+
+fn quit_label(zh: bool) -> &'static str {
+    if zh { "退出" } else { "Quit Vitals" }
+}
+
+/// 当前界面风格（系统深浅色切换时要按它重新给标题栏上色）
+static WINDOW_THEME: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// 标题栏是透明的，露出来的是窗口底色：让它和各风格的顶栏接上。
+/// (深色, 浅色)；默认风格不动窗口底色，保持原样。
+fn chrome_color(theme: &str) -> Option<((u8, u8, u8), (u8, u8, u8))> {
+    match theme {
+        "metal" => Some(((0xe4, 0xe4, 0xe4), (0xe4, 0xe4, 0xe4))),
+        "frosted" => Some(((0x26, 0x26, 0x28), (0xec, 0xec, 0xec))),
+        "glass" => Some(((0x17, 0x17, 0x1a), (0xf2, 0xf2, 0xf7))),
+        "web" => Some(((0x09, 0x09, 0x0b), (0xff, 0xff, 0xff))),
+        "pink" => Some(((0xff, 0xe6, 0xef), (0xff, 0xe6, 0xef))),
+        _ => None,
+    }
+}
+
+/// 只有浅色的风格把窗口（标题栏和网页的 prefers-color-scheme）固定成浅色；其余跟随系统。
+fn apply_window_theme(window: &tauri::WebviewWindow, theme: &str) {
+    *WINDOW_THEME.lock().unwrap() = theme.to_string();
+    let forced = if LIGHT_ONLY.contains(&theme) { Some(tauri::Theme::Light) } else { None };
+    let _ = window.set_theme(forced);
+    paint_title_bar(window, theme, forced.or_else(|| window.theme().ok()));
+}
+
+/// 界面风格换了：主窗口重新上色；菜单栏面板没有标题栏，只需要跟着固定浅色 / 跟随系统。
+/// 两个窗口里的页面各发一个事件，让它们马上重新取配置（页面自己也会在一两秒内靠配置版本号跟上）。
+fn apply_theme_everywhere(app: &AppHandle, theme: &str) {
+    if let Some(window) = app.get_webview_window("main") {
+        apply_window_theme(&window, theme);
+        let _ = window.eval("window.dispatchEvent(new Event('vitals-config'))");
+    }
+    if let Some(panel) = app.get_webview_window(PANEL) {
+        let forced = if LIGHT_ONLY.contains(&theme) { Some(tauri::Theme::Light) } else { None };
+        let _ = panel.set_theme(forced);
+        let _ = panel.eval("window.dispatchEvent(new Event('vitals-config'))");
+    }
+}
+
+// ---- 菜单栏面板（config.tray_popover，iStat 式）：点菜单栏图标弹出一个小窗，所有卡片排成一列 ----
+
+const PANEL: &str = "panel";
+/// 面板的大小（逻辑像素）；高度放不下时收到屏幕可用高度以内，里面自己滚动
+const PANEL_W: f64 = 372.0;
+const PANEL_H: f64 = 660.0;
+
+/// 设置里开了面板没有（托盘线程每 2 秒同步一次）
+static PANEL_ON: AtomicBool = AtomicBool::new(false);
+/// 面板上一次因为失焦自动收起的时间。点图标收起面板时，系统先让面板失焦（已经收起），
+/// 再把点击送到图标——不记下来的话这一下又会把它弹出来。
+static PANEL_HIDDEN_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// 面板窗口：无边框、透明（圆角由页面自己画）、浮在最上层、所有桌面可见。页面是同一个前端加 ?panel=1。
+fn ensure_panel(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    if let Some(window) = app.get_webview_window(PANEL) {
+        return Some(window);
+    }
+    let url: tauri::Url = format!("http://127.0.0.1:{}/?panel=1&v={}", server_port(), vitalsd::BUILD_ID).parse().ok()?;
+    let handle = app.clone();
+    let window = tauri::WebviewWindowBuilder::new(app, PANEL, tauri::WebviewUrl::External(url))
+        .title("Vitals")
+        .inner_size(PANEL_W, PANEL_H)
+        .resizable(false)
+        .decorations(false)
+        .transparent(true)
+        .shadow(true)
+        .always_on_top(true)
+        .visible_on_all_workspaces(true)
+        .skip_taskbar(true)
+        .accept_first_mouse(true)
+        .visible(false)
+        // 面板里的“打开 / 退出”：页面导航到 /__panel/<动作>，在这里拦下来执行，页面留在原地
+        .on_navigation(move |url| match url.path().strip_prefix("/__panel/") {
+            Some(action) => {
+                let handle = handle.clone();
+                let action = action.to_string();
+                let _ = handle.clone().run_on_main_thread(move || {
+                    if let Some(panel) = handle.get_webview_window(PANEL) {
+                        let _ = panel.hide();
+                    }
+                    match action.as_str() {
+                        "open" => show_main(&handle),
+                        "quit" => handle.exit(0),
+                        _ => {}
+                    }
+                });
+                false
+            }
+            None => true,
+        })
+        .build()
+        .map_err(|err| eprintln!("Could not create the status panel: {err}"))
+        .ok()?;
+    let theme = vitalsd::Config::load().theme;
+    if LIGHT_ONLY.contains(&theme.as_str()) {
+        let _ = window.set_theme(Some(tauri::Theme::Light));
+    }
+    // 点到别处就收起
+    let panel = window.clone();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::Focused(false) = event {
+            let _ = panel.hide();
+            *PANEL_HIDDEN_AT.lock().unwrap() = Some(std::time::Instant::now());
+        }
+    });
+    Some(window)
+}
+
+/// 面板放在哪：贴在图标正下方、水平居中对齐图标，出了屏幕就往里收。全部是物理像素。
+/// icon = (x, y, 宽, 高)，work = 所在屏幕的可用区域 (x, y, 宽, 高)。返回 (x, y, 宽, 高)。
+fn panel_frame(icon: (f64, f64, f64, f64), work: (f64, f64, f64, f64), scale: f64) -> (f64, f64, f64, f64) {
+    let margin = 8.0 * scale;
+    let width = (PANEL_W * scale).min(work.2 - margin * 2.0);
+    let y = (icon.1 + icon.3).max(work.1) + 4.0 * scale;
+    let height = (PANEL_H * scale).min(work.1 + work.3 - y - margin).max(160.0 * scale);
+    let x = (icon.0 + icon.2 / 2.0 - width / 2.0).clamp(work.0 + margin, (work.0 + work.2 - width - margin).max(work.0 + margin));
+    (x.round(), y.round(), width.round(), height.round())
+}
+
+fn toggle_panel(app: &AppHandle, rect: tauri::Rect) {
+    let Some(window) = ensure_panel(app) else { return };
+    if window.is_visible().unwrap_or(false) {
+        let _ = window.hide();
+        return;
+    }
+    if PANEL_HIDDEN_AT.lock().unwrap().is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(350)) {
+        return;
+    }
+    // 托盘给的是物理像素；万一是逻辑像素，按面板所在屏幕的缩放换算
+    let fallback = window.scale_factor().unwrap_or(2.0);
+    let position = rect.position.to_physical::<f64>(fallback);
+    let size = rect.size.to_physical::<f64>(fallback);
+    let icon = (position.x, position.y, size.width, size.height);
+    let monitor = window
+        .monitor_from_point(icon.0 + icon.2 / 2.0, icon.1 + icon.3 / 2.0)
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten());
+    let (scale, work) = match &monitor {
+        Some(m) => {
+            let area = m.work_area();
+            (m.scale_factor(), (area.position.x as f64, area.position.y as f64, area.size.width as f64, area.size.height as f64))
+        }
+        None => (fallback, (0.0, 0.0, 1440.0 * fallback, 900.0 * fallback)),
+    };
+    let (x, y, width, height) = panel_frame(icon, work, scale);
+    let _ = window.set_size(tauri::PhysicalSize::new(width as u32, height as u32));
+    let _ = window.set_position(tauri::PhysicalPosition::new(x as i32, y as i32));
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
+fn paint_title_bar(window: &tauri::WebviewWindow, theme: &str, appearance: Option<tauri::Theme>) {
+    let color = chrome_color(theme).map(|(dark, light)| {
+        let (r, g, b) = if appearance == Some(tauri::Theme::Dark) { dark } else { light };
+        tauri::window::Color(r, g, b, 255)
+    });
+    let _ = window.set_background_color(color);
+}
+
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
@@ -136,46 +325,89 @@ pub fn run() {
                 let _ = w.navigate(url);
             }
 
-            let zh = vitalsd::Config::load().language == vitalsd::config::Language::Zh;
-            let open_item = MenuItem::with_id(app, "open", if zh { "打开 Vitals" } else { "Open Vitals" }, true, None::<&str>)?;
+            let cfg = vitalsd::Config::load();
+            let zh = cfg.language == vitalsd::config::Language::Zh;
+            let open_item = MenuItem::with_id(app, "open", open_label(zh), true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
-            let quit_item = MenuItem::with_id(app, "quit", if zh { "退出" } else { "Quit Vitals" }, true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", quit_label(zh), true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open_item, &sep, &quit_item])?;
 
             // Keep the native Edit, Window and Help menus and their system shortcuts.
+            // 语言名永远用它自己的文字；菜单标题跟随当前界面语言。
             let english = CheckMenuItem::with_id(app, "lang-en", "English", true, !zh, None::<&str>)?;
             let chinese = CheckMenuItem::with_id(app, "lang-zh", "简体中文", true, zh, None::<&str>)?;
-            let language = Submenu::with_items(app, "Language / 语言", true, &[&english, &chinese])?;
+            let language = Submenu::with_items(app, language_label(zh), true, &[&english, &chinese])?;
+
+            let mut theme_items = Vec::new();
+            for (id, en, cn) in THEMES {
+                let item = CheckMenuItem::with_id(app, format!("theme-{id}"), if zh { cn } else { en }, true, cfg.theme == id, None::<&str>)?;
+                theme_items.push((id, en, cn, item));
+            }
+            let appearance = Submenu::new(app, appearance_label(zh), true)?;
+            for (_, _, _, item) in &theme_items {
+                appearance.append(item)?;
+            }
+
             let main_menu = Menu::default(app.handle())?;
             main_menu.insert(&language, 1)?;
+            main_menu.insert(&appearance, 2)?;
             app.set_menu(main_menu)?;
+            if let Some(window) = app.get_webview_window("main") {
+                apply_window_theme(&window, &cfg.theme);
+                // 系统在深色 / 浅色之间切换时，标题栏底色跟着换
+                let handle = window.clone();
+                window.on_window_event(move |event| {
+                    if let tauri::WindowEvent::ThemeChanged(appearance) = event {
+                        let theme = WINDOW_THEME.lock().unwrap().clone();
+                        paint_title_bar(&handle, &theme, Some(*appearance));
+                    }
+                });
+            }
             app.on_menu_event(move |app, event| {
-                let code = match event.id.as_ref() {
-                    "lang-en" => "en",
-                    "lang-zh" => "zh",
-                    _ => return,
+                let id = event.id.as_ref();
+                let patch = match id {
+                    "lang-en" => serde_json::json!({ "language": "en" }),
+                    "lang-zh" => serde_json::json!({ "language": "zh" }),
+                    _ => match id.strip_prefix("theme-") {
+                        Some(theme) => serde_json::json!({ "theme": theme }),
+                        None => return,
+                    },
                 };
-                let updated = set_config(serde_json::json!({ "language": code }));
-                let zh = match updated {
-                    Ok(cfg) => cfg["language"] == "zh",
+                // 以服务端保存后的结果为准；保存失败时菜单回到磁盘上的实际状态
+                let (zh, theme) = match set_config(patch) {
+                    Ok(cfg) => (cfg["language"] == "zh", cfg["theme"].as_str().unwrap_or("classic").to_string()),
                     Err(err) => {
-                        eprintln!("Could not change language: {err}");
-                        vitalsd::Config::load().language == vitalsd::config::Language::Zh
+                        eprintln!("Could not save the setting: {err}");
+                        let cfg = vitalsd::Config::load();
+                        (cfg.language == vitalsd::config::Language::Zh, cfg.theme)
                     }
                 };
                 let _ = english.set_checked(!zh);
                 let _ = chinese.set_checked(zh);
-                let _ = open_item.set_text(if zh { "打开 Vitals" } else { "Open Vitals" });
-                let _ = quit_item.set_text(if zh { "退出" } else { "Quit Vitals" });
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.eval("window.dispatchEvent(new Event('vitals-language'))");
+                let _ = language.set_text(language_label(zh));
+                let _ = appearance.set_text(appearance_label(zh));
+                for (id, en, cn, item) in &theme_items {
+                    let _ = item.set_checked(theme == *id);
+                    let _ = item.set_text(if zh { *cn } else { *en });
                 }
+                let _ = open_item.set_text(open_label(zh));
+                let _ = quit_item.set_text(quit_label(zh));
+                apply_theme_everywhere(app, &theme);
             });
 
             let tray_icon = tauri::image::Image::from_bytes(TRAY_ICON_PNG)?;
             let tray = TrayIconBuilder::with_id("vitals-tray")
                 .icon_templated(tray_icon)
                 .menu(&menu)
+                // 面板开着：左键弹面板，右键仍是“打开 / 退出”菜单；关着：左右键都是菜单
+                .show_menu_on_left_click(!cfg.tray_popover)
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, rect, .. } = event {
+                        if PANEL_ON.load(Ordering::Relaxed) {
+                            toggle_panel(tray.app_handle(), rect);
+                        }
+                    }
+                })
                 .tooltip("Vitals")
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_main(app),
@@ -188,15 +420,38 @@ pub fn run() {
             // 用户反馈 2026-12-29：默认关（只留图标），设置（About）里开 config.tray_readout。
             {
                 let tray2 = tray.clone(); // TrayIcon: Clone
+                let handle = app.handle().clone();
+                // 启动时就按配置来，不等第一轮轮询
+                PANEL_ON.store(cfg.tray_popover, Ordering::Relaxed);
+                if cfg.tray_popover {
+                    ensure_panel(&handle);
+                }
                 std::thread::spawn(move || {
                     let mut last = String::new();
                     let mut readout_on: Option<bool> = None;
+                    let mut panel_on = PANEL_ON.load(Ordering::Relaxed);
                     loop {
                         std::thread::sleep(std::time::Duration::from_secs(2));
-                        let on = http("GET", "/api/v1/config", None)
+                        let config = http("GET", "/api/v1/config", None)
                             .ok()
-                            .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok())
-                            .and_then(|v| v["tray_readout"].as_bool());
+                            .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok());
+                        // 设置里开 / 关了菜单栏面板：提前把窗口建好（第一次点就有内容），关掉时销毁
+                        if let Some(want) = config.as_ref().and_then(|v| v["tray_popover"].as_bool()) {
+                            if want != panel_on {
+                                panel_on = want;
+                                PANEL_ON.store(want, Ordering::Relaxed);
+                                let _ = tray2.set_show_menu_on_left_click(!want);
+                                let handle2 = handle.clone();
+                                let _ = handle.run_on_main_thread(move || {
+                                    if want {
+                                        ensure_panel(&handle2);
+                                    } else if let Some(panel) = handle2.get_webview_window(PANEL) {
+                                        let _ = panel.destroy();
+                                    }
+                                });
+                            }
+                        }
+                        let on = config.as_ref().and_then(|v| v["tray_readout"].as_bool());
                         if on != readout_on {
                             readout_on = on;
                             if on == Some(false) {
@@ -240,4 +495,34 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // 2x 屏：菜单栏高 48（物理像素），可用区域从 y=50 开始
+    const WORK: (f64, f64, f64, f64) = (0.0, 50.0, 3456.0, 2100.0);
+
+    #[test]
+    fn panel_sits_centred_under_the_icon() {
+        let (x, y, w, h) = panel_frame((1700.0, 0.0, 60.0, 48.0), WORK, 2.0);
+        assert_eq!(w, PANEL_W * 2.0);
+        assert_eq!(x, 1700.0 + 30.0 - w / 2.0);
+        assert_eq!(y, 58.0);
+        assert_eq!(h, PANEL_H * 2.0);
+    }
+
+    #[test]
+    fn panel_stays_on_screen_near_the_right_edge() {
+        let (x, _, w, _) = panel_frame((3400.0, 0.0, 50.0, 48.0), WORK, 2.0);
+        assert_eq!(x + w, 3456.0 - 16.0);
+    }
+
+    #[test]
+    fn panel_shrinks_on_a_short_screen() {
+        let (_, y, _, h) = panel_frame((800.0, 0.0, 50.0, 48.0), (0.0, 50.0, 2560.0, 1000.0), 2.0);
+        assert!(y + h <= 1050.0 - 16.0 + 0.5);
+        assert!(h < PANEL_H * 2.0);
+    }
 }

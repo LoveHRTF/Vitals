@@ -12,7 +12,7 @@ await withUi(async page => {
     if (id === 'mem' || id === 'battery') await modal.locator('.timeline-wrap canvas').waitFor()
   }
   const close = async () => {
-    await modal.locator('.close-row button').click()
+    await modal.locator('.close-row .win-close').click()
     await modal.waitFor({ state: 'detached' })
   }
   const preset = async label => {

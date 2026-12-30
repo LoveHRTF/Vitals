@@ -45,20 +45,30 @@ impl Drop for Smc {
 }
 
 impl Smc {
+    /// 匹配 "AppleSMC" 的服务可能不止一个（macmon 只认名叫 AppleSMCKeysEndpoint 的那个，Stats 取
+    /// 第一个）。这里按枚举顺序试：能读出 `#KEY` 的那条连接才算数；都读不出时退回第一条能 open 的
+    /// （旧行为），让上层照常报 "#KEY unreadable"。
     pub fn open() -> Option<Self> {
         let svcs = io_matching_services("AppleSMC");
         let task = unsafe { mach_task_self() };
-        let mut found = None;
+        let mut usable: Option<Self> = None;
+        let mut first_opened: Option<Self> = None;
         for &svc in &svcs {
-            if found.is_none() {
+            if usable.is_none() {
                 let mut c: IoConnect = 0;
                 if unsafe { IOServiceOpen(svc, task, 0, &mut c) } == 0 && c != 0 {
-                    found = Some(c);
+                    let mut smc = Self { conn: c, info: HashMap::new() };
+                    if smc.key_count() > 0 {
+                        usable = Some(smc);
+                    } else if first_opened.is_none() {
+                        first_opened = Some(smc);
+                    }
+                    // 其余读不出 #KEY 的连接在这里 drop → IOServiceClose
                 }
             }
             unsafe { IOObjectRelease(svc) };
         }
-        found.map(|conn| Self { conn, info: HashMap::new() })
+        usable.or(first_opened)
     }
 
     fn call(&self, req: &[u8; 80]) -> Option<[u8; 80]> {
@@ -192,8 +202,20 @@ fn is_gpu_temp_key(k: &[u8; 4]) -> bool {
 
 // Apple Silicon 风道位置键。Ta00 等同前缀键含义不同，不能按前缀推断。
 // https://github.com/dkorunic/iSMC/blob/master/smc/sensors.go#L102-L105
+// TaFL/TaFR/TaRL/TaRR 是 Mac Studio 这类前后左右四个点的机型；M1 那一代是另一组名字：
+// TaLP / TaRF（左 / 右风道，Stats values.swift 对所有 Apple Silicon 都列了这两个）、
+// TaLW / TaRW（左 / 右风道壁）；基础款 M4 / M5 还有 TaLR（左后）。本机（M5 Max Studio）没有后面这几个键。
 fn is_airflow_key(k: &[u8; 4]) -> bool {
-    matches!(k, b"TaFL" | b"TaFR" | b"TaRL" | b"TaRR")
+    matches!(k, b"TaFL" | b"TaFR" | b"TaRL" | b"TaRR" | b"TaLP" | b"TaRF" | b"TaLW" | b"TaRW" | b"TaLR")
+}
+
+/// CPU 核心温度键：`Tp` / `Te` 前缀、第三个字符是数字。各代具体键名都不同（M1 `Tp09/Tp0T/Tp01…`、
+/// M2 `Tp1h/Tp0f…`、M3 `Te05/Tf04…`、M4 `Te05/Tp01…`、M5 `Tp00/Tp0O…`、M6 `Tp0j/Te07…`，
+/// 见 Stats values.swift），macmon 也是按 `Tp` / `Te` 前缀收。第三个字符限定为数字，
+/// 把 M1 上的 `TpD0…`（供电 IC）排除在外。M3 的 P 核在 `Tf0x/Tf4x`，与 GPU 的 `Tf1x/Tf2x` 同前缀，不收。
+/// **只在 HID 没给出任何 CPU 温度传感器时才用**（见 `SmcCollector::cpu_temps`）。
+fn is_cpu_temp_key(k: &[u8; 4]) -> bool {
+    k[0] == b'T' && (k[1] == b'p' || k[1] == b'e') && k[2].is_ascii_digit()
 }
 
 fn plausible_temp(v: f64) -> bool {
@@ -217,20 +239,33 @@ pub struct SmcCollector {
     pub detail: String,
     pub key_count: usize,
     temp_keys: Vec<[u8; 4]>,
+    /// CPU 核心温度键（HID 没有 CPU 传感器时的后备，平时不读）
+    cpu_temp_keys: Vec<[u8; 4]>,
 }
 
 impl SmcCollector {
     pub fn new() -> Self {
         let Some(mut smc) = Smc::open() else {
-            return Self { smc: None, available: false, detail: "AppleSMC open failed".into(), key_count: 0, temp_keys: Vec::new() };
+            return Self { smc: None, available: false, detail: "AppleSMC open failed".into(), key_count: 0, temp_keys: Vec::new(), cpu_temp_keys: Vec::new() };
         };
         let keys = smc.all_keys();
         if keys.is_empty() {
-            return Self { smc: None, available: false, detail: "AppleSMC opened but #KEY unreadable".into(), key_count: 0, temp_keys: Vec::new() };
+            return Self { smc: None, available: false, detail: "AppleSMC opened but #KEY unreadable".into(), key_count: 0, temp_keys: Vec::new(), cpu_temp_keys: Vec::new() };
         }
         let temp_keys: Vec<[u8; 4]> = keys.iter().filter(|k| is_gpu_temp_key(k) || is_airflow_key(k)).copied().collect();
+        let cpu_temp_keys: Vec<[u8; 4]> = keys.iter().filter(|k| is_cpu_temp_key(k)).copied().collect();
         let detail = format!("{} keys, {} GPU/airflow temp keys", keys.len(), temp_keys.len());
-        Self { smc: Some(smc), available: true, detail, key_count: keys.len(), temp_keys }
+        Self { smc: Some(smc), available: true, detail, key_count: keys.len(), temp_keys, cpu_temp_keys }
+    }
+
+    /// CPU 核心温度（键名, °C），来自 `Tp* / Te*` 键。HID 那条路没有任何 CPU 传感器时才调用——
+    /// 平时不读，不给每秒的采样多加几十次 struct call。
+    pub fn cpu_temps(&mut self) -> Vec<(String, f64)> {
+        let Some(smc) = self.smc.as_mut() else { return Vec::new() };
+        self.cpu_temp_keys
+            .iter()
+            .filter_map(|k| smc.read_f64(k).filter(|v| plausible_temp(*v)).map(|v| (format!("SMC {}", key_str(k)), v)))
+            .collect()
     }
 
     pub fn sample(&mut self) -> SmcSample {
@@ -292,6 +327,10 @@ pub fn probe_report() -> String {
     for k in POWER_KEYS {
         out.push_str(&format!("{} = {:?}\n", key_str(k), smc.read_f64(k)));
     }
+    let cpu_fallback: Vec<String> = keys.iter().filter(|k| is_cpu_temp_key(k)).map(|k| key_str(k)).collect();
+    out.push_str(&format!("CPU temp keys used when HID has no CPU sensor ({}): {}\n", cpu_fallback.len(), cpu_fallback.join(" ")));
+    let airflow: Vec<String> = keys.iter().filter(|k| is_airflow_key(k)).map(|k| key_str(k)).collect();
+    out.push_str(&format!("airflow keys ({}): {}\n", airflow.len(), airflow.join(" ")));
     out.push_str("temperature-like keys (T***):\n");
     for k in keys.iter().filter(|k| k[0] == b'T') {
         if let Some((dtype, bytes, size)) = smc.read(k) {
@@ -369,7 +408,42 @@ mod tests {
     }
 
     #[test]
+    fn airflow_keys_of_other_generations() {
+        // M1 那一代（Stats / iSMC 的 "Apple" 通用表）和基础款 M4 / M5 的风道键
+        for k in [b"TaLP", b"TaRF", b"TaLW", b"TaRW", b"TaLR"] {
+            assert!(is_airflow_key(k), "{}", key_str(k));
+            assert!(!is_gpu_temp_key(k) && !is_cpu_temp_key(k));
+        }
+        // 同前缀但不是风道：雷雳口附近 / 顶部环境 / CPU die 余量
+        for k in [b"TaLT", b"TaRT", b"TaTP", b"Ta0P", b"Ta0p"] {
+            assert!(!is_airflow_key(k), "{}", key_str(k));
+        }
+    }
+
+    #[test]
+    fn cpu_temp_keys_across_generations() {
+        // Stats values.swift 里各代的 CPU 核心键
+        let m1: [&[u8; 4]; 10] = [b"Tp09", b"Tp0T", b"Tp01", b"Tp05", b"Tp0D", b"Tp0H", b"Tp0L", b"Tp0P", b"Tp0X", b"Tp0b"];
+        let m2: [&[u8; 4]; 6] = [b"Tp1h", b"Tp1t", b"Tp1p", b"Tp1l", b"Tp0f", b"Tp0j"];
+        let m3_m4: [&[u8; 4]; 6] = [b"Te05", b"Te0L", b"Te0P", b"Te0S", b"Te09", b"Te0H"];
+        let m5_m6: [&[u8; 4]; 6] = [b"Tp00", b"Tp0O", b"Tp0y", b"Tp0m", b"Te07", b"Te0i"];
+        for k in m1.iter().chain(&m2).chain(&m3_m4).chain(&m5_m6) {
+            assert!(is_cpu_temp_key(k), "{}", key_str(k));
+            assert!(!is_gpu_temp_key(k) && !is_airflow_key(k));
+        }
+        // 不是 CPU 核心：M1 的供电 IC（TpD*）、GPU（Tg*）、M3 的 Tf*（CPU 与 GPU 混在一个前缀里）、
+        // 大写 P 的 TPD*（本机有）、内存 / SSD / 风道
+        for k in [b"TpD0", b"TpDX", b"Tg05", b"Tg0D", b"Tf04", b"Tf14", b"TPD0", b"Tm02", b"Ts0P", b"TaLP", b"PSTR"] {
+            assert!(!is_cpu_temp_key(k), "{}", key_str(k));
+        }
+    }
+
+    #[test]
     fn gpu_key_prefix() {
+        // M1：Tg05 / Tg0D / Tg0L / Tg0T（Stats values.swift 的 m1Gen）
+        for k in [b"Tg05", b"Tg0D", b"Tg0L", b"Tg0T"] {
+            assert!(is_gpu_temp_key(k));
+        }
         assert!(is_gpu_temp_key(b"Tg0G"));
         assert!(!is_gpu_temp_key(b"Tp01"));
         assert!(!is_gpu_temp_key(b"Tf14"));

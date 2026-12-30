@@ -3,6 +3,7 @@ import { tr } from '../i18n'
 // canvas 渲染：{tr('Rows: cores', '行 = 核')} (按服务端 core_types 的顺序与标签），列 = 时间桶。
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
+import { palette } from '../theme'
 import { coreGroups, coreLabel } from '../cores'
 import { useStore } from '../store'
 
@@ -68,19 +69,19 @@ export function Heatmap({ from, to }: { from: number; to: number }) {
     ctx.clearRect(0, 0, cssW, cssH)
     const gridW = cssW - labelW
     const cellW = gridW / COLS
-    const isDark = window.matchMedia('(prefers-color-scheme: dark)').matches
+    const colors = palette()
     ctx.font = '11px -apple-system, sans-serif'
     for (let c = 0; c < nCores; c++) {
       const y = 22 + c * rowH
       // 行标签：E-first 映射（实测 M3 Max: 0-3 = E）
       const label = coreLabel(groups, c)
-      ctx.fillStyle = isDark ? '#9aa0a6' : '#5f6368'
+      ctx.fillStyle = colors.text2
       ctx.fillText(label, 4, y + 12)
       for (let col = 0; col < COLS; col++) {
         const v = data[c][col]
         const x = labelW + col * cellW
         if (v == null || !isFinite(v)) {
-          ctx.fillStyle = isDark ? '#1c1e22' : '#eef0f2'
+          ctx.fillStyle = colors.track
         } else {
           ctx.fillStyle = ramp(Math.min(1, Math.max(0, v)))
         }
@@ -88,7 +89,7 @@ export function Heatmap({ from, to }: { from: number; to: number }) {
       }
     }
     // 时间轴刻度
-    ctx.fillStyle = isDark ? '#9aa0a6' : '#5f6368'
+    ctx.fillStyle = colors.text2
     const ticks = 6
     for (let i = 0; i <= ticks; i++) {
       const t = from + ((to - from) * i) / ticks

@@ -98,6 +98,8 @@ export interface HistoryBlock {
 }
 
 export interface Snapshot {
+  /** 配置版本号：和手里的配置对不上就重新取 */
+  config_rev?: number
   ts: string
   ts_ms: number
   device: DeviceInfo
@@ -154,10 +156,16 @@ export interface ConfigResponse {
   custom_series?: string[]
   toolbar_time_controls?: boolean
   tray_readout?: boolean
+  /** 点菜单栏图标时弹出状态面板 */
+  tray_popover?: boolean
+  /** 配置版本号，每次保存 +1 */
+  rev?: number
   /** 日志最大保留天数（默认 7；更早采样删除） */
   log_retention_days?: number
   /** CPU 卡显示模式（补17）：total / type / core */
   cpu_display_mode?: string
+  /** 界面风格：classic / metal / frosted / glass / web / pink */
+  theme?: string
 }
 
 export interface HistoryResponse {

@@ -9,6 +9,13 @@
   --amber: #d97706;
   --blue: #3b82f6;
   --red: #ef4444;
+  --violet: #8b5cf6;
+  /* 强调色（选中态、开关、拖拽提示）和压在它上面的文字色；各界面风格可以换 */
+  --accent: var(--green);
+  --accent-ink: #06281e;
+  /* 图表：网格线、没有数据的格子 */
+  --grid: #232529;
+  --track: #1c1e22;
   /* 补18：--bg2 此前只被引用没被定义 → 菜单/空槽全透明；补半透明毛玻璃菜单底 */
   --bg2: #1d2025;
   --menu-bg: rgba(29, 32, 37, 0.85);
@@ -26,6 +33,7 @@
     --text2: #5f6368;
     --bg2: #eceef0;
     --menu-bg: rgba(240, 242, 244, 0.85);
+    --track: #eef0f2;
   }
 }
 
@@ -56,7 +64,7 @@ body {
   flex-wrap: wrap;
 }
 .topbar .brand { font-size: 17px; font-weight: 700; letter-spacing: 0.2px; }
-.topbar .brand .dot { color: var(--green); }
+.topbar .brand .dot { color: var(--accent); }
 .time-presets { display: flex; gap: 4px; flex-wrap: wrap; }
 .time-presets button {
   background: transparent; border: 1px solid var(--border); color: var(--text2);
@@ -64,7 +72,7 @@ body {
   font-family: var(--font);
 }
 .time-presets button:hover { color: var(--text); border-color: var(--text2); }
-.time-presets button.active { background: var(--green); border-color: var(--green); color: #06281e; font-weight: 600; }
+.time-presets button.active { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
 
 .custom-range { display: flex; gap: 6px; align-items: center; }
 .custom-range input {
@@ -78,7 +86,7 @@ body {
   display: inline-flex; align-items: center; justify-content: center;
 }
 .icon-btn:hover { color: var(--text); }
-.icon-btn.active { color: var(--green); border-color: var(--green); }
+.icon-btn.active { color: var(--accent); border-color: var(--accent); }
 .spacer { flex: 1; }
 
 /* ---- 主区 ---- */
@@ -106,8 +114,11 @@ body {
 .grid-item.size-tall > .card { height: calc(var(--card-h-big) * 2 + var(--grid-gap)); }
 .grid-item.size-big { grid-column: span 2; }
 /* 补12：被拖卡浮起跟随光标（内联 transform/zIndex 由 JS 控制），原槽位留空 */
-.grid-item.dragging > .card { box-shadow: 0 12px 28px rgba(0,0,0,0.5); cursor: grabbing; }
-.grid-item.drag-over > .card { border-color: var(--green); box-shadow: 0 0 0 1px var(--green); }
+/* 拖拽排序：格子留在原位当“落点”（虚线框），里面的卡片浮起来跟着光标；
+   其他卡片实时让位（Monitor 里的 FLIP），松手后卡片飞进落点。 */
+.grid-item.dragging { position: relative; z-index: 60; border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 9%, transparent); outline: 2px dashed color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: -2px; }
+.grid-item.dragging > .card { scale: 1.035; rotate: 1.2deg; box-shadow: 0 22px 44px rgba(0,0,0,0.45); cursor: grabbing; }
+.grid-item.dropping { position: relative; z-index: 60; }
 @media (max-width: 900px) {
   .grid { grid-template-columns: repeat(2, 1fr); }
   .grid-item.size-big, .grid-item.size-tall { grid-column: span 2; }
@@ -126,7 +137,8 @@ body {
   border-radius: var(--radius);
   padding: 16px 18px 12px;
   cursor: pointer;
-  transition: border-color 0.15s;
+  transition: border-color var(--t) var(--ease), box-shadow var(--t) var(--ease), background-color var(--t) var(--ease),
+    scale var(--t) var(--spring), rotate var(--t) var(--spring), translate var(--t) var(--ease);
   display: flex; flex-direction: column; gap: 6px;
   min-width: 0;
   position: relative; /* 右下角大小调整手柄定位 */
@@ -162,16 +174,16 @@ body {
 /* 补16：缩放占位指导——虚线框=松手落档尺寸，角标=当前档位名 */
 .resize-guide {
   position: fixed; z-index: 70; pointer-events: none; display: none;
-  border: 2px dashed var(--green); border-radius: var(--radius);
+  border: 2px dashed var(--accent); border-radius: var(--radius);
   background: rgba(52, 211, 153, 0.06);
 }
 .resize-tip {
   position: fixed; z-index: 71; pointer-events: none; display: none;
-  background: var(--card); border: 1px solid var(--green); color: var(--green);
+  background: var(--card); border: 1px solid var(--accent); color: var(--accent);
   border-radius: 6px; padding: 2px 8px; font-size: 12px; font-weight: 600;
 }
 .card:hover .card-resize { opacity: 0.7; }
-.card-resize:hover { opacity: 1 !important; border-color: var(--green); }
+.card-resize:hover { opacity: 1 !important; border-color: var(--accent); }
 .card:hover { border-color: var(--text2); }
 .card .card-head { display: flex; align-items: center; gap: 8px; }
 .card .card-icon { width: 18px; height: 18px; flex: none; }
@@ -369,13 +381,13 @@ body {
 .toggle {
   flex: none;
   width: 40px; height: 22px; border-radius: 999px; background: var(--border);
-  position: relative; cursor: pointer; transition: background 0.15s; border: none;
+  position: relative; cursor: pointer; transition: background-color var(--t) var(--ease), box-shadow var(--t) var(--ease); border: none;
 }
-.toggle.on { background: var(--green); }
+.toggle.on { background: var(--accent); }
 .toggle:disabled { opacity: 0.5; cursor: default; }
 .toggle .knob {
   position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%;
-  background: #fff; transition: left 0.15s;
+  background: #fff; transition: left var(--t-slow) var(--spring), width var(--t) var(--ease);
 }
 .toggle.on .knob { left: 20px; }
 .status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
@@ -400,14 +412,14 @@ button { font-family: var(--font); }
   background: var(--card); border: 1px solid var(--border); color: var(--text);
   border-radius: 10px; padding: 8px 18px; cursor: pointer; font-size: 13px;
 }
-.error-screen button:hover { border-color: var(--green); }
+.error-screen button:hover { border-color: var(--accent); }
 
 .link-btn {
   background: none; border: none; padding: 0; cursor: pointer;
   color: var(--blue); font-size: inherit; font-family: inherit;
   text-decoration: underline; text-underline-offset: 2px;
 }
-.link-btn:hover { color: var(--green); }
+.link-btn:hover { color: var(--accent); }
 
 .prompt-overlay {
   position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45);
@@ -423,7 +435,9 @@ button { font-family: var(--font); }
 }
 .prompt-box input:focus { border-color: var(--blue); }
 .prompt-actions { display: flex; justify-content: flex-end; gap: 8px; }
-.icon-btn.primary { background: var(--green); color: #04110c; border: none; font-weight: 600; }
+.icon-btn.primary { background: var(--accent); color: var(--accent-ink); border: none; font-weight: 600; }
+/* 注释输入框的按钮带文字，不能沿用图标按钮的固定宽度 */
+.prompt-actions .icon-btn { width: auto; padding: 0 12px; font-size: 13px; }
 
 
 /* ---- R2：卡片菜单 / 内存分解条 / 常驻逐核热力行 ---- */
@@ -448,7 +462,7 @@ button { font-family: var(--font); }
 }
 .card-menu-pop button:hover:not(:disabled) { background: var(--bg); }
 .card-menu-pop button:disabled { opacity: 0.35; cursor: default; }
-.card-menu-pop button.on { color: var(--green); }
+.card-menu-pop button.on { color: var(--accent); }
 .card-menu-sep { display: block; height: 1px; background: var(--border); margin: 4px 2px; }
 
 .mem-bar {
@@ -467,7 +481,7 @@ button { font-family: var(--font); }
   background: var(--bg); border: 1px solid var(--border); color: var(--text2);
   border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer;
 }
-.chip.on { background: var(--green); border-color: var(--green); color: #04110c; font-weight: 600; }
+.chip.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
 
 /* ---- R2：事件列表 ---- */
 .events-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
@@ -558,3 +572,88 @@ button { font-family: var(--font); }
   /* iOS 在输入框字号 <16px 时聚焦会整页放大 */
   input, .copy-row input, .custom-range input, .prompt-box input { font-size: 16px; }
 }
+
+
+/* ---- 动效 ----
+   每个操作都有反馈：按下缩一下、切换淡入、弹层从来处放大、开关的圆钮带一点回弹。
+   时长和曲线是变量，各界面风格可以换成自己的性格（粉色更弹，现代 Web 更快）。 */
+:root {
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --spring: cubic-bezier(0.3, 1.35, 0.5, 1);
+  --t-fast: 0.12s;
+  --t: 0.2s;
+  --t-slow: 0.3s;
+}
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes fade-out { to { opacity: 0; } }
+@keyframes view-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes card-in { from { opacity: 0; transform: translateY(10px) scale(0.985); } }
+@keyframes modal-in { from { opacity: 0; transform: scale(0.9); } }
+@keyframes modal-out { to { opacity: 0; transform: scale(0.94); } }
+@keyframes sheet-in { from { opacity: 0; transform: translateY(28px); } }
+@keyframes sheet-out { to { opacity: 0; transform: translateY(28px); } }
+@keyframes pop-in { from { opacity: 0; transform: scale(0.92) translateY(-4px); } }
+@keyframes slide-in { from { opacity: 0; transform: translateX(-8px); } }
+
+/* 按钮、分段、标签：颜色渐变，按下缩一下 */
+.time-presets button, .icon-btn, .chip, .copy-row button, .link-btn, .card-menu-pop button, .error-screen button, input {
+  transition: background-color var(--t) var(--ease), color var(--t) var(--ease), border-color var(--t) var(--ease),
+    box-shadow var(--t) var(--ease), transform var(--t-fast) var(--ease), opacity var(--t) var(--ease), filter var(--t) var(--ease);
+}
+.time-presets button:active, .icon-btn:active, .chip:active, .copy-row button:active, .error-screen button:active { transform: scale(0.95); }
+/* 设置图标：悬停转一格，进入设置页后停在转过去的位置 */
+.settings-icon { display: block; transition: transform 0.5s var(--spring); }
+.icon-btn:hover .settings-icon { transform: rotate(45deg); }
+.icon-btn.active .settings-icon { transform: rotate(90deg); }
+
+/* 页面切换（监控 ↔ 设置，换界面风格也会重新进场）和卡片进场 */
+.main > div { animation: view-in var(--t-slow) var(--ease); }
+.grid-item > .card, .about-card { animation: card-in 0.36s var(--ease) backwards; }
+.grid-item:nth-child(2) > .card, .about-card:nth-child(2) { animation-delay: 30ms; }
+.grid-item:nth-child(3) > .card, .about-card:nth-child(3) { animation-delay: 60ms; }
+.grid-item:nth-child(4) > .card, .about-card:nth-child(4) { animation-delay: 90ms; }
+.grid-item:nth-child(5) > .card, .about-card:nth-child(5) { animation-delay: 120ms; }
+.grid-item:nth-child(6) > .card { animation-delay: 150ms; }
+.grid-item:nth-child(7) > .card { animation-delay: 180ms; }
+.grid-item:nth-child(8) > .card { animation-delay: 210ms; }
+.grid-item:nth-child(n + 9) > .card { animation-delay: 240ms; }
+.custom-range { animation: slide-in var(--t) var(--ease); }
+
+/* 弹层：菜单从按钮处弹出，提示淡入，展开视图从被点的卡片放大出来（transform-origin 由 ExpandedView 设） */
+.card-menu-pop { animation: pop-in var(--t-fast) var(--ease); transform-origin: top right; }
+.spark-tooltip { animation: fade-in 0.1s ease-out; }
+.modal-backdrop, .prompt-overlay { animation: fade-in var(--t) ease-out; }
+.modal { animation: modal-in 0.26s var(--ease); }
+.prompt-box { animation: pop-in var(--t) var(--ease); }
+.modal-backdrop.closing { animation: fade-out 0.15s ease-in forwards; }
+.modal-backdrop.closing .modal { animation: modal-out 0.15s ease-in forwards; }
+@media (max-width: 640px), (max-height: 480px) {
+  .modal { animation-name: sheet-in; }
+  .modal-backdrop.closing .modal { animation-name: sheet-out; }
+}
+
+/* 系统设了“减弱动态效果”就全部收掉 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0s !important; transition-duration: 0.01ms !important; }
+}
+
+/* ---- 菜单栏面板（点菜单栏图标弹出的小窗）：所有卡片排成一列，底部是“打开 / 退出” ---- */
+html.panel, html.panel body { background: transparent; }
+.app.panel { border-radius: 12px; overflow: hidden; border: 1px solid var(--border); background-color: var(--bg); }
+.panel-head, .panel-foot {
+  display: flex; align-items: center; gap: 8px; flex: none;
+  padding: 9px 12px; background: var(--chrome, var(--bg));
+}
+.panel-head { border-bottom: 1px solid var(--border); }
+.panel-foot { border-top: 1px solid var(--border); justify-content: flex-end; }
+.panel-head .brand { font-size: 14px; font-weight: 700; }
+.panel-head .brand .dot { color: var(--accent); }
+.panel-head .panel-summary { margin-left: auto; color: var(--text2); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.panel-foot .chip { cursor: pointer; font-family: var(--font); }
+.app.panel .main { padding: 10px 10px 12px !important; }
+.app.panel .grid { grid-template-columns: minmax(0, 1fr); gap: 10px; margin-bottom: 0; }
+.app.panel .grid-item { grid-column: auto !important; grid-row: auto !important; }
+/* 列表里的卡片矮一点：一屏能看到三张多 */
+.app.panel { --card-h-sm: 176px; }
+.app.panel .card { cursor: default; }
+.app.panel .card-menu, .app.panel .card-resize, .app.panel .hint { display: none !important; }

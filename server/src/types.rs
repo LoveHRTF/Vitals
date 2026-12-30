@@ -324,6 +324,10 @@ pub struct Snapshot {
     pub tcp_established: u32,
     /// 5min @1Hz ring buffer 序列，驱动 sparkline
     pub history: Option<HistoryBlock>,
+    /// 配置的版本号（每次保存 +1）。页面每秒拿快照，看到它变了就重新取配置——
+    /// 原生菜单里换的界面风格、语言，局域网里打开的网页不用刷新就能跟上。
+    #[serde(default)]
+    pub config_rev: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]

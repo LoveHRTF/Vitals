@@ -36,6 +36,74 @@ export const IconBattery = ({ size = 18, color = "currentColor" }: P) => (
 export const IconFan = ({ size = 18, color = "currentColor" }: P) => (
   <svg {...base(size, color)}><circle cx="12" cy="12" r="2" /><path d="M12 10c0-4 1.5-6 4-6 1.5 0 2.5 1 2.5 2.5 0 2.5-2.5 3.5-6.5 3.5M14 12c3.4 0 5.6 1 6.4 3.2.5 1.4-.2 2.7-1.5 3.2-2.3.9-4-1.2-5.4-4.9M10.5 13.5c-1.7 3-3.9 4.2-6 3.3-1.3-.6-1.8-2-1.2-3.3 1-2.2 3.6-2.6 7.2-1.5" /></svg>
 )
-export const IconGear = ({ size = 18, color = "currentColor" }: P) => (
-  <svg {...base(size, color)}><circle cx="12" cy="12" r="3" /><path d="M12 2v2.5M12 19.5V22M22 12h-2.5M4.5 12H2M19.07 4.93l-1.77 1.77M6.7 17.3l-1.77 1.77M19.07 19.07l-1.77-1.77M6.7 6.7 4.93 4.93" /></svg>
-)
+
+// ---- 设置图标：每套界面风格用它那一代 macOS 的“设置”的样子 ----
+
+/** 齿轮轮廓：teeth 个齿，齿顶半径 ro、齿根半径 ri；top / root 是齿顶、齿根各占一个齿距的比例 */
+function gear(teeth: number, ro: number, ri: number, top = 0.42, root = 0.3): string {
+  const step = (Math.PI * 2) / teeth
+  const at = (r: number, a: number) => `${(12 + r * Math.sin(a)).toFixed(2)} ${(12 - r * Math.cos(a)).toFixed(2)}`
+  let d = ''
+  for (let i = 0; i < teeth; i++) {
+    const a = i * step
+    const t = (top * step) / 2, r = (root * step) / 2
+    d += `${i ? 'L' : 'M'}${at(ro, a - t)}A${ro} ${ro} 0 0 1 ${at(ro, a + t)}L${at(ri, a + step / 2 - r)}A${ri} ${ri} 0 0 1 ${at(ri, a + step / 2 + r)}`
+  }
+  return d + 'Z'
+}
+const ring = (r: number) => `M${12 - r} 12a${r} ${r} 0 1 0 ${r * 2} 0a${r} ${r} 0 1 0 ${-r * 2} 0Z`
+
+const GEAR_OUTLINE = gear(8, 10, 7.6)
+const GEAR_LION = gear(8, 10.6, 7.9, 0.4, 0.24) + ring(3.5)
+const GEAR_YOSEMITE = gear(12, 10.6, 9, 0.46, 0.3) + ring(6.4)
+const GEAR_SHAPE = gear(8, 10, 7.5, 0.5, 0.16)
+// 一圈圆花瓣，中间挖一颗心
+const FLOWER = (() => {
+  const n = 8, R = 8.2, r = 3.5
+  const at = (i: number) => {
+    const a = (i * Math.PI * 2) / n + Math.PI / n
+    return `${(12 + R * Math.sin(a)).toFixed(2)} ${(12 - R * Math.cos(a)).toFixed(2)}`
+  }
+  let d = `M${at(0)}`
+  for (let i = 1; i <= n; i++) d += `A${r} ${r} 0 0 1 ${at(i % n)}`
+  return d + 'Z'
+})()
+const HEART = 'M12 16.1C7.9 13.2 7.6 10.3 9.2 9.2 10.4 8.4 11.6 9 12 10 12.4 9 13.6 8.4 14.8 9.2 16.4 10.3 16.1 13.2 12 16.1Z'
+// 现代 Web：通用的线性齿轮
+const GEAR_WEB = 'M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z'
+
+/**
+ * - 经典金属（Lion）：实心的八齿齿轮，工具栏“操作”按钮和系统偏好设置图标的那种
+ * - 毛玻璃（Yosemite 之后）：细齿的扁平齿轮圈加轮毂，系统偏好设置图标的简化
+ * - 液态玻璃：SF Symbols 的 gearshape，圆润的线条齿轮
+ * - 现代 Web：线性图标库里的齿轮
+ * - 粉色可爱：花朵形，中间一颗心
+ * - 默认：线条齿轮
+ */
+export function SettingsIcon({ size = 18 }: { size?: number }) {
+  const theme = document.documentElement.dataset.theme
+  const svg = { width: size, height: size, viewBox: '0 0 24 24', className: 'settings-icon' }
+  const line = { fill: 'none', stroke: 'currentColor', strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const }
+  if (theme === 'metal') {
+    return <svg {...svg}><path d={GEAR_LION} fill="currentColor" fillRule="evenodd" /></svg>
+  }
+  if (theme === 'frosted') {
+    return (
+      <svg {...svg}>
+        <path d={GEAR_YOSEMITE} fill="currentColor" fillRule="evenodd" />
+        <circle cx="12" cy="12" r="2.3" fill="currentColor" />
+        <path d="M12 5.8v4M12 14.2v4M5.8 12h4M14.2 12h4" stroke="currentColor" strokeWidth="1.3" />
+      </svg>
+    )
+  }
+  if (theme === 'glass') {
+    return <svg {...svg} {...line} strokeWidth={1.7}><path d={GEAR_SHAPE} /><circle cx="12" cy="12" r="3.1" /></svg>
+  }
+  if (theme === 'web') {
+    return <svg {...svg} {...line} strokeWidth={1.8}><path d={GEAR_WEB} /><circle cx="12" cy="12" r="3" /></svg>
+  }
+  if (theme === 'pink') {
+    return <svg {...svg}><path d={FLOWER + HEART} fill="currentColor" fillRule="evenodd" /></svg>
+  }
+  return <svg {...svg} {...line} strokeWidth={1.7}><path d={GEAR_OUTLINE} /><circle cx="12" cy="12" r="3" /></svg>
+}

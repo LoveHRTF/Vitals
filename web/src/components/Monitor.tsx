@@ -8,6 +8,7 @@ import { tr } from '../i18n'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { fanSeries } from '../fans'
 import { api } from '../api'
+import { IS_PANEL } from '../panel'
 import { currentRange, useStore } from '../store'
 import type { DiskDevIo, Frame } from '../types'
 import { byLevel, coreColor as coreColorOf, coreGroups, coreLabel, coreStyle, pick, type CoreGroup } from '../cores'
@@ -346,6 +347,14 @@ export function Monitor() {
     const value = l != null && r != null ? (l + r) / 2 : l ?? r!
     return [{ label, value }]
   })
+  // 别的机型（Mac mini、MacBook Pro……）的风道传感器不叫这四个名字：详情里按原名列出，
+  // 卡片上合成一个“风道”均值
+  const namedAir = new Set(airGroups.flatMap(g => [g.left, g.right]))
+  const otherAir = airflow.filter(t => !namedAir.has(t.name))
+  if (otherAir.length > 0) {
+    for (const t of otherAir) airDetails.push(`${t.name.replace(/^SMC /, '')} ${t.temp_c.toFixed(1)}°C`)
+    airSummary.push({ label: tr('Air', '风道'), value: otherAir.reduce((sum, t) => sum + t.temp_c, 0) / otherAir.length })
+  }
   const batteryTemp = batt?.temperature_c ?? peak((cur?.temps ?? []).filter(t => t.group === 'battery').map(t => t.temp_c))
   const cpuDetails = [
     load1 != null && `load ${load1.toFixed(1)}`,
@@ -371,7 +380,9 @@ export function Monitor() {
   // card_order 直接存可见 id（含 disk-<bsd> 具体盘）；旧 'disk' token 兼容：被具体盘 id 取代时不再重复展开
   // 乐观序（补12）：drop 后立刻本地换位（FLIP 动画一次到位），config 回包后清除
   const [orderOpt, setOrderOpt] = useState<string[] | null>(null)
-  useEffect(() => { setOrderOpt(null) }, [config?.card_order])
+  // 配置里的卡序真的变了才清（每次重新取配置都会换一个新数组，不能按引用比）；拖动中不清
+  const savedOrder = (config?.card_order ?? []).join('|')
+  useEffect(() => { if (!dragSrc.current) setOrderOpt(null) }, [savedOrder])
   const ordered = useMemo(() => {
     const src = orderOpt ?? (config?.card_order ?? [])
     const cfg = src.filter((id) => DEFAULT_ORDER.includes(id) || id.startsWith('disk-'))
@@ -396,6 +407,7 @@ export function Monitor() {
 
   // 大小档位：config 覆盖 > 内置默认 > 小
   const sizeOf = (id: string) => {
+    if (IS_PANEL) return 0 // 菜单栏面板里一律小卡
     const v = config?.card_sizes?.[id]
     return v != null ? Math.min(2, Math.max(0, Math.floor(v))) : (DEFAULT_SIZES[id] ?? 0)
   }
@@ -426,25 +438,39 @@ export function Monitor() {
   // ——drop 事件根本不触发——改为指针事件自实现：mousedown 起步、移动 >6px 开拖、
   // 全局 mouseup 用 elementFromPoint 找落点卡。Chromium/WKWebView 行为一致。）
   const [dragging, setDragging] = useState<string | null>(null)
-  const [dragOver, setDragOver] = useState<string | null>(null)
   const dragSrc = useRef<string | null>(null)
   const dragPending = useRef<{ id: string; x: number; y: number } | null>(null)
   const lastDragEnd = useRef(0)
-  // 补12 动画：FLIP 换位 + 被拖卡浮起跟随光标
+  // 拖拽动画（2026-12-30 重做）：
+  //   · 格子（.grid-item）留在网格里当落点，里面的卡片（.card）用 transform 浮起来跟着光标；
+  //   · 光标移到别的卡片上就实时换位（乐观序 orderOpt），其余卡片用 FLIP 滑着让位；
+  //   · 松手后卡片从手里的位置飞进落点，而不是先弹回原位再滑过去。
   const itemRefs = useRef(new Map<string, HTMLDivElement>())
   const prevRects = useRef(new Map<string, DOMRect>())
-  const dragFloat = useRef<{ el: HTMLDivElement; startX: number; startY: number } | null>(null)
+  const drag = useRef<{
+    id: string; el: HTMLDivElement; card: HTMLElement
+    grabX: number; grabY: number          // 抓住卡片的哪个位置（相对卡片左上角）
+    x: number; y: number                  // 光标最新位置
+    swapX: number; swapY: number; swapAt: number // 上一次换位时的光标位置和时间，防止来回抖
+    undo: string // 上一次换位之前的顺序：光标没怎么动就别换回去
+    startOrder: string; raf: number
+  } | null>(null)
+  /** 让浮起的卡片待在光标下：落点格子换了位置（换位、滚动）之后都要重算 */
+  const placeFloat = () => {
+    const d = drag.current
+    if (!d) return
+    const slot = d.el.getBoundingClientRect()
+    d.card.style.transform = `translate(${(d.x - d.grabX - slot.left).toFixed(1)}px, ${(d.y - d.grabY - slot.top).toFixed(1)}px)`
+  }
 
-  // FLIP：仅当卡片顺序（visible key）真变化时才做换位动画。
-
-  // 全卡被误判成"位移"上下跳；拖动中浮卡 transform 也被反复覆写 → 乱飞。
   const measureRects = () => {
     const next = new Map<string, DOMRect>()
     itemRefs.current.forEach((el, id) => { if (el) next.set(id, el.getBoundingClientRect()) })
     return next
   }
   const flipKeyRef = useRef<string | null>(null)
-  // 补15：key 加入大小档位签名 → 缩放落档也触发 FLIP（scale 反演 + 换位滑动）
+  // FLIP：卡片顺序或大小档位真的变了才做（每秒的数据刷新不算）。正在拖的那张不参与——
+  // 它的格子直接到新位置，卡片由 placeFloat 留在光标下。
   useLayoutEffect(() => {
     const next = measureRects()
     const key = visible.join('|') + '#' + visible.map((id) => sizeOf(id)).join('')
@@ -452,6 +478,7 @@ export function Monitor() {
     flipKeyRef.current = key
     if (keyChanged) {
       itemRefs.current.forEach((el, id) => {
+        if (id === drag.current?.id) return
         const prev = prevRects.current.get(id)
         const now = next.get(id)
         if (!prev || !now) return
@@ -466,9 +493,12 @@ export function Monitor() {
         el.style.transformOrigin = '0 0'
         el.style.transform = `translate(${dx}px, ${dy}px) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`
         void el.offsetHeight // reflow：先应用反变换
-        el.style.transition = 'transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1)'
+        el.style.transition = 'transform 0.34s cubic-bezier(0.22, 0.9, 0.3, 1)'
         el.style.transform = ''
       })
+      placeFloat()
+      // 动画进行中量到的是半路的位置，记成终点位置：下一次换位从“看到的地方”出发靠的是
+      // 浏览器对 transform 的过渡接续，不靠这里
     }
     prevRects.current = next
   })
@@ -517,6 +547,94 @@ export function Monitor() {
   useEffect(() => {
     // 全局 mousemove：起拖判定不能只靠源卡上的事件——快速拖拽时 mousedown 后
     // 第一个 move 可能直接落在目标卡上（补11）。
+    // 光标移到另一张卡片上：把拖着的卡片挪到它的位置，其余卡片让位。
+    // 让位动画期间卡片会从光标下滑过，所以两次换位之间要隔一小段时间和一小段距离，不然会来回抖。
+    // 元素不算过渡动画时的位置（FLIP 用 transform 把它从旧位置滑过来，原点在左上角）
+    const settledRect = (el: HTMLElement) => {
+      const r = el.getBoundingClientRect()
+      const t = getComputedStyle(el).transform
+      if (!t || t === 'none') return r
+      const m = new DOMMatrixReadOnly(t)
+      return new DOMRect(r.left - m.e, r.top - m.f, r.width / (m.a || 1), r.height / (m.d || 1))
+    }
+    const reorderUnderPointer = () => {
+      const d = drag.current
+      if (!d) return
+      const now = performance.now()
+      const moved = Math.hypot(d.x - d.swapX, d.y - d.swapY)
+      if (now - d.swapAt < 120 || moved < 14) return
+      // 按每张卡“最终落在哪”来判断光标在谁上面，而不是按它滑到一半的位置——
+      // 否则刚让开的卡片滑过光标时会被再次命中，两张卡来回换
+      let under: string | null = null
+      for (const item of Array.from(d.el.parentElement?.children ?? []) as HTMLElement[]) {
+        if (item === d.el) continue
+        const r = settledRect(item)
+        if (d.x >= r.left && d.x <= r.right && d.y >= r.top && d.y <= r.bottom) {
+          under = item.querySelector('[data-card]')?.getAttribute('data-card') ?? null
+          break
+        }
+      }
+      if (!under || under === d.id) return
+      const order = visibleRef.current
+      const to = order.indexOf(under)
+      if (to < 0 || order.indexOf(d.id) < 0) return
+      const next = order.filter((id) => id !== d.id)
+      next.splice(to, 0, d.id)
+      // 大小不一的卡片换位后版面会整体挪动，光标下可能又是另一张卡：没明显移动就不往回换
+      if (next.join('|') === d.undo && moved < 60) return
+      d.undo = order.join('|')
+      d.swapAt = now; d.swapX = d.x; d.swapY = d.y
+      setOrderOptRef.current(next)
+    }
+    // 拖到窗口上下边缘时自动滚动，够得着屏幕外的卡片
+    const autoScroll = () => {
+      const d = drag.current
+      if (!d) return
+      const main = d.el.closest<HTMLElement>('.main')
+      if (main) {
+        const r = main.getBoundingClientRect()
+        const edge = 70
+        const speed = d.y < r.top + edge ? -(r.top + edge - d.y) / 5 : d.y > r.bottom - edge ? (d.y - (r.bottom - edge)) / 5 : 0
+        if (speed) {
+          const before = main.scrollTop
+          main.scrollTop += Math.max(-18, Math.min(18, speed))
+          if (main.scrollTop !== before) placeFloat()
+        }
+      }
+      // 每帧都看一眼：光标停在目标卡片上不动（换位的冷却时间刚好没过）时，也能在冷却结束后换过去
+      reorderUnderPointer()
+      d.raf = requestAnimationFrame(autoScroll)
+    }
+    // 结束拖拽：fly = 卡片飞进落点（正常松手）；否则立刻归位（取消）
+    const endDrag = (fly: boolean) => {
+      const d = drag.current
+      drag.current = null
+      dragSrc.current = null
+      dragPending.current = null
+      if (!d) return null
+      cancelAnimationFrame(d.raf)
+      d.el.style.pointerEvents = ''
+      const { el, card } = d
+      if (fly) {
+        // 落地期间格子要压在别的卡片上面；.dragging 类马上就摘了，这里用内联样式顶一会儿
+        el.style.position = 'relative'
+        el.style.zIndex = '60'
+        card.style.transition = 'transform 0.34s cubic-bezier(0.22, 0.9, 0.3, 1.12), scale 0.24s ease-out, rotate 0.24s ease-out, box-shadow 0.24s ease-out'
+        card.style.transform = ''
+        window.setTimeout(() => {
+          if (drag.current?.el === el) return // 又被拖起来了
+          card.style.transition = ''
+          el.style.position = ''
+          el.style.zIndex = ''
+        }, 380)
+      } else {
+        card.style.transition = ''
+        card.style.transform = ''
+      }
+      setDragging(null)
+      lastDragEnd.current = Date.now()
+      return d
+    }
     const move = (e: MouseEvent) => {
       const rs = resizeState.current
       if (rs) {
@@ -545,25 +663,29 @@ export function Monitor() {
         rs.tip.textContent = [tr('Small', '小'), tr('Large', '大'), tr('Extra large', '特大')][rs.tier]
         return
       }
-      if (dragSrc.current) {
-        // 浮卡跟随光标（transform 不影响布局，原位置留空槽）
-        const f = dragFloat.current
-        if (f) f.el.style.transform = `translate(${e.clientX - f.startX}px, ${e.clientY - f.startY}px) rotate(1.2deg) scale(1.03)`
+      const d = drag.current
+      if (d) {
+        d.x = e.clientX; d.y = e.clientY
+        placeFloat()
+        reorderUnderPointer()
         return
       }
       const p = dragPending.current
       if (!p) return
       if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6) {
-        dragSrc.current = p.id
-        setDragging(p.id)
         const el = itemRefs.current.get(p.id)
-        if (el) {
-          dragFloat.current = { el, startX: e.clientX, startY: e.clientY }
-          el.style.position = 'relative' // relative 保持网格槽位，transform 浮起
-          el.style.zIndex = '60'
-          el.style.transition = 'none'   // 跟手 1:1，不 lag
-          el.style.pointerEvents = 'none' // elementFromPoint 能看穿浮卡找到落点
+        const card = el?.querySelector<HTMLElement>(':scope > .card')
+        if (!el || !card) return
+        const r = el.getBoundingClientRect()
+        dragSrc.current = p.id
+        drag.current = {
+          id: p.id, el, card, grabX: p.x - r.left, grabY: p.y - r.top, x: e.clientX, y: e.clientY,
+          swapX: p.x, swapY: p.y, swapAt: 0, undo: '', startOrder: visibleRef.current.join('|'), raf: 0,
         }
+        el.style.pointerEvents = 'none' // elementFromPoint 能看穿浮起的卡片找到下面那张
+        setDragging(p.id)
+        placeFloat()
+        drag.current.raf = requestAnimationFrame(autoScroll)
       }
     }
     const up = (e: MouseEvent) => {
@@ -588,29 +710,13 @@ export function Monitor() {
         }
         return
       }
-      const src = dragSrc.current
       dragPending.current = null
-      if (!src) return
-      dragSrc.current = null
-      const f = dragFloat.current
-      if (f) {
-        f.el.style.transform = ''
-        f.el.style.position = ''
-        f.el.style.zIndex = ''
-        f.el.style.transition = ''
-        f.el.style.pointerEvents = ''
-        dragFloat.current = null
-      }
-      setDragging(null); setDragOver(null)
-      lastDragEnd.current = Date.now()
-      const el = document.elementFromPoint(e.clientX, e.clientY)
-      const targetId = el?.closest('[data-card]')?.getAttribute('data-card')
-      if (!targetId || targetId === src) return
-      const v = visibleRef.current.filter((x) => x !== src)
-      const at = v.indexOf(targetId)
-      v.splice(at < 0 ? v.length : at, 0, src)
-      setOrderOptRef.current(v) // 乐观换位：FLIP 立刻动，不等服务端回包
-      patchCardsRef.current({ card_order: v })
+      if (!drag.current) return
+      drag.current.x = e.clientX; drag.current.y = e.clientY
+      const d = endDrag(true)
+      // 顺序在拖的过程中已经实时换好了，松手只是保存
+      const order = visibleRef.current
+      if (d && order.join('|') !== d.startOrder) patchCardsRef.current({ card_order: order })
     }
     // 补19：mouseup 可能丢失（窗口外/其他应用释放）→ 内联尺寸/浮卡/占位框卡死，
     // 网格右边放不下卡、要再 resize 一次才恢复。任意新 mousedown 清残留态。
@@ -625,46 +731,33 @@ export function Monitor() {
         rs.tip.remove()
         resizeState.current = null
       }
-      const src = dragSrc.current
-      if (src) {
-        const el = itemRefs.current.get(src)
-        if (!(e.target instanceof Node && el?.contains(e.target))) {
-          if (el) {
-            el.style.transform = ''
-            el.style.position = ''
-            el.style.zIndex = ''
-            el.style.transition = ''
-            el.style.pointerEvents = ''
-          }
-          dragSrc.current = null
-          dragPending.current = null
-          dragFloat.current = null
-          setDragging(null)
-          setDragOver(null)
-        }
+      const d = drag.current
+      if (d && !(e.target instanceof Node && d.el.contains(e.target))) {
+        endDrag(false)
+        setOrderOptRef.current(null) // mouseup 丢了：顺序退回拖之前
       }
     }
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && drag.current) { endDrag(false); setOrderOptRef.current(null) }
+    }
+    window.addEventListener('keydown', key)
     window.addEventListener('mousemove', move)
     window.addEventListener('mouseup', up)
     window.addEventListener('mousedown', down, true)
     return () => {
+      window.removeEventListener('keydown', key)
       window.removeEventListener('mousemove', move)
       window.removeEventListener('mouseup', up)
       window.removeEventListener('mousedown', down, true)
     }
   }, [])
 
-  const dragProps = (id: string) => ({
+  const dragProps = (id: string) => IS_PANEL ? {} : ({
     onMouseDown: (e: React.MouseEvent) => {
       if (e.button !== 0) return
       dragPending.current = { id, x: e.clientX, y: e.clientY }
-      // 起拖前重测旧位置：滚动后 prevRects 可能 stale，drop 飞入会算错起点
+      // 起拖前重测旧位置：滚动后 prevRects 可能过期，让位动画会算错起点
       prevRects.current = measureRects()
-    },
-    onMouseMove: () => {
-      // 起拖/浮卡跟随全归全局 window mousemove（React 根监听先于 window 触发，
-      // 这里若抢跑会漏设 dragFloat → 浮卡无 transform，补12 教训）；本卡只更新落点高亮
-      if (dragSrc.current && dragOver !== id) setDragOver(id)
     },
     // 拖放结束后 400ms 内的 click 吞掉，避免误展开卡片
     onClickCapture: (e: React.MouseEvent) => {
@@ -947,7 +1040,7 @@ export function Monitor() {
             <div
               key={id}
               ref={(el) => { if (el) itemRefs.current.set(id, el); else itemRefs.current.delete(id) }}
-              className={`grid-item ${SIZE_CLASSES[effSize(id)]}${dragOver === id && dragging !== id ? ' drag-over' : ''}${dragging === id ? ' dragging' : ''}`}
+              className={`grid-item ${SIZE_CLASSES[effSize(id)]}${dragging === id ? ' dragging' : ''}`}
               {...dragProps(id)}
             >
               {node}

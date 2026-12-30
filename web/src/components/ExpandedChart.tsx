@@ -2,21 +2,19 @@ import { tr } from '../i18n'
 // 卡片展开视图（DESIGN §6：uPlot 范围图 — 拖拽 zoom/双击缩小/平移、共享 crosshair tooltip、
 // legend min/max/mean、annotations 垂直线/区域、zoom 回写顶栏时间范围、
 // 不同量纲用共享 x 轴的 stacked small multiples，不做双轴）。
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import uPlot from 'uplot'
 import 'uplot/dist/uPlot.min.css'
 import { fanSeries } from '../fans'
 import { api } from '../api'
 import { currentRange, useStore } from '../store'
 import { byLevel, coreGroups, coreStyle } from '../cores'
+import { alpha, palette } from '../theme'
 import type { Annotation, DeviceInfo } from '../types'
 import { Heatmap } from './Heatmap'
 import { SmartDetails } from './SmartDetails'
 import { Timeline } from './Timeline'
 
-const GREEN = '#10b981'
-const AMBER = '#d97706'
-const BLUE = '#3b82f6'
 
 interface SeriesDef {
   name: string       // API series 名
@@ -52,7 +50,10 @@ function fmtThermal(v: number) { return ['nominal', 'fair', 'serious', 'critical
 function fmtMhz(v: number) { return `${(v / 1000).toFixed(2)} GHz` }
 function fmtLoad(v: number) { return v.toFixed(2) }
 
-const chartDefinitions = (): Record<string, ChartBlock[]> => ({
+const chartDefinitions = (): Record<string, ChartBlock[]> => {
+  // 序列色跟随界面风格（换风格时整棵树重新挂载，这里会重算）
+  const { green: GREEN, amber: AMBER, blue: BLUE, violet: VIOLET } = palette()
+  return {
   cpu: [
     { title: tr('Utilization', '利用率'), series: [{ name: 'cpu.util', label: 'CPU', color: GREEN, unit: '%', fmt: fmtPct }], height: 180 },
     { title: tr('Temperature / package power', '温度 / package 功耗'), series: [
@@ -84,7 +85,7 @@ const chartDefinitions = (): Record<string, ChartBlock[]> => ({
       { name: 'mem.app_gb', label: 'App', color: GREEN, unit: 'GB', fmt: fmtGb },
       { name: 'mem.wired_gb', label: 'Wired', color: BLUE, unit: 'GB', fmt: fmtGb },
       { name: 'mem.compressed_gb', label: tr('Compressed', '压缩'), color: AMBER, unit: 'GB', fmt: fmtGb },
-      { name: 'mem.cache_gb', label: tr('Cache', '缓存'), color: '#8b5cf6', unit: 'GB', fmt: fmtGb },
+      { name: 'mem.cache_gb', label: tr('Cache', '缓存'), color: VIOLET, unit: 'GB', fmt: fmtGb },
     ], height: 180 },
     { title: tr('Paging rate (pages/s)', '换页速率（页/秒）'), series: [
       { name: 'mem.pagein_ps', label: 'page-in', color: BLUE, unit: '/s', fmt: (v) => v.toFixed(0) },
@@ -157,7 +158,8 @@ const chartDefinitions = (): Record<string, ChartBlock[]> => ({
       { name: 'ssd.temp_c', label: tr('Temperature', '温度'), color: AMBER, unit: '°C', fmt: fmtC },
     ], height: 160 },
   ],
-})
+  }
+}
 
 /// CPU 展开图：集群利用率 / 频率两张图的序列标签按机器实际核心类型（P/E、S/P…）。
 /// 序列名是历史遗留：p_* = perflevel0（性能最高），e_* = perflevel1，l2_* = perflevel2（只有三级机型有）。
@@ -202,16 +204,16 @@ function makePlugins(annotations: Annotation[], from: number, to: number, onZoom
             if (a.region_from != null && a.region_to != null) {
               const x1 = u.valToPos(a.region_from, 'x', true)
               const x2 = u.valToPos(a.region_to, 'x', true)
-              ctx.fillStyle = 'rgba(59,130,246,0.10)'
+              ctx.fillStyle = alpha(palette().blue, 0.1)
               ctx.fillRect(x1, bbox.top, x2 - x1, bbox.height)
-              ctx.strokeStyle = 'rgba(59,130,246,0.5)'
+              ctx.strokeStyle = alpha(palette().blue, 0.5)
               ctx.setLineDash([3, 3])
               ctx.beginPath(); ctx.moveTo(x1, bbox.top); ctx.lineTo(x1, bbox.top + bbox.height); ctx.stroke()
               ctx.beginPath(); ctx.moveTo(x2, bbox.top); ctx.lineTo(x2, bbox.top + bbox.height); ctx.stroke()
               ctx.setLineDash([])
             } else if (a.ts >= from && a.ts <= to) {
               const px = u.valToPos(a.ts, 'x', true)
-              ctx.strokeStyle = BLUE
+              ctx.strokeStyle = palette().blue
               ctx.lineWidth = 1
               ctx.setLineDash([4, 3])
               ctx.beginPath()
@@ -220,7 +222,7 @@ function makePlugins(annotations: Annotation[], from: number, to: number, onZoom
               ctx.stroke()
               ctx.setLineDash([])
               // 顶部小圆点
-              ctx.fillStyle = BLUE
+              ctx.fillStyle = palette().blue
               ctx.beginPath()
               ctx.arc(px, bbox.top + 4, 3, 0, Math.PI * 2)
               ctx.fill()
@@ -324,7 +326,7 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
         cursor: {
           sync: { key: 'vitals-expand' },
           drag: { x: true, y: false, setScale: true },
-          points: { size: 5, fill: (self, seriesIdx) => plotSeries[seriesIdx - 1]?.color ?? GREEN },
+          points: { size: 5, fill: (self, seriesIdx) => plotSeries[seriesIdx - 1]?.color ?? palette().green },
         },
         scales: {
           // x 轴固定到选中窗口 [from, to]：数据不足时缺失部分留空，而非把现有数据拉伸满宽
@@ -339,7 +341,7 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
         },
         axes: [
           {
-            stroke: '#9aa0a6', grid: { stroke: '#232529', width: 1 },
+            stroke: palette().text2, grid: { stroke: palette().grid, width: 1 }, ticks: { stroke: palette().grid, width: 1 },
             // 刻度最小间距按标签宽度给，否则窄屏上相邻时间标签叠在一起
             space: multiDay ? 84 : narrow ? 50 : 90,
             values: (u2, values) => values.map((v) => {
@@ -353,7 +355,7 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
             }),
           },
           {
-            stroke: '#9aa0a6', grid: { stroke: '#232529', width: 1 },
+            stroke: palette().text2, grid: { stroke: palette().grid, width: 1 }, ticks: { stroke: palette().grid, width: 1 },
             ...(block.percentAxis ? { splits: [0, 20, 40, 60, 80, 100] } : {}),
             // uPlot 对退化/空数据会传 null tick，必须显式挡
             values: (u2, values) => values.map((v) => (v == null || isNaN(v) ? '' : block.percentAxis ? `${v}%` : (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1)))),
@@ -366,7 +368,7 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
             stroke: ps.color,
             width: ps.base ? 1.5 : 2,
             dash: ps.dash,
-            fill: ps.base ? undefined : ps.color + '1f',
+            fill: ps.base ? undefined : alpha(ps.color, 0.12),
             spanGaps: true,
             points: { show: false },
             value: (u3: uPlot, v: number) => (v == null || isNaN(v) ? '—' : ps.fmt(v)),
@@ -478,6 +480,23 @@ export function ExpandedView() {
   const [prompt, setPrompt] = useState<{ a: number; b: number | null; text: string } | null>(null)
   // 时间位移对比（R2.2 追加 D）
   const [compare, setCompare] = useState(false)
+  // 关闭：先播退场动画，再真正卸载
+  const [closing, setClosing] = useState(false)
+  const modalRef = useRef<HTMLDivElement>(null)
+  const close = () => {
+    if (closing) return
+    setClosing(true)
+    window.setTimeout(() => { setClosing(false); setExpanded(null) }, 150)
+  }
+  // 打开：从被点的那张卡片的位置放大出来
+  useLayoutEffect(() => {
+    const modal = modalRef.current
+    if (!expanded || !modal) return
+    const card = document.querySelector(`.card[data-card="${CSS.escape(expanded)}"]`)
+    if (!card) return
+    const c = card.getBoundingClientRect(), m = modal.getBoundingClientRect()
+    modal.style.transformOrigin = `${c.left + c.width / 2 - m.left}px ${c.top + c.height / 2 - m.top}px`
+  }, [expanded])
   const { from, to } = useMemo(() => currentRange(timeMode), [timeMode, expanded])
 
   // annotations 拉取（hooks 必须在任何 early return 之前——React #310）
@@ -503,8 +522,8 @@ export function ExpandedView() {
   const diskBlocks = useMemo<ChartBlock[]>(() => diskMatch ? [{
     title: `${diskMatch} IO`,
     series: [
-      { name: `disk.${diskMatch}.read_mbs`, label: tr('Read', '读'), color: BLUE, unit: 'MB/s', fmt: fmtMbs },
-      { name: `disk.${diskMatch}.write_mbs`, label: tr('Write', '写'), color: GREEN, unit: 'MB/s', fmt: fmtMbs },
+      { name: `disk.${diskMatch}.read_mbs`, label: tr('Read', '读'), color: palette().blue, unit: 'MB/s', fmt: fmtMbs },
+      { name: `disk.${diskMatch}.write_mbs`, label: tr('Write', '写'), color: palette().green, unit: 'MB/s', fmt: fmtMbs },
     ],
     height: 200,
     zeroBase: true,
@@ -549,10 +568,10 @@ export function ExpandedView() {
 
 
   return (
-    <div className="modal-backdrop" onClick={() => setExpanded(null)}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+    <div className={`modal-backdrop${closing ? ' closing' : ''}`} onClick={close}>
+      <div ref={modalRef} className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="close-row">
-          <button className="icon-btn" onClick={() => setExpanded(null)}>✕</button>
+          <button className="icon-btn win-close" title={tr('Close', '关闭')} onClick={close}>✕</button>
         </div>
         <h2>{diskTitle ?? cardTitles()[expanded] ?? expanded}</h2>
         <div className="modal-sub">

@@ -38,7 +38,11 @@ export const useStore = create<VitalsStore>((set) => ({
   setTimeMode: (timeMode) => set({ timeMode }),
   pushFrame: (frame) => set({ frame }),
   setSnapshot: (snapshot) => set({ snapshot }),
-  setConfig: (config) => set({ config }),
+  // 回包可能乱序（连点两次菜单、轮询和事件各取一次）：版本号比手里旧的丢掉，
+  // 否则界面会被旧配置改回去——菜单里勾的是新风格，页面却还是旧的
+  setConfig: (config) => set((state) => (
+    config && state.config && (config.rev ?? 0) < (state.config.rev ?? 0) ? state : { config }
+  )),
   setAnnotations: (annotations) => set({ annotations }),
   setExpanded: (expanded) => set({ expanded }),
   setWsConnected: (wsConnected) => set({ wsConnected }),

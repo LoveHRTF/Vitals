@@ -137,13 +137,9 @@ fn main() -> anyhow::Result<()> {
                 None if batt.absent() => println!("  no power sources (desktop)"),
                 None => println!("  !! IOPSCopyPowerSourcesInfo failed"),
             }
-            println!("\n=== HID temperature sensors ===");
-            let mut tc = vitalsd::collectors::TempCollector::new();
-            for t in tc.sample() {
-                println!("  [{}] {} = {:.1}", t.group, t.name, t.temp_c);
-            }
-            println!("\n=== SMC ===");
-            print!("{}", vitalsd::collectors::smc::probe_report());
+            // 机型、HID 温度传感器、SMC、每块盘的 diskutil / 访达口径可用空间、powermetrics 支持的采样器
+            println!();
+            print!("{}", vitalsd::collectors::probe_report());
             Ok(())
         }
         "probe-hid" => {

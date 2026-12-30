@@ -23,7 +23,8 @@ pub fn device_info() -> DeviceInfo {
     let (p, e) = (by_level(0), by_level(1));
     let ram = sysctl_u64("hw.memsize").unwrap_or(0);
     let os_ver = sysctl_str("kern.osproductversion").unwrap_or_else(|| "?".into());
-    let uptime_s = boottime().map(|bt| (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() - bt).max(0)).unwrap_or(0);
+    let storage = root_storage();
+    let uptime_s = uptime_s().unwrap_or(0);
 
     DeviceInfo {
         model,
@@ -37,8 +38,8 @@ pub fn device_info() -> DeviceInfo {
         serial: platform_serial().unwrap_or_default(),
         computer_name: computer_name().unwrap_or_default(),
         os_build: os_build().unwrap_or_default(),
-        storage_total_gb: storage_total(),
-        storage_free_gb: storage_free(),
+        storage_total_gb: storage.map_or(0.0, |(t, _)| t),
+        storage_free_gb: storage.map_or(0.0, |(_, f)| f),
         display_w: unsafe { CGDisplayPixelsWide(CGMainDisplayID()) as u32 },
         display_h: unsafe { CGDisplayPixelsHigh(CGMainDisplayID()) as u32 },
         refresh_hz: display_refresh(),
@@ -199,24 +200,55 @@ fn run_capture(args: &[&str]) -> Option<String> {
     }
 }
 
-/// 根卷容量/可用（statfs）
-fn statfs_root() -> Option<(f64, f64)> {
+/// 根卷容量/可用（statfs），字节
+fn statfs_root() -> Option<(u64, u64)> {
     unsafe {
         let mut buf: libc::statfs = std::mem::zeroed();
         let path = std::ffi::CString::new("/").ok()?;
         if libc::statfs(path.as_ptr(), &mut buf) != 0 {
             return None;
         }
-        let bs = buf.f_bsize as f64;
-        let total = buf.f_blocks as f64 * bs;
-        let free = buf.f_bavail as f64 * bs;
-        Some((total / 1e9, free / 1e9))
+        let bs = buf.f_bsize as u64;
+        Some((buf.f_blocks as u64 * bs, buf.f_bavail as u64 * bs))
     }
 }
 
-fn storage_total() -> f64 {
-    statfs_root().map(|(t, _)| t).unwrap_or(0.0)
+/// 可用空间取访达口径：statfs 的 f_bavail 不含可清除空间（本地快照、缓存……），
+/// 访达 / 「关于本机」显示的是含可清除空间的数。只信「比 statfs 大、又不超过总容量」的值。
+fn pick_free(total: u64, statfs_free: u64, important: Option<u64>) -> u64 {
+    match important {
+        Some(v) if v > statfs_free && v <= total => v,
+        _ => statfs_free,
+    }
 }
-fn storage_free() -> f64 {
-    statfs_root().map(|(_, f)| f).unwrap_or(0.0)
+
+/// 根卷 (总容量 GB, 可用 GB)。会做一次可能较慢的系统查询，别在 1Hz tick 里调——
+/// 启动时调一次，之后由磁盘元数据扫描线程每 60s 调一次（`DiskCollector::root_storage`）。
+pub(super) fn root_storage() -> Option<(f64, f64)> {
+    let (total, free) = statfs_root()?;
+    let important = super::disk::important_available("/", std::time::Duration::from_secs(5));
+    Some((total as f64 / 1e9, pick_free(total, free, important) as f64 / 1e9))
+}
+
+/// 开机至今的秒数（kern.boottime）
+pub(super) fn uptime_s() -> Option<u64> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    boottime().map(|bt| now.saturating_sub(bt))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pick_free;
+
+    #[test]
+    fn root_free_space_prefers_finder_figure_when_plausible() {
+        // 256 GB 机型的容器 245.1 GB；statfs 说剩 18.2 GB，访达口径（含可清除）41.9 GB
+        let total = 245_107_195_904;
+        assert_eq!(pick_free(total, 18_200_000_000, Some(41_900_000_000)), 41_900_000_000);
+        // 查不到 / 返回 0 / 比 statfs 还小 / 比整个容器还大：都用 statfs 的数
+        assert_eq!(pick_free(total, 18_200_000_000, None), 18_200_000_000);
+        assert_eq!(pick_free(total, 18_200_000_000, Some(0)), 18_200_000_000);
+        assert_eq!(pick_free(total, 18_200_000_000, Some(17_000_000_000)), 18_200_000_000);
+        assert_eq!(pick_free(total, 18_200_000_000, Some(300_000_000_000)), 18_200_000_000);
+    }
 }

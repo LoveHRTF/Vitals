@@ -1,8 +1,8 @@
 import { tr } from '../i18n'
-import { useState } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { currentRange, useStore } from '../store'
 import { PRESETS } from '../types'
-import { IconGear } from './icons'
+import { SettingsIcon } from './icons'
 
 function toLocalInput(ts: number): string {
   const d = new Date(ts * 1000)
@@ -12,12 +12,27 @@ function toLocalInput(ts: number): string {
 
 export function TopBar() {
   const { view, setView, timeMode, setTimeMode, config } = useStore()
-  const [showCustom, setShowCustom] = useState(false)
   const showTime = view === 'monitor' && (config?.toolbar_time_controls ?? false)
 
+  // 顶栏浮在内容上方的风格（毛玻璃、液态玻璃）要按顶栏实际高度给内容留位置
+  const barRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const bar = barRef.current
+    if (!bar) return
+    const publish = () => document.documentElement.style.setProperty('--topbar-h', `${bar.offsetHeight}px`)
+    publish()
+    const observer = new ResizeObserver(publish)
+    observer.observe(bar)
+    return () => observer.disconnect()
+  }, [])
+
   const range = currentRange(timeMode)
+  // “自定义”选中 = 时间范围是自定义的：按钮高亮、输入框出现并拿到焦点，三者是同一个状态
+  const custom = timeMode.kind === 'custom'
+  const fromRef = useRef<HTMLInputElement>(null)
+  useEffect(() => { if (custom && showTime) fromRef.current?.focus({ preventScroll: true }) }, [custom, showTime])
   return (
-    <div className="topbar">
+    <div className="topbar" ref={barRef}>
       <span className="brand">Vitals<span className="dot">.</span></span>
 
       {showTime && (<>
@@ -26,23 +41,26 @@ export function TopBar() {
           <button
             key={p.seconds}
             className={timeMode.kind === 'preset' && timeMode.seconds === p.seconds ? 'active' : ''}
-            onClick={() => { setShowCustom(false); setTimeMode({ kind: 'preset', ...p }) }}
+            onClick={() => setTimeMode({ kind: 'preset', ...p })}
           >
             {p.label}
           </button>
         ))}
         <button
-          className={timeMode.kind === 'custom' ? 'active' : ''}
-          onClick={() => setShowCustom((v) => !v)}
+          className={custom ? 'active' : ''}
+          aria-pressed={custom}
+          onClick={() => { if (custom) fromRef.current?.focus(); else setTimeMode({ kind: 'custom', from: range.from, to: range.to }) }}
         >
           {tr('Custom', '自定义')}
         </button>
       </div>
 
-      {showCustom && (
+      {custom && (
         <span className="custom-range">
           <input
+            ref={fromRef}
             type="datetime-local"
+            aria-label={tr('From', '开始时间')}
             value={toLocalInput(range.from)}
             onChange={(e) => {
               const from = Math.floor(new Date(e.target.value).getTime() / 1000)
@@ -53,6 +71,7 @@ export function TopBar() {
           <span style={{ color: 'var(--text2)' }}>→</span>
           <input
             type="datetime-local"
+            aria-label={tr('To', '结束时间')}
             value={toLocalInput(range.to)}
             onChange={(e) => {
               const to = Math.floor(new Date(e.target.value).getTime() / 1000)
@@ -67,7 +86,7 @@ export function TopBar() {
       <span className="spacer" />
 
       <button className={`icon-btn ${view === 'about' ? 'active' : ''}`} title={tr('About', '关于')} onClick={() => setView(view === 'about' ? 'monitor' : 'about')}>
-        <IconGear />
+        <SettingsIcon />
       </button>
     </div>
   )

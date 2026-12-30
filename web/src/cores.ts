@@ -1,3 +1,4 @@
+import { hueSat, palette, storedTheme } from './theme'
 import { tr } from './i18n'
 // 核心类型分组：由服务端 device.core_types（按 CPU 序号顺序的连续段）驱动。
 // 不假设有几种核心、也不假设它们怎么排：
@@ -27,16 +28,20 @@ export function pick<T>(g: CoreGroup, arr: readonly T[]): T[] {
   return g.indices.filter((i) => i < arr.length).map((i) => arr[i])
 }
 
-const STYLES: Record<string, { color: string; hue: number; sat: number }> = {
-  P: { color: '#10b981', hue: 158, sat: 55 },
-  E: { color: '#3b82f6', hue: 217, sat: 72 },
-  S: { color: '#d97706', hue: 32, sat: 80 },
+// 核心类型 → 界面风格里的哪个序列色
+const TONES: Record<string, 'green' | 'blue' | 'amber'> = { P: 'green', E: 'blue', S: 'amber' }
+// 默认风格下逐核心曲线的色相 / 饱和度是手调的，其余风格从序列色算
+const CLASSIC: Record<string, { hue: number; sat: number }> = {
+  green: { hue: 158, sat: 55 }, blue: { hue: 217, sat: 72 }, amber: { hue: 32, sat: 80 }, violet: { hue: 262, sat: 60 },
 }
-// 同一台机器上标签撞了（服务端会给后一个加级号，如 "P1"）→ 按首字母取色
-const OTHER = { color: '#8b5cf6', hue: 262, sat: 60 }
 
-export function coreStyle(label: string) {
-  return STYLES[label] ?? STYLES[label[0]] ?? OTHER
+// 同一台机器上标签撞了（服务端会给后一个加级号，如 "P1"）→ 按首字母取色；都不认识的用紫色
+export function coreStyle(label: string): { color: string; hue: number; sat: number } {
+  const tone = TONES[label] ?? TONES[label[0]] ?? 'violet'
+  const color = palette()[tone]
+  if (storedTheme() === 'classic') return { color, ...CLASSIC[tone] }
+  const { hue, sat } = hueSat(color)
+  return { color, hue, sat: Math.min(sat, 80) }
 }
 
 /** 每种核心一组，按首次出现的 CPU 序号排；coreN = per_core 实际长度（0 = 还没数据，按声明的数量） */
@@ -92,7 +97,7 @@ export function coreLabel(groups: CoreGroup[], i: number): string {
 /** 同类型内按核序号递减亮度以区分 */
 export function coreColor(groups: CoreGroup[], i: number): string {
   const g = groupOf(groups, i)
-  if (!g) return OTHER.color
+  if (!g) return palette().violet
   const st = coreStyle(g.label)
   const n = Math.max(1, g.count - 1)
   const l = 68 - (g.indices.indexOf(i) / n) * 33
