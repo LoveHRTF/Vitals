@@ -1,0 +1,528 @@
+/* 拟物：iOS 5 那一代（2011）。
+   照着那个年代做的（浅色）：
+   - 顶栏是带高光的蓝灰色导航栏，白色粗体标题、向上的暗影；栏里的按钮和分段控件是压在栏上的“凹槽”按钮。
+   - 内容区是分组表格：蓝灰竖条纹底，上面一个个白色圆角单元格，灰色细边，底下一道白色刻线。
+   - 卡片的标题条是通讯录列表里那种蓝灰渐变的分节条（白字、向下的暗影）。
+   - 开关是带 ON / OFF 字样的滑动开关；按钮是白色的圆角矩形按钮；默认动作是蓝色的“完成”按钮。
+   - 提示和菜单是黑色半透明的气泡（复制 / 粘贴菜单那种）；输入注释的框是深蓝色的警告框。
+   - 展开视图是从下面滑上来的模态页：自己的导航栏 + 右上角的“完成”（只有这一个按钮）。
+   - 字体：Helvetica Neue 粗体数字，带浮雕；中文是黑体-简（STHeiti）。
+   自己设计的（深色）：iOS 5 没有深色模式。这里用同一套造型，换成那个年代的“黑色半透明”栏样式
+   （UIBarStyleBlack）+ 通知中心 / 文件夹里的深色亚麻布——颜色全部走下面的变量，深色只改变量。 */
+
+:root[data-theme="skeuo"] {
+  color-scheme: light;
+  --bg: #c5ccd4;
+  --chrome: #b4bfce;
+  --card: #ffffff;
+  --border: #a9abae;
+  --text: #000000;
+  --text2: #5a6270;
+  --bg2: #e3e6ea;
+  --menu-bg: rgba(16, 20, 28, 0.88);
+
+  --green: #2e9e3c;
+  --amber: #e8890c;
+  --blue: #2f6fdc;
+  --red: #d9342b;
+  --violet: #8a56c9;
+  --accent: #2f6fdc;
+  --accent-ink: #ffffff;
+  --grid: #dcdfe3;
+  --track: #e6e8eb;
+
+  --radius: 9px;
+  /* iOS 5：Helvetica Neue；中文黑体-简 */
+  --font: "Helvetica Neue", Helvetica, "Heiti SC", "STHeiti", "Hiragino Sans GB", Arial, sans-serif;
+  --mono: Menlo, Monaco, "Courier New", monospace;
+  --display: "Helvetica Neue", Helvetica, "Heiti SC", "STHeiti", "Hiragino Sans GB", Arial, sans-serif;
+  --spark-fill-top: 0.3;
+  --spark-fill-bottom: 0.04;
+
+  /* 竖条纹（分组表格的底） */
+  --page-texture: repeating-linear-gradient(to right, transparent 0, transparent 5px, rgba(255, 255, 255, 0.16) 5px, rgba(255, 255, 255, 0.16) 7px);
+  /* 导航栏：上半截亮、下半截深，中间一道分界 */
+  --bar: linear-gradient(to bottom, #b4bfce 0%, #8c9db5 50%, #8195af 51%, #6d84a2 100%);
+  --bar-hi: rgba(255, 255, 255, 0.45);
+  --bar-line: #2d3642;
+  --bar-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --bar-ink: #ffffff;
+  --bar-emboss: 0 -1px 0 rgba(0, 0, 0, 0.5);
+  /* 栏里的凹槽按钮 */
+  --barbtn: linear-gradient(to bottom, #8ea4c1 0%, #5877a2 50%, #476999 51%, #4a6c9b 100%);
+  --barbtn-on: linear-gradient(to bottom, #51627d 0%, #2f4672 50%, #213a68 51%, #29426f 100%);
+  --barbtn-edge: #2f3f5a;
+  --barbtn-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 255, 255, 0.3);
+  /* 蓝色的“完成” */
+  --done: linear-gradient(to bottom, #7b9eea 0%, #376fe0 50%, #2260dd 51%, #2463de 100%);
+  --done-edge: #1d3f8f;
+  /* 单元格 */
+  --cell-edge: #a9abae;
+  --cell-shadow: 0 1px 0 rgba(255, 255, 255, 0.8);
+  --cell-shadow-hot: 0 1px 0 rgba(255, 255, 255, 0.8), 0 3px 9px rgba(40, 60, 90, 0.35);
+  --drag-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 18px 36px rgba(20, 30, 50, 0.5);
+  --slot: rgba(255, 255, 255, 0.28);
+  --slot-line: rgba(76, 86, 108, 0.6);
+  --window: #d3d8de;
+  /* 分节条（卡片标题） */
+  --band: linear-gradient(to bottom, #a5b1ba 0%, #909faa 100%);
+  --band-top: #c3ccd3;
+  --band-line: #7c8892;
+  --band-ink: #ffffff;
+  --band-emboss: 0 1px 0 rgba(0, 0, 0, 0.42);
+  --band-icon: #ffffff;
+  /* 字 */
+  --ink: #000000;
+  --detail: #385487;
+  --header-ink: #4c566c;
+  --emboss: 0 1px 0 rgba(255, 255, 255, 0.85);
+  --rule: #d6d7da;
+  /* 输入框 */
+  --field: #ffffff;
+  --field-edge: #a8abb0;
+  --field-edge-top: #707278;
+  --field-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.18);
+  /* 白色圆角矩形按钮 */
+  --btn: linear-gradient(to bottom, #ffffff 0%, #f3f4f5 50%, #e6e8ea 51%, #edeff0 100%);
+  --btn-press: linear-gradient(to bottom, #4d8bf0 0%, #2468e2 100%);
+  --btn-ink: #385487;
+  --btn-edge: #9da1a6;
+  --btn-emboss: 0 1px 0 rgba(255, 255, 255, 0.9);
+  /* 气泡（提示、菜单） */
+  --tip-bg: linear-gradient(to bottom, rgba(70, 76, 88, 0.94) 0%, rgba(22, 25, 31, 0.94) 50%, rgba(8, 10, 14, 0.94) 51%, rgba(14, 16, 21, 0.94) 100%);
+  /* 菜单比提示高，高光只压在最上面一小段，不随高度拉成一条腰线 */
+  --pop-bg: linear-gradient(to bottom, rgba(74, 80, 92, 0.95) 0, rgba(26, 29, 35, 0.95) 15px, rgba(12, 14, 18, 0.95) 100%);
+  --tip-edge: rgba(0, 0, 0, 0.85);
+  --tip-ink: #ffffff;
+  --tip-sub: #c2c8d2;
+  /* 开关 */
+  --switch-off: linear-gradient(to bottom, #d4d4d4 0%, #f4f4f4 60%, #ffffff 100%);
+  --switch-on: linear-gradient(to bottom, #1265c8 0%, #2f88ee 60%, #57a4ff 100%);
+  --switch-edge: #8f9297;
+  --switch-off-ink: #7a7d82;
+  --knob: linear-gradient(to bottom, #d0d0d0 0%, #fdfdfd 100%);
+  --knob-edge: #8a8c90;
+  /* 进度条槽 */
+  --bar-track: #d5d8dc;
+  --track-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35), 0 1px 0 rgba(255, 255, 255, 0.8);
+  --stripe: #f3f6fa;
+  --dim: rgba(0, 0, 0, 0.5);
+  /* 警告框（UIAlertView） */
+  --alert: linear-gradient(to bottom, rgba(120, 140, 185, 0.96) 0%, rgba(34, 52, 100, 0.96) 26px, rgba(14, 28, 70, 0.96) 27px, rgba(10, 22, 58, 0.96) 100%);
+  --alert-edge: rgba(235, 240, 250, 0.85);
+}
+
+/* 深色：黑色半透明栏 + 深色亚麻布。只改变量，造型和上面完全一样 */
+:root[data-theme="skeuo"]:where([data-scheme="dark"]) {
+  color-scheme: dark;
+  --bg: #2b2e33;
+  --chrome: #5b5d61;
+  --card: #1b1c1f;
+  --border: #08090a;
+  --text: #f2f2f4;
+  --text2: #a3a8b0;
+  --bg2: #34373c;
+  --menu-bg: rgba(8, 9, 11, 0.92);
+
+  --green: #5fd068;
+  --amber: #ffa63d;
+  --blue: #5aa0ff;
+  --red: #ff5d52;
+  --violet: #b48cf0;
+  --accent: #4f93f5;
+  --grid: #2c2e32;
+  --track: #303236;
+  --spark-fill-top: 0.34;
+  --spark-fill-bottom: 0.04;
+
+  /* 亚麻布：横竖两组细纹 */
+  --page-texture:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.035) 0, rgba(255, 255, 255, 0.035) 1px, transparent 1px, transparent 3px),
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.14) 0, rgba(0, 0, 0, 0.14) 1px, transparent 1px, transparent 3px),
+    repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.06) 0, rgba(0, 0, 0, 0.06) 2px, transparent 2px, transparent 7px);
+  --bar: linear-gradient(to bottom, #5b5d61 0%, #36383b 50%, #1e1f22 51%, #0c0c0e 100%);
+  --bar-hi: rgba(255, 255, 255, 0.28);
+  --bar-line: #000000;
+  --bar-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+  --barbtn: linear-gradient(to bottom, #6a6d72 0%, #3f4246 50%, #2a2c30 51%, #2f3135 100%);
+  --barbtn-on: linear-gradient(to bottom, #131416 0%, #1d1f22 50%, #0a0a0c 51%, #121315 100%);
+  --barbtn-edge: #000000;
+  --barbtn-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.6), 0 1px 0 rgba(255, 255, 255, 0.14);
+  --done: linear-gradient(to bottom, #6f97ea 0%, #2f66d6 50%, #1e55cc 51%, #2259d0 100%);
+  --done-edge: #06122e;
+  --cell-edge: #08090a;
+  --cell-shadow: 0 1px 0 rgba(255, 255, 255, 0.07);
+  --cell-shadow-hot: 0 1px 0 rgba(255, 255, 255, 0.07), 0 4px 12px rgba(0, 0, 0, 0.7);
+  --drag-shadow: 0 0 0 1px rgba(0, 0, 0, 0.9), 0 18px 36px rgba(0, 0, 0, 0.8);
+  --slot: rgba(255, 255, 255, 0.05);
+  --slot-line: rgba(255, 255, 255, 0.36);
+  --window: #303338;
+  --band: linear-gradient(to bottom, #4c5056 0%, #383b40 100%);
+  --band-top: #666a70;
+  --band-line: #0c0d0e;
+  --band-ink: #f0f1f3;
+  --band-emboss: 0 -1px 0 rgba(0, 0, 0, 0.6);
+  --band-icon: #d6d9de;
+  --ink: #f4f4f6;
+  --detail: #8fb6ff;
+  --header-ink: #d8dce2;
+  --emboss: 0 -1px 0 rgba(0, 0, 0, 0.6);
+  --rule: #303236;
+  --field: #111214;
+  --field-edge: #08090a;
+  --field-edge-top: #000000;
+  --field-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.6);
+  --btn: linear-gradient(to bottom, #5c5f64 0%, #46494e 50%, #393b40 51%, #3e4146 100%);
+  --btn-press: linear-gradient(to bottom, #3c78de 0%, #1c56c8 100%);
+  --btn-ink: #f2f3f5;
+  --btn-edge: #08090a;
+  --btn-emboss: 0 -1px 0 rgba(0, 0, 0, 0.55);
+  --tip-bg: linear-gradient(to bottom, rgba(96, 100, 108, 0.96) 0%, rgba(52, 55, 61, 0.96) 50%, rgba(36, 38, 43, 0.96) 51%, rgba(42, 44, 49, 0.96) 100%);
+  --pop-bg: linear-gradient(to bottom, rgba(98, 102, 110, 0.97) 0, rgba(50, 53, 59, 0.97) 15px, rgba(36, 38, 43, 0.97) 100%);
+  --tip-edge: #000000;
+  --tip-sub: #b9bec8;
+  --switch-off: linear-gradient(to bottom, #0e0f11 0%, #1d1f22 60%, #2a2c30 100%);
+  --switch-on: linear-gradient(to bottom, #0f55b0 0%, #2a7be0 60%, #4c97f5 100%);
+  --switch-edge: #000000;
+  --switch-off-ink: #8c9199;
+  --knob: linear-gradient(to bottom, #77797e 0%, #b4b6ba 100%);
+  --knob-edge: #000000;
+  --bar-track: #0e0f11;
+  --track-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.7), 0 1px 0 rgba(255, 255, 255, 0.07);
+  --stripe: #212327;
+  --dim: rgba(0, 0, 0, 0.65);
+  --alert: linear-gradient(to bottom, rgba(96, 104, 124, 0.97) 0%, rgba(30, 36, 56, 0.97) 26px, rgba(12, 16, 32, 0.97) 27px, rgba(8, 11, 24, 0.97) 100%);
+  --alert-edge: rgba(200, 206, 220, 0.7);
+}
+
+:root[data-theme="skeuo"] body { font-size: 14px; }
+:root[data-theme="skeuo"] .app { background-color: var(--bg); }
+:root[data-theme="skeuo"] .main { background-color: var(--bg); background-image: var(--page-texture); }
+/* 直接写在条纹底上的字（分组表格的页脚说明） */
+:root[data-theme="skeuo"] .main > div > .hint { color: var(--header-ink); text-shadow: var(--emboss); opacity: 1; font-size: 12px; }
+
+/* ---- 导航栏 ---- */
+:root[data-theme="skeuo"] .topbar {
+  position: relative; z-index: 5;
+  background: var(--bar);
+  border-bottom: 1px solid var(--bar-line);
+  box-shadow: inset 0 1px 0 var(--bar-hi), var(--bar-shadow);
+}
+:root[data-theme="skeuo"] .topbar .brand { font-size: 19px; font-weight: bold; letter-spacing: 0; color: var(--bar-ink); text-shadow: var(--bar-emboss); }
+:root[data-theme="skeuo"] .topbar .brand .dot { color: var(--bar-ink); }
+
+/* 分段控件（栏样式）：连成一条，选中的那段压下去 */
+:root[data-theme="skeuo"] .time-presets { gap: 0; flex-wrap: nowrap; }
+:root[data-theme="skeuo"] .time-presets button {
+  background: var(--barbtn); color: #ffffff;
+  border: 1px solid var(--barbtn-edge); border-left-width: 0; border-radius: 0;
+  padding: 5px 11px; font-size: 12px; font-weight: bold; line-height: 15px;
+  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.5);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+:root[data-theme="skeuo"] .time-presets button:first-child { border-left-width: 1px; border-radius: 5px 0 0 5px; }
+:root[data-theme="skeuo"] .time-presets button:last-child { border-radius: 0 5px 5px 0; }
+:root[data-theme="skeuo"] .time-presets button:hover { color: #ffffff; border-color: var(--barbtn-edge); filter: brightness(1.08); }
+:root[data-theme="skeuo"] .time-presets button:active { background: var(--barbtn-on); transform: none; }
+:root[data-theme="skeuo"] .time-presets button.active {
+  background: var(--barbtn-on); border-color: var(--barbtn-edge); color: #ffffff; font-weight: bold;
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 255, 255, 0.3); filter: none;
+}
+
+/* 栏按钮 */
+:root[data-theme="skeuo"] .icon-btn {
+  background: var(--barbtn); color: #ffffff;
+  border: 1px solid var(--barbtn-edge); border-radius: 5px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 0 rgba(255, 255, 255, 0.3);
+  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.5);
+}
+:root[data-theme="skeuo"] .topbar .icon-btn { width: 36px; height: 27px; }
+:root[data-theme="skeuo"] .topbar .icon-btn .settings-icon { width: 17px; height: 17px; filter: drop-shadow(0 -1px 0 rgba(0, 0, 0, 0.5)); }
+:root[data-theme="skeuo"] .icon-btn:hover { color: #ffffff; filter: brightness(1.08); }
+:root[data-theme="skeuo"] .icon-btn:active { background: var(--barbtn-on); transform: none; }
+:root[data-theme="skeuo"] .icon-btn.active { background: var(--barbtn-on); border-color: var(--barbtn-edge); color: #ffffff; box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.55); filter: none; }
+:root[data-theme="skeuo"] .icon-btn.primary {
+  background: var(--done); border: 1px solid var(--done-edge); color: #ffffff; font-weight: bold;
+}
+:root[data-theme="skeuo"] .icon-btn.card-menu-btn {
+  background: none; border: none; box-shadow: none; color: var(--band-ink); height: 20px; width: 26px; font-weight: bold;
+  text-shadow: var(--band-emboss); filter: none;
+}
+
+/* 文本框：圆角，里面一道顶部阴影 */
+:root[data-theme="skeuo"] input {
+  background: var(--field) !important; color: var(--ink);
+  border: 1px solid var(--field-edge) !important; border-top-color: var(--field-edge-top) !important; border-radius: 6px !important;
+  box-shadow: var(--field-shadow); outline: none;
+}
+:root[data-theme="skeuo"] input:focus { box-shadow: var(--field-shadow), 0 0 0 2px rgba(60, 130, 240, 0.6); }
+:root[data-theme="skeuo"] .custom-range input { color-scheme: inherit; padding: 3px 8px; }
+
+/* ---- 卡片：分组表格里的单元格，标题是一道分节条 ---- */
+:root[data-theme="skeuo"] .card {
+  background-color: var(--card);
+  border: 1px solid var(--cell-edge); border-radius: var(--radius);
+  box-shadow: var(--cell-shadow);
+}
+:root[data-theme="skeuo"] .card:hover { border-color: var(--cell-edge); box-shadow: var(--cell-shadow-hot); }
+:root[data-theme="skeuo"] .grid-item.dragging { background: var(--slot); outline-color: var(--slot-line); }
+:root[data-theme="skeuo"] .grid-item.dragging > .card { box-shadow: var(--drag-shadow); }
+/* 分节条顶到卡片边缘；卡片内容区的宽度不变，各档位的排版沿用 */
+:root[data-theme="skeuo"] .card .card-head {
+  flex: none; margin: -16px -18px 4px; padding: 0 5px 0 10px; height: 24px; gap: 6px;
+  border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
+  border-bottom: 1px solid var(--band-line);
+  background: var(--band);
+  box-shadow: inset 0 1px 0 var(--band-top);
+  transition: filter var(--t) var(--ease);
+}
+:root[data-theme="skeuo"] .card:hover .card-head,
+:root[data-theme="skeuo"] .grid-item.dragging .card-head { filter: saturate(1.5) brightness(1.04); }
+:root[data-theme="skeuo"] .card .card-icon { width: 15px; height: 15px; }
+:root[data-theme="skeuo"] .card .card-icon svg { width: 15px; height: 15px; filter: drop-shadow(var(--band-emboss)); }
+:root[data-theme="skeuo"] .card:not(.danger) .card-icon { color: var(--band-icon) !important; }
+:root[data-theme="skeuo"] .card .card-title { color: var(--band-ink); font-size: 13px; font-weight: bold; text-shadow: var(--band-emboss); }
+:root[data-theme="skeuo"] .card .card-value { font-family: var(--display); font-weight: bold; letter-spacing: -0.03em; color: var(--ink); }
+:root[data-theme="skeuo"] .card.danger .card-value { color: var(--red); }
+:root[data-theme="skeuo"] .card .card-unit,
+:root[data-theme="skeuo"] .reading-unit { color: var(--detail); font-weight: 500; letter-spacing: 0; }
+:root[data-theme="skeuo"] .reading-label,
+:root[data-theme="skeuo"] .cluster-values,
+:root[data-theme="skeuo"] .card .card-value-meta,
+:root[data-theme="skeuo"] .inline-stats,
+:root[data-theme="skeuo"] .airflow-values { color: var(--detail); letter-spacing: 0; }
+:root[data-theme="skeuo"] .card .card-sub { color: var(--text2); }
+:root[data-theme="skeuo"] .card-resize { border-color: var(--text2); }
+:root[data-theme="skeuo"] .resize-guide { border-radius: var(--radius); border-color: rgba(47, 111, 220, 0.8); background: rgba(47, 111, 220, 0.12); }
+:root[data-theme="skeuo"] .resize-tip {
+  background: var(--tip-bg); color: var(--tip-ink); border: 1px solid var(--tip-edge); border-radius: 7px; font-weight: bold;
+  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.6); box-shadow: 0 3px 8px rgba(0, 0, 0, 0.45);
+}
+:root[data-theme="skeuo"] .card-chart-label { text-shadow: none; }
+
+/* 内存 / 容量条：凹槽里一根带高光的进度条 */
+:root[data-theme="skeuo"] .card .card-extra { height: 11px; }
+:root[data-theme="skeuo"] .mem-bar,
+:root[data-theme="skeuo"] .card .card-extra .mem-bar {
+  height: 10px; margin-top: 0; gap: 0; border-radius: 5px;
+  background: var(--bar-track); box-shadow: var(--track-shadow);
+}
+:root[data-theme="skeuo"] .mem-bar > span {
+  border-radius: 0; min-width: 0;
+  background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0.2) 48%, rgba(0, 0, 0, 0.08) 52%, rgba(255, 255, 255, 0.1) 100%) !important;
+  box-shadow: inset -1px 0 0 rgba(0, 0, 0, 0.2);
+}
+:root[data-theme="skeuo"] .mem-bar .mem-bar-free { background: transparent !important; background-image: none !important; box-shadow: none; }
+:root[data-theme="skeuo"] .core-cell { border-radius: 2px; }
+:root[data-theme="skeuo"] .spark-yaxis { color: var(--text2); }
+
+/* 提示：黑色半透明气泡 */
+:root[data-theme="skeuo"] .spark-tooltip {
+  background: var(--tip-bg); border: 1px solid var(--tip-edge); border-radius: 7px; color: var(--tip-ink);
+  padding: 4px 9px; font-weight: bold; text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.6);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 3px 8px rgba(0, 0, 0, 0.45);
+}
+:root[data-theme="skeuo"] .spark-tooltip .t { color: var(--tip-sub); font-weight: normal; }
+
+/* 菜单：同一种气泡，选中是蓝色 */
+:root[data-theme="skeuo"] .card-menu-pop {
+  background: var(--pop-bg); border: 1px solid var(--tip-edge); border-radius: 8px; padding: 4px; min-width: 150px;
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 6px 18px rgba(0, 0, 0, 0.5);
+}
+:root[data-theme="skeuo"] .card-menu-pop button {
+  border-radius: 5px; padding: 6px 10px; font-size: 13px; font-weight: bold; color: #ffffff; white-space: nowrap;
+  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.6);
+}
+:root[data-theme="skeuo"] .card-menu-pop button.on { color: #8fc0ff; }
+:root[data-theme="skeuo"] .card-menu-pop button:hover:not(:disabled) { background: var(--btn-press); color: #ffffff; }
+:root[data-theme="skeuo"] .card-menu-sep { background: rgba(255, 255, 255, 0.22); margin: 4px 2px; }
+
+/* ---- 展开视图：从下面滑上来的模态页，自己的导航栏 + “完成” ---- */
+:root[data-theme="skeuo"] .modal-backdrop,
+:root[data-theme="skeuo"] .prompt-overlay { background: var(--dim); }
+:root[data-theme="skeuo"] .modal {
+  --modal-pad: 20px;
+  padding: 0 var(--modal-pad) max(18px, env(safe-area-inset-bottom));
+  background-color: var(--window); background-image: var(--page-texture);
+  border: none; border-radius: 8px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7), 0 22px 54px rgba(0, 0, 0, 0.6);
+}
+:root[data-theme="skeuo"] .modal .close-row {
+  justify-content: flex-end; align-items: center; gap: 8px;
+  margin: 0 calc(-1 * var(--modal-pad)) 14px; padding: env(safe-area-inset-top) 8px 0;
+  height: calc(40px + env(safe-area-inset-top)); box-sizing: content-box;
+  border-radius: 8px 8px 0 0; border-bottom: 1px solid var(--bar-line);
+  background: var(--bar); box-shadow: inset 0 1px 0 var(--bar-hi), var(--bar-shadow);
+}
+/* “完成”（展开视图不能最小化 / 放大，只有这一个按钮）。按钮里原来的 ✕ 换成文字 */
+:root[data-theme="skeuo"] .modal .close-row .win-close {
+  width: auto; min-width: 52px; height: 28px; padding: 0 11px; flex: none;
+  background: var(--done); border: 1px solid var(--done-edge); border-radius: 5px;
+  color: #ffffff; font-size: 0; font-weight: bold; line-height: 1; filter: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+:root[data-theme="skeuo"] .modal .close-row .win-close::before { content: "Done"; font-size: 12px; text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.45); }
+:root[data-theme="skeuo"]:lang(zh) .modal .close-row .win-close::before { content: "完成"; }
+:root[data-theme="skeuo"] .modal .close-row .win-close:hover { filter: brightness(1.1); }
+:root[data-theme="skeuo"] .modal .close-row .win-close:active { filter: brightness(0.8); transform: none; }
+/* 标题居中压在导航栏上 */
+:root[data-theme="skeuo"] .modal h2 {
+  position: relative; z-index: 6; pointer-events: none;
+  margin: -55px 84px 15px; height: 40px; line-height: 40px;
+  color: var(--bar-ink); font-size: 18px; font-weight: bold; text-align: center; text-shadow: var(--bar-emboss);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+:root[data-theme="skeuo"] .modal .modal-sub { color: var(--header-ink); text-shadow: var(--emboss); }
+:root[data-theme="skeuo"] .uplot-wrap,
+:root[data-theme="skeuo"] .heatmap-wrap canvas,
+:root[data-theme="skeuo"] .timeline-wrap canvas {
+  background-color: var(--card); border-radius: 6px;
+  box-shadow: 0 0 0 1px var(--cell-edge), 0 1px 0 1px rgba(255, 255, 255, 0.35);
+}
+:root[data-theme="skeuo"] .chart-block .chart-label { margin-bottom: 5px; color: var(--header-ink); text-shadow: var(--emboss); }
+:root[data-theme="skeuo"] .section-title { color: var(--header-ink); font-size: 14px; font-weight: bold; text-shadow: var(--emboss); }
+:root[data-theme="skeuo"] .legend-row { color: var(--header-ink); text-shadow: var(--emboss); }
+:root[data-theme="skeuo"] .legend-row b { text-shadow: none; }
+:root[data-theme="skeuo"] .modal .hint { color: var(--header-ink); opacity: 0.9; }
+:root[data-theme="skeuo"] .annot-list { border-top-color: var(--cell-edge); }
+:root[data-theme="skeuo"] .annot-list .annot { color: var(--header-ink); }
+
+/* 白色圆角矩形按钮 */
+:root[data-theme="skeuo"] .chip,
+:root[data-theme="skeuo"] .copy-row button,
+:root[data-theme="skeuo"] .error-screen button {
+  background: var(--btn); color: var(--btn-ink);
+  border: 1px solid var(--btn-edge); border-radius: 7px;
+  padding: 3px 12px; font-size: 12px; font-weight: bold; line-height: 16px; text-decoration: none;
+  text-shadow: var(--btn-emboss); box-shadow: 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+:root[data-theme="skeuo"] .chip:active,
+:root[data-theme="skeuo"] .copy-row button:active { background: var(--btn-press); color: #ffffff; text-shadow: none; transform: none; }
+:root[data-theme="skeuo"] .chip.on {
+  background: var(--done); border-color: var(--done-edge); color: #ffffff; font-weight: bold;
+  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.45); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+:root[data-theme="skeuo"] .copy-row button { padding: 6px 14px; }
+
+/* 设置页里的分段控件（普通样式）：选中的那段是蓝色 */
+:root[data-theme="skeuo"] .seg { display: inline-flex; gap: 0; border-radius: 6px; box-shadow: 0 1px 0 rgba(255, 255, 255, 0.35); }
+:root[data-theme="skeuo"] .seg button {
+  background: var(--btn); color: var(--btn-ink);
+  border: 1px solid var(--btn-edge); border-left-width: 0; border-radius: 0;
+  padding: 4px 14px; font-size: 12px; font-weight: bold; line-height: 16px; text-shadow: var(--btn-emboss); cursor: pointer;
+}
+:root[data-theme="skeuo"] .seg button:first-child { border-left-width: 1px; border-radius: 6px 0 0 6px; }
+:root[data-theme="skeuo"] .seg button:last-child { border-radius: 0 6px 6px 0; }
+:root[data-theme="skeuo"] .seg button.active {
+  background: var(--done); border-color: var(--done-edge); color: #ffffff;
+  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.45); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+/* 输入注释：警告框（UIAlertView） */
+:root[data-theme="skeuo"] .prompt-box {
+  background: var(--alert); border: 2px solid var(--alert-edge); border-radius: 10px; color: #ffffff;
+  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.6);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6), 0 10px 30px rgba(0, 0, 0, 0.6);
+}
+:root[data-theme="skeuo"] .prompt-box input { text-shadow: none; }
+:root[data-theme="skeuo"] .prompt-actions .icon-btn { height: 30px; padding: 0 16px; font-size: 13px; font-weight: bold; }
+
+/* ---- 设置页：每一块是一个分组单元格，里面的行用细线分隔 ---- */
+:root[data-theme="skeuo"] .about-card {
+  background-color: var(--card);
+  border: 1px solid var(--cell-edge); border-radius: var(--radius);
+  box-shadow: var(--cell-shadow);
+}
+:root[data-theme="skeuo"] .about-card h3 { color: var(--header-ink); font-size: 16px; font-weight: bold; }
+:root[data-theme="skeuo"] .kv,
+:root[data-theme="skeuo"] .diag-row { border-bottom-color: var(--rule); padding: 7px 0; }
+:root[data-theme="skeuo"] .kv .k { color: var(--ink); font-weight: bold; }
+:root[data-theme="skeuo"] .kv .v { color: var(--detail); }
+:root[data-theme="skeuo"] .diag-row { padding: 5px 0; }
+:root[data-theme="skeuo"] .diag-row .dname { color: var(--ink); font-weight: bold; }
+:root[data-theme="skeuo"] .switch-row { font-weight: bold; color: var(--ink); }
+:root[data-theme="skeuo"] .about-card .hint { color: var(--text2); opacity: 1; }
+/* 滑动开关：带 ON / OFF 字样 */
+:root[data-theme="skeuo"] .toggle {
+  width: 64px; height: 24px; border-radius: 12px; overflow: hidden;
+  background: var(--switch-off);
+  border: 1px solid var(--switch-edge); box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.3);
+}
+:root[data-theme="skeuo"] .toggle::before {
+  content: "OFF"; position: absolute; top: 0; right: 9px; line-height: 22px;
+  font: bold 11px/22px "Helvetica Neue", Helvetica, Arial, sans-serif; color: var(--switch-off-ink);
+}
+:root[data-theme="skeuo"] .toggle.on { background: var(--switch-on); }
+:root[data-theme="skeuo"] .toggle.on::before { content: "ON"; right: auto; left: 12px; color: #ffffff; text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.4); }
+:root[data-theme="skeuo"] .toggle .knob {
+  top: -1px; left: -1px; width: 24px; height: 24px; border-radius: 50%;
+  background: var(--knob);
+  box-shadow: 0 0 0 1px var(--knob-edge), inset 0 1px 0 rgba(255, 255, 255, 0.9), 1px 0 3px rgba(0, 0, 0, 0.35);
+  transition: left var(--t) var(--ease);
+}
+:root[data-theme="skeuo"] .toggle.on .knob { left: 39px; }
+:root[data-theme="skeuo"] .link-btn { color: var(--detail); font-weight: bold; }
+:root[data-theme="skeuo"] .link-btn:hover { color: var(--accent); }
+:root[data-theme="skeuo"] .event-row { background: var(--card); border-color: var(--cell-edge); border-radius: 7px; }
+
+/* 列表：普通表格，表头是分节条 */
+:root[data-theme="skeuo"] .proc-table { background-color: var(--card); box-shadow: 0 0 0 1px var(--cell-edge); border-radius: 6px; overflow: hidden; }
+:root[data-theme="skeuo"] .proc-table th {
+  color: var(--band-ink); font-weight: bold; font-size: 12px; padding: 3px 8px; text-shadow: var(--band-emboss);
+  background: var(--band); border-bottom: 1px solid var(--band-line); box-shadow: inset 0 1px 0 var(--band-top);
+}
+:root[data-theme="skeuo"] .proc-table td { border-bottom: 1px solid var(--rule); padding: 5px 8px; }
+:root[data-theme="skeuo"] .proc-table tbody tr:nth-child(even) td { background: var(--stripe); }
+:root[data-theme="skeuo"] .smart-details pre {
+  background: var(--field); border-radius: 6px; box-shadow: 0 0 0 1px var(--field-edge), var(--field-shadow);
+}
+
+/* ---- 动效：模态页从下面滑上来、往下滑走；其余干脆 ---- */
+:root[data-theme="skeuo"] { --spring: cubic-bezier(0.25, 1, 0.3, 1); --ease: cubic-bezier(0.25, 0.8, 0.25, 1); }
+@keyframes skeuo-sheet-in { from { transform: translateY(100vh); } }
+@keyframes skeuo-sheet-out { to { transform: translateY(100vh); } }
+@keyframes skeuo-alert-in { 0% { opacity: 0; transform: scale(0.6); } 55% { opacity: 1; transform: scale(1.08); } 80% { transform: scale(0.97); } }
+:root[data-theme="skeuo"] .modal { animation: skeuo-sheet-in 0.38s cubic-bezier(0.2, 0.9, 0.25, 1); }
+:root[data-theme="skeuo"] .modal-backdrop.closing { animation-duration: 0.26s; }
+:root[data-theme="skeuo"] .modal-backdrop.closing .modal { animation: skeuo-sheet-out 0.26s cubic-bezier(0.5, 0, 0.8, 0.4) forwards; }
+:root[data-theme="skeuo"] .prompt-box { animation: skeuo-alert-in 0.34s ease-out; }
+:root[data-theme="skeuo"] .card-menu-pop { animation: pop-in 0.14s var(--ease); }
+
+/* ---- 菜单栏面板 ---- */
+:root[data-theme="skeuo"] .panel-head {
+  background: var(--bar); border-bottom-color: var(--bar-line);
+  box-shadow: inset 0 1px 0 var(--bar-hi), var(--bar-shadow); position: relative; z-index: 2;
+}
+:root[data-theme="skeuo"] .panel-foot {
+  background: var(--bar); border-top-color: var(--bar-line);
+  box-shadow: inset 0 1px 0 var(--bar-hi); position: relative; z-index: 2;
+}
+:root[data-theme="skeuo"] .panel-head .brand { color: var(--bar-ink); text-shadow: var(--bar-emboss); font-size: 16px; }
+:root[data-theme="skeuo"] .panel-head .brand .dot { color: var(--bar-ink); }
+:root[data-theme="skeuo"] .panel-head .panel-summary { color: var(--bar-ink); font-weight: bold; text-shadow: var(--bar-emboss); }
+:root[data-theme="skeuo"] .panel-foot .chip {
+  background: var(--barbtn); border-color: var(--barbtn-edge); border-radius: 5px; color: #ffffff;
+  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.5); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 0 rgba(255, 255, 255, 0.3);
+  padding: 4px 12px;
+}
+:root[data-theme="skeuo"] .panel-foot .chip:active { background: var(--barbtn-on); }
+:root[data-theme="skeuo"] .app.panel { border-color: var(--bar-line); }
+
+/* ---- 手机 ---- */
+@media (max-width: 640px), (max-height: 480px) {
+  :root[data-theme="skeuo"] .modal { border-radius: 0; box-shadow: none; }
+  :root[data-theme="skeuo"] .modal .close-row { border-radius: 0; height: calc(44px + env(safe-area-inset-top)); }
+  :root[data-theme="skeuo"] .modal h2 { margin-top: -59px; height: 44px; line-height: 44px; font-size: 17px; }
+  :root[data-theme="skeuo"] .modal .close-row .win-close { height: 30px; }
+}
+@media (hover: none) {
+  :root[data-theme="skeuo"] .card:hover { box-shadow: var(--cell-shadow); }
+  :root[data-theme="skeuo"] .card:hover .card-head { filter: none; }
+}
+@media (pointer: coarse) {
+  :root[data-theme="skeuo"] .time-presets button { padding: 7px 13px; font-size: 13px; }
+  :root[data-theme="skeuo"] .topbar .icon-btn { width: 40px; height: 31px; }
+  :root[data-theme="skeuo"] .chip, :root[data-theme="skeuo"] .copy-row button { padding: 6px 14px; font-size: 13px; }
+  :root[data-theme="skeuo"] .icon-btn.card-menu-btn { height: 22px; }
+}

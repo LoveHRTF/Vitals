@@ -38,12 +38,6 @@ pub struct DeviceInfo {
     /// FileVault："On"/"Off"/""（fdesetup status；R2.3 标杆）
     #[serde(default)]
     pub filevault: String,
-    /// Time Machine 最近备份路径（tmutil latestbackup；需 Full Disk Access，失败 → None）
-    #[serde(default)]
-    pub tm_latest: Option<String>,
-    /// USB 设备名列表（system_profiler SPUSBDataType；R2.3 标杆）
-    #[serde(default)]
-    pub usb_devices: Vec<String>,
 }
 
 /// 旧字段：p = perflevel0 核数，e = perflevel1 核数（名字是历史遗留；S+P 机型上 p 实为 S 核数）。

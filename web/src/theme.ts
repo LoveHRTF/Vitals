@@ -1,7 +1,7 @@
 // 界面风格：配置里的 theme 决定 <html data-theme>，各风格的颜色全部定义在 CSS 变量里
 // （styles.css + themes/*.css）。canvas / uPlot 拿不到 CSS 变量，统一从这里读计算后的值。
-// 按设计语言命名：metal 经典金属 · frosted 毛玻璃 · glass 液态玻璃 · web 现代 Web · pink 樱花粉
-export const THEMES = ['classic', 'metal', 'frosted', 'glass', 'web', 'pink'] as const
+// 按设计语言命名：metal 经典金属 · frosted 毛玻璃 · glass 液态玻璃 · skeuo 拟物 · web 现代 Web · pink 樱花粉
+export const THEMES = ['classic', 'metal', 'frosted', 'glass', 'skeuo', 'web', 'pink'] as const
 export type Theme = (typeof THEMES)[number]
 
 const STORAGE_KEY = 'vitals.theme'
@@ -18,7 +18,7 @@ export function storedTheme(): Theme {
 }
 
 // 早先按系统版本起的名字
-const RENAMED: Record<string, Theme> = { aqua: 'metal', macos27: 'glass' }
+const RENAMED: Record<string, Theme> = { aqua: 'metal', macos27: 'glass', ios5: 'skeuo' }
 
 export function applyTheme(value: string | undefined): Theme {
   const name = RENAMED[value ?? ''] ?? value
@@ -27,6 +27,35 @@ export function applyTheme(value: string | undefined): Theme {
   try { localStorage.setItem(STORAGE_KEY, theme) } catch { /* 隐私模式下存不了就算了 */ }
   resetThemeCache()
   return theme
+}
+
+// ---- 明暗模式 ----
+// 配置里的 color_scheme：auto 跟随系统 / light / dark。实际用哪一套写在 <html data-scheme> 上，
+// 各风格的样式按这个属性切换（不直接用 prefers-color-scheme，所以经局域网打开的网页也跟着桌面的设置走）。
+export type ColorScheme = 'auto' | 'light' | 'dark'
+const SCHEME_KEY = 'vitals.scheme'
+
+export function systemScheme(): 'light' | 'dark' {
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+}
+
+/** 上次的设置（index.html 的内联脚本在首帧前按它设了 data-scheme） */
+export function storedScheme(): ColorScheme {
+  try {
+    const value = localStorage.getItem(SCHEME_KEY)
+    if (value === 'light' || value === 'dark') return value
+  } catch { /* 隐私模式 */ }
+  return 'auto'
+}
+
+/** 按设置和系统外观定下实际的明暗，写到 <html data-scheme>；返回实际值 */
+export function applyScheme(value: string | undefined): 'light' | 'dark' {
+  const setting: ColorScheme = value === 'light' || value === 'dark' ? value : 'auto'
+  const scheme = setting === 'auto' ? systemScheme() : setting
+  document.documentElement.dataset.scheme = scheme
+  try { localStorage.setItem(SCHEME_KEY, setting) } catch { /* 隐私模式 */ }
+  resetThemeCache()
+  return scheme
 }
 
 /** 风格或系统深浅色变了之后，旧的计算值作废；顺带让手机浏览器的地址栏跟着页面底色走 */

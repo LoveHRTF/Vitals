@@ -38,7 +38,8 @@ export interface CardProps {
   chartsCompact?: boolean
 }
 
-type MenuCb = { hide: () => void; items?: { label: string; active?: boolean; onClick: () => void }[] }
+// 卡片右上角的菜单：只放这张卡自己的显示选项（CPU 的显示模式）。显示 / 不显示哪些卡片在设置页的“卡片”里管
+type MenuCb = { items: { label: string; active?: boolean; onClick: () => void }[] }
 
 export function Card({ id, title, icon, value, unit, valueMeta, sub, extra, points = [], color, danger, big, formatValue, xDomain, onClick, onMenu, onResizeStart, multi, yDomain, yFloor, charts, chartsCompact }: CardProps) {
   const [menuOpen, setMenuOpen] = useState(false)
@@ -53,13 +54,11 @@ export function Card({ id, title, icon, value, unit, valueMeta, sub, extra, poin
             <button className="icon-btn card-menu-btn" title={tr('Card settings', '卡片设置')}>⋯</button>
             {menuOpen && (
               <span className="card-menu-pop" onClick={(e) => e.stopPropagation()}>
-                {onMenu.items?.map((it, i) => (
+                {onMenu.items.map((it, i) => (
                   <button key={i} className={it.active ? 'on' : ''} onClick={() => { setMenuOpen(false); it.onClick() }}>
                     {it.active ? '✓ ' : ''}{it.label}
                   </button>
                 ))}
-                {onMenu.items?.length ? <span className="card-menu-sep" /> : null}
-                <button onClick={() => { setMenuOpen(false); onMenu.hide() }}>{tr('✕ Hide', '✕ 隐藏')}</button>
               </span>
             )}
           </span>

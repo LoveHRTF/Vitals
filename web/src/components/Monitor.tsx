@@ -415,16 +415,14 @@ export function Monitor() {
   // 逐核心·全部 保持档位定高，内部 16 行细图改可滚动 list（不撑高网格行）。
   const effSize = (id: string) => (id === 'cpu' && (mode === 'type' || mode === 'core-type') ? 2 : sizeOf(id))
 
-  const patchCards = (next: { hidden_cards?: string[]; card_order?: string[]; card_sizes?: Record<string, number>; cpu_display_mode?: string }) => {
+  const patchCards = (next: { card_order?: string[]; card_sizes?: Record<string, number>; cpu_display_mode?: string }) => {
     api.setConfig(next).then(setConfig).catch(() => {})
   }
   const menuFor = (id: string) => {
-    const base = { hide: () => patchCards({ hidden_cards: [...hidden, id] }) }
-    if (id !== 'cpu') return base
+    if (id !== 'cpu') return undefined
     // 补17/18：CPU 显示模式切换（DESIGN「CPU 卡显示模式」）
     const mode = cpuMode === 'core' ? 'core-all' : cpuMode
     return {
-      ...base,
       items: [
         { label: tr('Total utilization', '总利用率'), active: mode === 'total', onClick: () => patchCards({ cpu_display_mode: 'total' }) },
         { label: `${tr('By core type (', '分核心类型（')}${groupsByLevel.map((g) => g.label).join('/') || 'P/E'}${tr(')', '）')}`, active: mode === 'type', onClick: () => patchCards({ cpu_display_mode: 'type' }) },
@@ -1007,6 +1005,52 @@ export function Monitor() {
     )
   }
 
+  // 菜单栏面板：所有硬盘合在一张卡里，一块盘两行（名字 + 可用 / 总量，占用条 + 读写速率 · 温度 · 健康度）。
+  // 一盘一卡在面板里太占纵向空间。设置里没勾选的盘这里也不显示。
+  const panelDisks = (cur?.disk.devices ?? []).filter((d) => !hidden.has(`disk-${d.name}`))
+  const disksCard = panelDisks.length > 0 && (
+    <div className="card small disks-card" data-card="disks">
+      <div className="card-head">
+        <span className="card-icon" style={{ color: BLUE }}><IconDisk /></span>
+        <span className="card-title">{tr('Disks', '硬盘')}</span>
+      </div>
+      <div className="disk-rows">
+        {panelDisks.map((d) => {
+          const ssd = ssds.find((x) => x.bsd === d.name) ?? null
+          const size = d.size_gb ?? 0
+          const free = d.free_gb ?? null
+          const life = ssd?.life_pct ?? (ssd?.pct_used != null ? 100 - ssd.pct_used : null)
+          const failing =
+            ssd?.overall === 'FAILED' || (ssd?.critical_warning ?? 0) !== 0 || (ssd?.media_errors ?? 0) > 0 || (life != null && life <= 5)
+          return (
+            <div className={`disk-row${failing ? ' danger' : ''}`} key={d.name} data-disk={d.name}>
+              <div className="disk-line">
+                <span className="disk-name" title={[d.display_name || d.name, ssd?.model, d.name].filter(Boolean).join(' · ')}>{d.display_name || d.name}</span>
+                <span className="disk-space">
+                  {free != null ? <><b>{fmtCap(free)}</b> {tr('free', '可用')}{size > 0 && ` / ${fmtCap(size)}`}</> : size > 0 ? fmtCap(size) : '—'}
+                </span>
+              </div>
+              {free != null && size > 0 && <UsageBar used={Math.max(0, size - free)} total={size} />}
+              <div className="disk-line disk-meta">
+                <span>↓ {fmtRate(d.read_mbs)} ↑ {fmtRate(d.write_mbs)}</span>
+                <span>
+                  {ssd?.temp_c != null && <>{ssd.temp_c.toFixed(0)} °C</>}
+                  {ssd?.temp_c != null && life != null && ' · '}
+                  {life != null && <span className={life <= 5 ? 'crit' : life <= 20 ? 'warn' : ''}>{tr('Health', '健康')} {life.toFixed(0)}%</span>}
+                  {ssd && ssd.overall === 'FAILED' && <span className="crit"> · {tr('SMART failed', 'SMART 失败')}</span>}
+                </span>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+  // 面板里的卡片序列：第一块盘的位置换成合并卡，其余的盘去掉
+  const shown = IS_PANEL
+    ? visible.flatMap((id, i, arr) => !id.startsWith('disk-') ? [id] : arr.findIndex((x) => x.startsWith('disk-')) === i ? ['disks'] : [])
+    : visible
+
   // 自定义序列卡（R2.3 元功能）
   // 没有的硬件不出卡：与风扇卡 / 电池卡同一条规则（以前选过 fan.rpm 的配置换到无风扇机型上也不显示）
   const hasHardware = (s: string) => !cur || ((!s.startsWith('fan.') || fans.length > 0) && (!s.startsWith('batt.') || batt != null))
@@ -1026,9 +1070,11 @@ export function Monitor() {
     <div>
       {/* 统一 4 列网格：大卡跨 2 列 → 第二行 GPU + 功耗 + 温度；整卡拖拽排序 */}
       <div className="grid">
-        {visible.map((id) => {
+        {shown.map((id) => {
           let node: ReactNode = null
-          if (id.startsWith('disk-')) {
+          if (id === 'disks') {
+            node = disksCard || null
+          } else if (id.startsWith('disk-')) {
             // 按盘名找，不按序号（插拔后序号会变）
             const d = cur?.disk.devices?.find((x) => `disk-${x.name}` === id)
             node = d ? diskCard(d) : null
@@ -1040,7 +1086,7 @@ export function Monitor() {
             <div
               key={id}
               ref={(el) => { if (el) itemRefs.current.set(id, el); else itemRefs.current.delete(id) }}
-              className={`grid-item ${SIZE_CLASSES[effSize(id)]}${dragging === id ? ' dragging' : ''}`}
+              className={`grid-item ${SIZE_CLASSES[effSize(id)]}${dragging === id ? ' dragging' : ''}${id === 'disks' ? ' auto-height' : ''}`}
               {...dragProps(id)}
             >
               {node}
@@ -1051,13 +1097,6 @@ export function Monitor() {
       </div>
 
       {/* 补19：常驻逐核热力行移除（用户：底部莫名长条方块）——逐核利用率已由 CPU 卡 core 模式承担 */}
-
-      {hidden.size > 0 && (
-        <div className="hint" style={{ marginTop: 8 }}>
-          {hidden.size} {tr(hidden.size === 1 ? 'card hidden' : 'cards hidden', '张卡已隐藏')} ·{' '}
-          <button className="link-btn" onClick={() => patchCards({ hidden_cards: [] })}>{tr('Restore all', '全部恢复')}</button>
-        </div>
-      )}
     </div>
   )
 }

@@ -11,8 +11,8 @@ function toLocalInput(ts: number): string {
 }
 
 export function TopBar() {
-  const { view, setView, timeMode, setTimeMode, config } = useStore()
-  const showTime = view === 'monitor' && (config?.toolbar_time_controls ?? false)
+  const { view, setView, timeMode, setTimeMode } = useStore()
+  const showTime = view === 'monitor'
 
   // 顶栏浮在内容上方的风格（毛玻璃、液态玻璃）要按顶栏实际高度给内容留位置
   const barRef = useRef<HTMLDivElement>(null)

@@ -55,46 +55,44 @@
     radial-gradient(75% 55% at 55% 110%, rgba(255, 159, 10, 0.2), transparent 72%);
 }
 
-@media (prefers-color-scheme: light) {
-  :root[data-theme="frosted"] {
-    color-scheme: light;
-    --bg: #ececec;
-    --chrome: #ececec;
-    --card: #ffffff;
-    --border: rgba(0, 0, 0, 0.12);
-    --text: #262626;
-    --text2: #737378;
-    --bg2: rgba(0, 0, 0, 0.06);
-    --menu-bg: rgba(246, 246, 246, 0.74);
+:root[data-theme="frosted"]:where([data-scheme="light"]) {
+  color-scheme: light;
+  --bg: #ececec;
+  --chrome: #ececec;
+  --card: #ffffff;
+  --border: rgba(0, 0, 0, 0.12);
+  --text: #262626;
+  --text2: #737378;
+  --bg2: rgba(0, 0, 0, 0.06);
+  --menu-bg: rgba(246, 246, 246, 0.74);
 
-    --green: #34b74c;
-    --amber: #f08a00;
-    --blue: #007aff;
-    --red: #ff3b30;
-    --violet: #5856d6;
-    --accent: #007aff;
-    --grid: #e0e0e2;
-    --track: #e4e4e6;
-    --spark-fill-top: 0.2;
+  --green: #34b74c;
+  --amber: #f08a00;
+  --blue: #007aff;
+  --red: #ff3b30;
+  --violet: #5856d6;
+  --accent: #007aff;
+  --grid: #e0e0e2;
+  --track: #e4e4e6;
+  --spark-fill-top: 0.2;
 
-    --pane: rgba(255, 255, 255, 0.66);
-    --pane-hover: rgba(255, 255, 255, 0.82);
-    --pane-line: rgba(0, 0, 0, 0.11);
-    --pane-shadow: 0 1px 2px rgba(0, 0, 0, 0.07);
-    --bar: rgba(236, 236, 236, 0.74);
-    --bar-line: rgba(0, 0, 0, 0.2);
-    --sheet: rgba(244, 244, 244, 0.93);
-    --button: #ffffff;
-    --button-line: rgba(0, 0, 0, 0.16);
-    --button-ink: #262626;
-    --button-on: #6e6e73;
-    --button-on-ink: #ffffff;
-    --field: #ffffff;
-    --wash:
-      radial-gradient(60% 55% at 12% 58%, rgba(90, 170, 255, 0.42), transparent 72%),
-      radial-gradient(58% 55% at 92% 52%, rgba(255, 140, 170, 0.36), transparent 72%),
-      radial-gradient(75% 55% at 55% 110%, rgba(255, 190, 90, 0.4), transparent 72%);
-  }
+  --pane: rgba(255, 255, 255, 0.66);
+  --pane-hover: rgba(255, 255, 255, 0.82);
+  --pane-line: rgba(0, 0, 0, 0.11);
+  --pane-shadow: 0 1px 2px rgba(0, 0, 0, 0.07);
+  --bar: rgba(236, 236, 236, 0.74);
+  --bar-line: rgba(0, 0, 0, 0.2);
+  --sheet: rgba(244, 244, 244, 0.93);
+  --button: #ffffff;
+  --button-line: rgba(0, 0, 0, 0.16);
+  --button-ink: #262626;
+  --button-on: #6e6e73;
+  --button-on-ink: #ffffff;
+  --field: #ffffff;
+  --wash:
+    radial-gradient(60% 55% at 12% 58%, rgba(90, 170, 255, 0.42), transparent 72%),
+    radial-gradient(58% 55% at 92% 52%, rgba(255, 140, 170, 0.36), transparent 72%),
+    radial-gradient(75% 55% at 55% 110%, rgba(255, 190, 90, 0.4), transparent 72%);
 }
 
 :root[data-theme="frosted"] body { font-size: 13px; }

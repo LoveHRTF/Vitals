@@ -24,17 +24,17 @@
   --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-@media (prefers-color-scheme: light) {
-  :root {
-    --bg: #f5f6f7;
-    --card: #ffffff;
-    --border: #e3e5e8;
-    --text: #1a1c1e;
-    --text2: #5f6368;
-    --bg2: #eceef0;
-    --menu-bg: rgba(240, 242, 244, 0.85);
-    --track: #eef0f2;
-  }
+/* 明暗模式看 <html data-scheme>（theme.ts 按配置里的 color_scheme 和系统外观设），不直接用媒体查询：
+   这样设置里选了固定浅色 / 深色，经局域网打开的网页也跟着走。:where() 不加权重，层叠顺序和以前一样。 */
+:root:where([data-scheme="light"]) {
+  --bg: #f5f6f7;
+  --card: #ffffff;
+  --border: #e3e5e8;
+  --text: #1a1c1e;
+  --text2: #5f6368;
+  --bg2: #eceef0;
+  --menu-bg: rgba(240, 242, 244, 0.85);
+  --track: #eef0f2;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -378,6 +378,20 @@ body {
 .copy-row button:hover { color: var(--text); }
 .switch-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 7px 0; font-size: 13px; }
 .switch-hint { margin: 0 0 6px; }
+/* 设置页右列：几个分区竖着排 */
+.about-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+/* 一排可点选的小按钮（卡片 / 指标）和它上面的小标题 */
+.chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip-label { margin: 12px 0 6px; color: var(--text2); font-size: 12px; }
+.chip-label:first-of-type { margin-top: 0; }
+/* 二选一的分段控件（浅色 / 深色） */
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--bg2); }
+.seg button {
+  border: 0; background: none; color: var(--text2); font: inherit; font-size: 12px; padding: 4px 14px; cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.seg button + button { border-left: 1px solid var(--border); }
+.seg button.active { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
 .toggle {
   flex: none;
   width: 40px; height: 22px; border-radius: 999px; background: var(--border);
@@ -656,4 +670,30 @@ html.panel, html.panel body { background: transparent; }
 /* 列表里的卡片矮一点：一屏能看到三张多 */
 .app.panel { --card-h-sm: 176px; }
 .app.panel .card { cursor: default; }
+/* 面板里纵向空间金贵：一行放得下的读数（CPU 的 S / P / W / °C，温度、风扇的各项）排成一行，
+   不用窄卡那种“标签在上、数字在下”的两行排法 */
+.app.panel .card-value:has(.inline-stats) { align-items: baseline; gap: 6px; }
+.app.panel .card-value:has(.inline-stats) .cluster-values > span { display: inline; }
+.app.panel .inline-stats { display: inline; }
+.app.panel .inline-stats > span:not(.stats-dot), .app.panel .inline-stats .stats-dot { display: inline; }
+.app.panel .cluster-values { gap: 8px; font-size: 12px; }
+.app.panel .readings, .app.panel .readings.compact { font-size: 20px; }
+.app.panel .reading, .app.panel .readings.compact .reading { flex-direction: row; align-items: baseline; gap: 4px; }
+.app.panel .card-value:has(.airflow-values) { align-items: baseline; }
+.app.panel .power-values > span { display: inline; }
+.app.panel .card .power-values { align-items: baseline; font-size: 12px; gap: 8px; }
+.app.panel .card[data-card="power"] .card-value { align-items: baseline; }
+/* 面板里所有硬盘合成一张卡：高度随盘数走 */
+.app.panel .grid-item.auto-height > .card { height: auto; }
+.disk-rows { display: flex; flex-direction: column; gap: 10px; margin-top: 2px; }
+.disk-row { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.disk-line { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; font-size: 12px; }
+.disk-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.disk-space { flex: none; color: var(--text2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.disk-space b { color: var(--text); font-weight: 600; }
+.disk-row.danger .disk-name { color: var(--red); }
+.disk-meta { color: var(--text2); font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.disk-meta .warn { color: var(--amber); }
+.disk-meta .crit { color: var(--red); font-weight: 600; }
+.disk-row .mem-bar { margin-top: 0; }
 .app.panel .card-menu, .app.panel .card-resize, .app.panel .hint { display: none !important; }

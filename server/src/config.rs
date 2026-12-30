@@ -35,8 +35,7 @@ pub struct Config {
     /// 自定义序列卡（R2.3 元功能：series picker，值如 "cpu.load1"）
     #[serde(default)]
     pub custom_series: Vec<String>,
-    /// 顶栏时间控件（预设 + 自定义区间）默认开（用户反馈 2026-12-29：
-    /// "选择时间段的没让我默认关掉"）；设置里可关。
+    /// 已废弃（2026-12-30：设置里的开关删掉了，时间控件始终显示）。留着只为旧 config.json 还能读。
     #[serde(default = "default_true")]
     pub toolbar_time_controls: bool,
     /// 菜单栏托盘读数（"CPU 42% · MEM 18G" 文字）默认关，设置里开（用户反馈 2026-12-29）
@@ -54,18 +53,32 @@ pub struct Config {
     /// 界面风格：见 [`THEMES`]。原生菜单"外观"里切换，前端按它套对应的样式表。
     #[serde(default = "default_theme")]
     pub theme: String,
+    /// 明暗模式：auto 跟随系统 / light / dark。设置页里是“跟随系统”开关 + 浅色 / 深色。
+    /// 只有一种配色的颜色主题（pink）不受它影响。
+    #[serde(default = "default_color_scheme")]
+    pub color_scheme: String,
+    /// Dock 里显不显示图标（默认显示）。关掉后 App 只在菜单栏，外观 / 语言菜单改从菜单栏图标的右键菜单进。
+    #[serde(default = "default_true")]
+    pub dock_icon: bool,
+}
+
+pub const COLOR_SCHEMES: [&str; 3] = ["auto", "light", "dark"];
+
+fn default_color_scheme() -> String {
+    COLOR_SCHEMES[0].to_string()
 }
 
 /// 界面风格，按设计语言命名（顺序 = 外观菜单里的顺序）：
 /// classic 默认深色卡片 · metal 经典金属（OS X Lion）· frosted 毛玻璃（OS X Yosemite 之后）·
-/// glass 液态玻璃（Liquid Glass）· web 现代 Web 控制台 · pink 樱花粉
-pub const THEMES: [&str; 6] = ["classic", "metal", "frosted", "glass", "web", "pink"];
+/// glass 液态玻璃（Liquid Glass）· skeuo 拟物（iOS 5 那一代）· web 现代 Web 控制台 · pink 樱花粉
+pub const THEMES: [&str; 7] = ["classic", "metal", "frosted", "glass", "skeuo", "web", "pink"];
 
 /// 把配置或 API 里的风格名规整成 [`THEMES`] 里的写法；早先按系统版本起的名字仍然认。
 pub fn canonical_theme(name: &str) -> Option<&'static str> {
     let name = match name {
         "aqua" => "metal",
         "macos27" => "glass",
+        "ios5" => "skeuo",
         other => other,
     };
     THEMES.iter().copied().find(|t| *t == name)
@@ -102,6 +115,8 @@ impl Default for Config {
             log_retention_days: default_retention_days(),
             cpu_display_mode: default_cpu_mode(),
             theme: default_theme(),
+            color_scheme: default_color_scheme(),
+            dock_icon: true,
         }
     }
 }
@@ -171,10 +186,22 @@ mod tests {
     }
 
     #[test]
+    fn older_configs_follow_the_system_appearance_and_keep_the_dock_icon() {
+        let mut old = serde_json::to_value(Config::default()).unwrap();
+        old.as_object_mut().unwrap().remove("color_scheme");
+        old.as_object_mut().unwrap().remove("dock_icon");
+        let cfg: Config = serde_json::from_value(old).unwrap();
+        assert_eq!(cfg.color_scheme, "auto");
+        assert!(cfg.dock_icon);
+    }
+
+    #[test]
     fn themes_named_after_os_versions_still_resolve() {
         assert_eq!(canonical_theme("aqua"), Some("metal"));
         assert_eq!(canonical_theme("macos27"), Some("glass"));
         assert_eq!(canonical_theme("pink"), Some("pink"));
+        assert_eq!(canonical_theme("skeuo"), Some("skeuo"));
+        assert_eq!(canonical_theme("ios5"), Some("skeuo"));
         assert_eq!(canonical_theme("windows-xp"), None);
     }
 }

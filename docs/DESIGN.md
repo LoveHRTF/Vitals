@@ -63,7 +63,7 @@
 │  ├─ wifi   CoreWLAN（5s 慢 tick）                                          │
 │  ├─ power  powermetrics：助手 socket 优先 → sudo -n 子进程兜底             │
 │  ├─ thermal NSProcessInfo.thermalState（objc msgSend）                     │
-│  ├─ device sysctl/IORegistry/statfs/CGDisplay/fdesetup/tmutil/SPUSB        │
+│  ├─ device sysctl/IORegistry/statfs/CGDisplay/fdesetup                     │
 │  └─ selfmon proc_pid_rusage 自身 CPU/RSS                                   │
 │        │                                                                  │
 │        ▼                                                                  │
@@ -123,7 +123,7 @@
 | 风扇转速 | SMC `FNum` + `F{i}Ac` | 否 | 用户态直读（80B ABI）；助手广播后备；见风扇降级链。无风扇机型没有 `FNum` 键（结果码 0x84），与读失败区分 |
 | GPU 温度 | HID gpu 传感器 > SMC `Tg*` > HID tdev | 否 | 三级优先级；`Tg*` 按前缀枚举（各代键名不同）；诊断写明实际来源 |
 | ANE 利用率 | — | — | 无路径，恒 None |
-| 设备静态信息 | sysctl + IORegistry + statfs + CGDisplay + `fdesetup` + `tmutil` + SPUSB | 否 | tmutil 需 Full Disk Access（P18），失败 → None |
+| 设备静态信息 | sysctl + IORegistry + statfs + CGDisplay + `fdesetup` | 否 | 起子进程的几项在后台线程取，取到后并进设备信息 |
 | 自身 CPU/RSS | `proc_pid_rusage` | 否 | About 诊断卡（P9） |
 
 ### 4.1 特权助手：root LaunchDaemon + unix socket
@@ -211,7 +211,7 @@ selector 恒 2。读一个 key 两遍：`command=9 GET_KEY_INFO` 取 info.size/t
               "serial": "...", "computer_name": "...", "os_build": "...",
               "storage_total_gb": 0, "storage_free_gb": 0,
               "display_w": 0, "display_h": 0, "refresh_hz": 120,
-              "filevault": "Off", "tm_latest": null, "usb_devices": [] },
+              "filevault": "Off" },
   "cpu":  { "util": 0.42, "per_core": [0.31, …], "p_residency": 0.61, "e_residency": 0.23,
             "package_w": 8.4, "board_w": 16.2, "temp_c": 54.2, "load": [3.4,3.5,3.3],
             "freq_p_mhz": 3997, "freq_e_mhz": 2525, "throttled": false,
@@ -254,7 +254,7 @@ selector 恒 2。读一个 key 两遍：`command=9 GET_KEY_INFO` 取 info.size/t
 // GET /api/v1/config → {port, lan_enabled(生效值), lan_persisted, token, powermetrics_enabled,
 //                       autostart(信息), lan_url, mdns_name, running, started_ms, build,
 //                       hidden_cards, card_order, card_sizes, custom_series,
-//                       toolbar_time_controls, tray_readout, tray_popover, theme, log_retention_days, cpu_display_mode, rev}
+//                       tray_readout, tray_popover, theme, color_scheme, dock_icon, log_retention_days, cpu_display_mode, rev}
 // POST /api/v1/config 同上子集 patch；autostart 另触发 LaunchAgent install/uninstall
 
 // GET /api/v1/export?series&from&to&format=csv|json&filename
@@ -306,7 +306,7 @@ v0.4 设计的七项阈值状态机（CPU 温度/内存压力/功耗/SSD 温度/
 └──────────────┴───────────────┴──────────────┴───────────────┘
 ```
 
-- **卡片交互**：⋯ 菜单隐藏（CPU 卡另含四显示模式）；整卡拖拽排序（指针事件自实现——WKWebView HTML5 DnD 的 drop 根本不触发；FLIP 换位动画带门控，否则 1Hz 刷新会误判位移）；右下角手柄拖大/小/特大三档（跟手缩放 + 落档占位指导，档位持久化 `card_sizes`）。
+- **卡片交互**：显示哪些卡片在设置页“卡片”里点选（写 `hidden_cards`；卡片上没有隐藏入口）；CPU 卡 ⋯ 菜单是四种显示模式；整卡拖拽排序（指针事件自实现——WKWebView HTML5 DnD 的 drop 根本不触发；FLIP 换位动画带门控，否则 1Hz 刷新会误判位移）；右下角手柄拖大/小/特大三档（跟手缩放 + 落档占位指导，档位持久化 `card_sizes`）。
 - **大数字取值链**：最新 WS 帧（≤3s）→ snapshot（REST 轮询）→ 默认值。
 - **GPU 卡**：大数字 = 利用率（powermetrics GPU HW active residency，需特权助手/免密 sudo）；利用率图固定 0–100%，每 20% 一条网格线。无利用率时回退到功耗或温度，使用对应单位。展开视图分开显示利用率、功耗和温度，GPU 利用率已是百分数。
 - **CPU 和 GPU 卡**均在主行末尾用 12px 次要文字显示功耗和温度，缺测项省略。CPU 卡在总利用率旁以次要文字显示各集群利用率，按 perflevel 排列。小卡空间不足时只留 S、P、E 等类型字母。
@@ -333,7 +333,7 @@ v0.4 设计的七项阈值状态机（CPU 温度/内存压力/功耗/SSD 温度/
 
 ### About 页（四卡）
 
-本机配置 / 服务与访问（保留时长、时间控件开关、托盘读数开关、端口、LAN 地址、token、mDNS）/ 采集器诊断（collector 行 + power 授权按钮 + 助手状态/安装 + 自身占用 + 版本）/ 自定义序列卡（28 个可选序列 chip）。
+本机配置 / 外观与菜单栏（明暗跟随系统 + 浅色 / 深色、Dock 图标、菜单栏读数、菜单栏面板；`IS_LOCAL` 才显示）/ 服务与访问（保留时长、局域网访问、端口、LAN 地址、token、mDNS）/ 卡片（主界面卡片 chip + 附加指标卡 chip，同一种点选）/ 采集器诊断（collector 行 + power 授权按钮 + 助手状态/安装 + 自身占用 + 版本）。用词：macOS 顶上那一条一律叫“菜单栏 / Menu bar”；开关用名词命名。
 
 ### 手机 / 平板（经局域网访问）
 
@@ -355,13 +355,14 @@ v0.4 设计的七项阈值状态机（CPU 温度/内存压力/功耗/SSD 温度/
 
 ### 界面风格（`config.theme`）
 
-上面的规范是默认风格 `classic`。另有五套，按设计语言命名（`metal` 经典金属、`frosted` 毛玻璃、`glass` 液态玻璃、`web` 现代 Web、`pink` 樱花粉；旧名 `aqua` / `macos27` 由 `config::canonical_theme` 映射到 `metal` / `glass`），原生菜单"外观 / Appearance"里切换：
+上面的规范是默认风格 `classic`。另有六套，按设计语言命名（`metal` 经典金属、`frosted` 毛玻璃、`glass` 液态玻璃、`skeuo` 拟物、`web` 现代 Web、`pink` 樱花粉；旧名 `aqua` / `macos27` / `ios5` 由 `config::canonical_theme` 映射到 `metal` / `glass` / `skeuo`），原生菜单"外观 / Appearance"里切换：
 
 | `theme` | 设计依据 | 要点 |
 |---|---|---|
 | `glass` | Liquid Glass（26 引入，27 改成整条磨砂顶栏、提高对比度） | 顶栏 `position: absolute` 浮在内容上，内容从下面滚过（`--topbar-h` 由 TopBar 的 ResizeObserver 写入，给内容留位）；控件是玻璃胶囊；卡片半透明 + 上缘高光 + 细亮边，圆角 24px；系统色；字体是系统的 SF Pro（不用圆体）；弹层带着模糊凝出来 |
 | `metal` | OS X Lion（10.7） | 工具栏和标题栏是带细颗粒（SVG 噪点）的金属渐变 `#e4e4e4 → #b4b4b4` 加白色浮雕字；主区域是 Lion 窗口内容区的浅灰 `#ededed`（亚麻布在 Lion 里只在窗口后面，不用）；按钮是灰白渐变小圆角，选中是压下去的深灰，默认动作是蓝色并且会呼吸；滚动条用系统的。卡片是"非活跃窗口"（浅色标题栏，用负 margin 顶到卡片边缘，内容区宽度不变），悬停变成"活跃窗口"（深一档的金属经 `::before` 淡入）。展开视图是活跃窗口，`.close-row` 变标题栏，只有红色关闭按钮。字体全部是 Lucida Grande + 黑体-简。颜色全部走 `metal.css` 顶部的变量；深色（石墨灰，Lion 没有深色模式，自己设计的）在 `@media (prefers-color-scheme: dark)` 里只改变量，造型一条规则都不重写 |
 | `frosted` | OS X Yosemite – macOS 10.15 | 扁平白色小圆角控件、磨砂工具栏（浮在内容上，同 `glass`）、半透明卡片压在彩色底上、Helvetica Neue（中文冬青黑体）细体大数字、当时的系统色；展开视图是磨砂窗口，只有扁平的红色关闭按钮。跟随深浅色 |
+| `skeuo` | iOS 5 | 光泽蓝灰导航栏（上半截高光）+ 白色浮雕标题；细条纹底；卡片是白色 9px 圆角分组单元格，卡片标题是通栏的蓝灰小标题条（负 margin 做出来，卡片内宽不变）；ON / OFF 滑动开关、带立体边的分段控件（时间预设、浅色 / 深色）、凹槽里的光泽进度条、黑色半透明气泡；Helvetica Neue 粗体数字（中文黑体-简）；展开视图自下滑入，自带导航栏和蓝色“完成”。深色是自己设计的：黑色半透明导航栏 + 深色亚麻布，只换变量 |
 | `pink` | 樱花粉 | 粉色波点底、奶粉色 22px 圆角卡片加实心"贴纸"阴影、Fredoka（随包内嵌；中文正文圆体、标题娃娃体）、药丸形控件、粉色渐变选中态、糖果色序列、开关圆钮上有爱心。**没有纯白**：白底用 `--cream`，白字用 `--milk`。动效都带回弹。颜色主题：只有这一种配色，不跟随系统深浅色 |
 | `web` | 当下的 Web 控制台（中性色 + 发丝边框那一路） | 近黑 / 纯白底、点阵网格、1px 边框、圆角 10px、大写小标题、小号数据文字等宽（大数字不用等宽字体：小数点占一整格太松）、强调色 = 前景色（选中态反色）、焦点环 |
 
@@ -371,12 +372,15 @@ v0.4 设计的七项阈值状态机（CPU 温度/内存压力/功耗/SSD 温度/
 - **颜色只有一个出处：CSS 变量。** `--green/--amber/--blue/--red/--violet`（数据序列）、`--accent/--accent-ink`（选中态）、`--grid/--track`（图表）。canvas 和 uPlot 读不了 CSS 变量，统一经 `web/src/theme.ts` 的 `palette()` 取计算值；序列色必须写成 6 位十六进制（要拼透明度）。
 - **切换 = 整棵树重新挂载**（`<div class="app" key={theme-scheme}>`）：图表颜色是画的时候读的，重挂最简单也最不容易漏。系统深浅色变化走同一条路。
 - **首帧不闪**：上次的风格存在 `localStorage`，`index.html` 的内联脚本在样式表生效前就设好 `data-theme`；服务端配置到手后以配置为准。
-- **原生窗口**：标题栏是透明的，露出窗口底色，`apply_window_theme` 按风格和深浅色给它上色，让它和顶栏接上；只有颜色主题 `pink` 把窗口固定成浅色（标题栏和网页的 `prefers-color-scheme` 一起变），其余风格都跟随系统。规则：**新风格必须有明暗两套，除非它本身就是一种颜色的主题**（`tests/theme_test.mjs` 按实际画出来的底色和字色亮度检查）。`classic` 不动窗口底色。
+- **原生窗口**：标题栏是透明的，露出窗口底色，`apply_window_theme` 按风格和深浅色给它上色，让它和顶栏接上；明暗由 `config.color_scheme`（`auto` / `light` / `dark`）定：`forced_appearance` 算出窗口该固定成哪一种（`pink` 永远浅色，`auto` 不固定），主窗口和面板窗口都 `set_theme`；页面这边 `applyScheme` 把实际的明暗写到 `<html data-scheme>`，所有风格的明暗样式都挂在 `:where([data-scheme="dark|light"])` 上而不是 `@media (prefers-color-scheme)`（`:where` 不加权重，原来的覆盖顺序不变；`index.html` 的内联脚本在首帧前就按上次的设置写好，不闪）。设置页改了以后，页面立即换，原生这一侧靠 2 秒一次的配置轮询跟上（`Settings` / `apply_settings`）。规则：**新风格必须有明暗两套，除非它本身就是一种颜色的主题**（`tests/theme_test.mjs` 按实际画出来的底色和字色亮度检查）。`classic` 不动窗口底色。
 - **展开视图不是可管理的窗口**：任何风格下标题栏都只有关闭，没有最小化 / 放大。
 - **设置图标按风格画**（`icons.tsx` 的 `SettingsIcon`）：默认是线条齿轮，`metal` 是 Lion 的实心操作齿轮，`frosted` 是 Yosemite 系统偏好设置式的细齿齿轮，`glass` 是 gearshape，`web` 是圆润的线条齿轮，`pink` 是中间有爱心的小花。齿形由 `gear(齿数, 外径, 内径, 齿顶宽, 齿根宽)` 生成。
 - **动效**：公共变量 `--t-fast / --t / --t-slow`、`--ease`、`--spring` 定在 `styles.css` 的"动效"一节，风格文件只改变量和关键帧名。展开窗口的 `transform-origin` 由 ExpandedChart 设成被点卡片的中心；关闭先加 `.closing` 放退场动画（150 ms）再卸载。卡片的悬停位移用独立的 `translate / scale / rotate` 属性，不占 `transform`（`transform` 留给拖拽和 FLIP）。`prefers-reduced-motion` 下全部关闭。
 - **配置版本号**：`AppState.config_rev` 每次保存 +1，配置响应带 `rev`，每秒的快照带 `config_rev`。页面发现两者不一致就重取配置（失败了下一秒再来），并拒收 `rev` 比手里旧的回包。所有页面（桌面窗口、局域网网页、菜单栏面板）靠这个保持一致，原生菜单发的 `vitals-config` 事件只是让桌面窗口更快一点。
 - **拖拽排序**（Monitor.tsx）：格子留在网格里当落点（虚线框），里面的 `.card` 用内联 `transform` 浮起来跟着光标；拖动中直接改乐观顺序 `orderOpt`，其他卡片走 FLIP 滑动；命中判断用每张卡"最终落在哪"（把 FLIP 的 transform 反算掉），否则滑到一半的卡片会被再次命中来回换；拖拽期间每帧判断一次并处理边缘自动滚动；松手时卡片过渡回落点，Esc 取消。
+- **Dock 图标与菜单栏图标**：`scripts/make-icons.mjs` 用同一条心电折线画出菜单栏模板图标和每套风格的 Dock 图标（`app/icons/dock/<风格>-<dark|light>.png`，各风格只换底板材质）。App 里 `refresh_dock_icon` 按当前风格和实际明暗用 `NSApplication.applicationIconImage` 换图（风格、明暗设置、系统外观变化时都调）；包里的静态图标是默认风格深色那张，App 没在运行时 Dock / Finder 显示它。`dock_icon = false` 时 `set_dock_visibility(false)`（进程变成 UIElement）：没有 App 菜单栏，所以菜单栏图标的右键菜单里另有一份外观 / 语言（`menu_set` 建两份，`Menus::sync` 一起更新），关主窗口改为收起。
+- **缺数据**：`web/src/gaps.ts` 的 `gapThreshold`（中位采样间隔 ×3，至少 +2 秒）。`Sparkline` 把点切成几段各画各的线和面积；`ExpandedChart` 在缺口中点插一个 `null`（uPlot 断线），对齐多条序列时补的空位用 `undefined`（不断线），`spanGaps: false`。服务端采样循环先空采一轮（差分量第一轮是 0，不入库）。
+- **菜单栏面板的排版**：`.app.panel` 下取消窄卡的“标签在上、数字在下”堆叠，读数一行排开；`IS_PANEL` 时所有 `disk-*` 卡换成一张 `disks` 卡（`.disk-row`：名字 + 可用 / 总量、占用条、读写 · 温度 · 健康度），高度随盘数。
 - **菜单栏面板**：同一个前端加 `?panel=1`（`panel.ts` 的 `IS_PANEL`）：没有顶栏，网格强制单列，卡片固定小号且不可拖、不可改大小、不展开；底部两个按钮导航到 `/__panel/open|quit`，由原生外壳的 `on_navigation` 拦下执行。原生侧是第二个无边框透明置顶窗口（`ensure_panel / toggle_panel / panel_frame`），设置开着时预先建好、左键点托盘图标切换显示、失焦收起；右键仍是菜单。
 - `glass` / `frosted` 的卡片不用 `backdrop-filter`：卡片下面是静态背景，模糊了也看不出区别，白白每秒重算。真正的背景模糊只给顶栏、菜单和展开视图。 展开窗口的底色不透明度在 0.9 以上：没有模糊时背后的大数字也不能透上来。
 
@@ -408,7 +412,6 @@ v0.4 设计的七项阈值状态机（CPU 温度/内存压力/功耗/SSD 温度/
 | smartctl 是可选外部依赖 | 低 | 候选路径查找 + system_profiler 降级档 |
 | 明文 HTTP + token 可嗅探 | 低 | 默认 loopback；LAN 是显式行为 |
 | 未签名 .app | 低 | 本地构建定案，右键打开 |
-| tmutil 需 Full Disk Access | 低 | About TM 行 "—"（P18） |
 | Wi-Fi SSID 需定位权限 | 低 | 空串降级（P19） |
 | 监控自身占用 | 低 | 自监控可见（About），1Hz 纯差分 |
 

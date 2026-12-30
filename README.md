@@ -14,7 +14,7 @@ Mac 硬件监控 Dashboard（Strata 风格）：单个 Rust 二进制 `vitalsd`�
   - 温度卡主行与风扇读数均用中点分隔。前、后风道均温与 CPU 和 GPU 温度同行，悬停可看各风道探头。副行显示可用的电池温度及异常热状态。各风扇单独绘制实时、历史曲线，停转显示 0 rpm。
   - 无电池 / 无风扇的机型不显示对应卡，自定义序列卡和 About 的可选序列里也不出现风扇 / 电池项（风扇以 SMC 没有 `FNum` 键或 `FNum=0` 为准，见下文）。
   - 适配 M1 到 M6：核心种类、数量和排列都读系统报告的，不按机型写死（见"机型适配"）。
-  - 卡片 ⋯ 菜单可隐藏（CPU 卡菜单另含显示模式切换）；整卡拖拽排序（指针事件自实现，WKWebView 兼容）；右下角手柄拖拽切换三档大小（小 / 大 / 特大，FLIP 动画 + 落档占位指导）。全部持久化到 config。
+  - 显示哪些卡片在设置页的“卡片”里选（主界面卡片和附加指标卡是同一排可点选的标签；卡片上没有“隐藏”）。CPU 卡的 ⋯ 菜单只有显示模式切换；整卡拖拽排序（指针事件自实现，WKWebView 兼容）；右下角手柄拖拽切换三档大小（小 / 大 / 特大，FLIP 动画 + 落档占位指导）。全部持久化到 config。
   - About 页可勾选"自定义序列卡"，在网格末尾追加迷你卡（实时值 + sparkline）。
 - **CPU 卡四种显示模式**（⋯ 菜单切换，`config.cpu_display_mode` 持久化；旧值 `core` 按 `core-all` 处理）：
   - `total` 总利用率单图（默认）；
@@ -23,7 +23,8 @@ Mac 硬件监控 Dashboard（Strata 风格）：单个 Rust 二进制 `vitalsd`�
   - `core-all` 每核一张细图（卡内可滚动）。
   - 分类型双图模式强制 CPU 卡特大档。纵轴一律固定 0–100%。大数字恒为总利用率。
 - **卡片展开视图**：uPlot 范围图，拖拽 zoom（回写顶栏时间范围）、双击重置、shift+拖拽平移、共享 crosshair、min/max/mean legend、Cmd/Ctrl+click 加点注释、Cmd+drag 加区域注释、"对比上一周期"虚线叠绘、导出 CSV/JSON。CPU 展开含逐核热力图；进程 / 网络 / SSD 展开为表格。
-- **时间范围**默认使用滚动的 5m 窗口。可选 15m、1h、6h、24h、7d、30d 或自定义区间。预设下主界面图表每 3 秒刷新，当前读数仍按秒更新。时间栏可在 About 中隐藏。
+- **时间范围**默认使用滚动的 5m 窗口。可选 15m、1h、6h、24h、7d、30d 或自定义区间。预设下主界面图表每 3 秒刷新，当前读数仍按秒更新。
+- **缺数据不连线**：App 没在运行、电脑睡眠、某个传感器那段时间读不到——图上那一段就是空的，不会用一根直线把前后两点连起来。判定：相邻两点的间隔超过正常采样间隔的 3 倍（且至少多 2 秒）算缺口（`web/src/gaps.ts`），卡片小图和展开图都在缺口处断开。服务启动时先空采一轮再开始记，所以每次启动不再多出一个 0。
 - **界面语言**默认英语。在 macOS 原生菜单栏打开 **Language**（界面是中文时叫 **语言**），选择 **English** 或 **简体中文**——语言名始终用它自己的文字。选择保存在本机配置中，即时生效。
 - **界面风格**六套，按设计语言命名，在原生菜单栏的 **Appearance**（中文界面下叫 **外观**）里切换，即时生效并保存（`config.theme`）。经局域网访问的手机 / 浏览器用的是同一套风格。
   | 菜单项 | `theme` | 样子 |
@@ -32,10 +33,11 @@ Mac 硬件监控 Dashboard（Strata 风格）：单个 Rust 二进制 `vitalsd`�
   | Frosted Glass / 毛玻璃 | `frosted` | OS X Yosemite 之后那一代：扁平控件、磨砂工具栏和窗口、半透明卡片压在柔和的彩色底上、Helvetica Neue 细体大数字 |
   | Liquid Glass / 液态玻璃 | `glass` | 整条磨砂玻璃顶栏浮在内容上方，玻璃胶囊控件，半透明大圆角卡片，系统色，系统字体 SF Pro |
   | Classic Metal / 经典金属 | `metal` | OS X Lion 那一代：带细颗粒的金属渐变工具栏和标题栏、灰白小圆角按钮、Lucida Grande；浅灰窗口底色上一张张带标题栏的小窗口（鼠标移上去变成活跃窗口），展开视图是窗口。浅色是 Lion 本来的样子；深色是同一套造型换成石墨灰（Lion 没有深色模式，这一版是自己设计的） |
+  | Skeuomorphic / 拟物 | `skeuo` | iOS 5 那一代：带光泽的蓝灰导航栏和白色浮雕字、细条纹底、白色圆角分组卡片配蓝灰小标题条、ON / OFF 滑动开关、有立体边的分段控件、Helvetica Neue 粗体数字；展开视图是从下面滑上来的一页，右上角一个蓝色“完成”。浅色是 iOS 5 本来的样子；深色是同一套造型换成黑色半透明导航栏和深色亚麻布（iOS 5 没有深色模式，这一版是自己设计的） |
   | Modern Web / 现代 Web | `web` | 现代 Web 控制台：近黑 / 纯白中性底、发丝边框、大写小标题、小号数据文字等宽、点阵网格、选中态反色 |
   | Sakura Pink / 樱花粉 | `pink` | 粉色波点底、奶粉色大圆角贴纸卡片（没有纯白）、圆头胖字 Fredoka（随包内嵌）、药丸形控件、糖果色曲线、带回弹的动画。颜色主题，只有这一种配色 |
 
-  菜单里的顺序是：默认、经典金属、毛玻璃、液态玻璃、现代 Web、樱花粉。除了樱花粉这种颜色主题只有一种配色，其余五套都有明暗两套，跟随系统的浅色 / 深色外观。字体跟各自的年代走（Lion = Lucida Grande，Yosemite = Helvetica Neue，液态玻璃 = SF Pro）；右上角的设置图标每套风格各画各的（Lion 的实心齿轮、Yosemite 的细齿齿轮、gearshape、粉色是一朵小花）。展开视图在任何风格下都只有关闭按钮，不能最小化或放大。改名前的 `aqua` / `macos27` 仍然认，会存成 `metal` / `glass`。风格只换样式（`web/src/themes/*.css` + 一组 CSS 变量），布局、卡片尺寸和功能完全相同；图表（canvas / uPlot）的颜色从当前风格的 CSS 变量读。
+  菜单里的顺序是：默认、经典金属、毛玻璃、液态玻璃、拟物、现代 Web、樱花粉。除了樱花粉这种颜色主题只有一种配色，其余六套都有明暗两套：默认跟随系统的浅色 / 深色外观，在设置页关掉“明暗跟随系统”后可以固定成浅色或深色（`color_scheme`：`auto` / `light` / `dark`）。字体跟各自的年代走（Lion = Lucida Grande，Yosemite = Helvetica Neue，液态玻璃 = SF Pro）；右上角的设置图标每套风格各画各的（Lion 的实心齿轮、Yosemite 的细齿齿轮、gearshape、粉色是一朵小花）。展开视图在任何风格下都只有关闭按钮，不能最小化或放大。改名前的 `aqua` / `macos27` 仍然认，会存成 `metal` / `glass`；`ios5` 存成 `skeuo`。风格只换样式（`web/src/themes/*.css` + 一组 CSS 变量），布局、卡片尺寸和功能完全相同；图表（canvas / uPlot）的颜色从当前风格的 CSS 变量读。
   网页（局域网里的手机 / 浏览器）上没有换风格的入口，但它始终和桌面一致：配置每次保存都会让版本号 `rev` +1，每秒的快照带着这个版本号（`config_rev`），页面发现不一致就重新取配置，所以桌面菜单一换，开着的网页约 1 秒内跟着换，不用刷新。
 - **动效**：展开卡片时窗口从被点的卡片位置放大出来，关闭时缩回；页面切换、菜单、开关、按钮、时间输入框都有过渡，每套风格的节奏不同（现代 Web 最快，粉色带回弹）。系统开了"减少动态效果"时全部关闭。
 - **拖拽排序**：按住卡片拖动，卡片浮起来跟着光标，原位留下虚线落点；光标移到哪张卡片上，其他卡片立刻滑开让位；松手后卡片飞进落点。拖到窗口上下边缘自动滚动，Esc 取消。
@@ -43,9 +45,10 @@ Mac 硬件监控 Dashboard（Strata 风格）：单个 Rust 二进制 `vitalsd`�
 - **历史保留**（`store/db.rs`）：三档 SQLite 宽表——raw 1s×24h → 降采样 1min×90d → 5min×1y。compaction 每小时跑一次：>24h 的 1s 折进 1m，再按 `log_retention_days`（About 页可改，**默认 7 天**）把三张表的过期数据全删。因此默认配置下 30d 预设只有最近 7 天有数据；保留时长调到 90 天以上才会用到 5min 档。`step=auto` 查询目标 ~600 点/序列，档位选择同时看范围长度与窗口新旧。
 - **注释**：手动注释（展开视图 Cmd+click 加点 / Cmd+drag 加区域）与系统注释（启动时 uptime < 1h 写一条重启记录）以图上垂直线 / 区域阴影呈现。**事件页已删**（用户反馈没用：顶栏按钮、Events 视图、About 入口全部移除）；旧库 `kind='alert'` 行保留但不返回。
 - **纵轴约定**：功耗 / 风扇 / 磁盘 / 网络 / 进程从 0 起；内存 0–总内存；CPU / GPU 利用率固定 0–100%；电池 0–100%。有固定上限的图（CPU / GPU 利用率 / 内存 / 电池）画上下限实线 + 每 20% 虚线网格（secondary 色）。温度卡 CPU + GPU 双线重叠；功耗卡整机面积主线 + CPU / GPU secondary 线；GPU 卡大数字 = 利用率。
-- **About 页**（四卡）：本机配置（名称/芯片/机型/核心/内存/存储/显示器/系统/序列号/运行时间/刷新率/FileVault/Time Machine/USB）；服务与访问（日志保留时长、**允许局域网访问开关**、顶栏时间控件开关、托盘读数开关、端口、可复制的 LAN 地址与 token、mDNS 名）；采集器诊断（每个 collector 状态、vitalsd 自身 CPU/RSS、特权助手状态与安装按钮、powermetrics 授权按钮）；自定义序列卡（series picker）。**没有阈值编辑、没有通知渠道配置**——告警已删。
-- **托盘**：菜单只有"打开 Vitals / 退出"（LAN / 开机自启开关已移除，见下文"暴露到局域网"）。菜单栏文字读数 "CPU 42% · MEM 18G"（2s 刷新）**默认关闭**，在 About 页打开（`tray_readout`）。App 内嵌的 server 出错会在 2s 后自动重启。
-- **菜单栏面板**（`tray_popover`，默认关，在设置页"点菜单栏图标时显示状态面板"打开）：开启后左键点菜单栏图标弹出一个小面板，用当前界面风格把所有卡片排成一列（只看，不能拖、不展开），底部是"打开 Vitals"和"退出"；右键仍是原来的菜单。点到面板外面就收起。
+- **设置页**（五卡）：本机配置（名称/芯片/机型/核心/内存/存储/显示器/系统/序列号/运行时间/刷新率/FileVault）；外观与菜单栏（明暗跟随系统、Dock 图标、菜单栏读数、菜单栏面板；只在这台 Mac 上打开时显示，从别的设备访问时没有这一卡）；服务与访问（日志保留时长、**局域网访问开关**、端口、可复制的 LAN 地址与 token、mDNS 名）；卡片（主界面卡片 + 附加指标卡，点一下显示 / 不显示）；采集器诊断（每个 collector 状态、vitalsd 自身 CPU/RSS、特权助手状态与安装按钮、powermetrics 授权按钮）。开关的名字都是名词（“局域网访问”“菜单栏面板”），macOS 顶上那一条统一叫“菜单栏 / Menu bar”。**没有阈值编辑、没有通知渠道配置**——告警已删。
+- **菜单栏图标**：右键菜单是 打开 Vitals / 外观 / 语言 / 退出（外观和语言在这里也有一份，因为关掉 Dock 图标后 App 没有自己的菜单栏菜单）。菜单栏文字读数 "CPU 42% · MEM 18G"（2s 刷新）**默认关闭**，在设置页打开（`tray_readout`）。
+- **Dock 图标**：每套界面风格一张（明暗各一张，樱花粉一张），换风格、换明暗时 Dock 里的图标跟着换；和菜单栏图标是同一条心电线，只是材质不同。全部由 `node scripts/make-icons.mjs` 生成。设置页可以关掉 Dock 图标（`dock_icon`，默认开）：关掉后 App 只留在菜单栏，关主窗口只是收起，从菜单栏图标重新打开。App 内嵌的 server 出错会在 2s 后自动重启。
+- **菜单栏面板**（`tray_popover`，默认关，在设置页“菜单栏面板”打开）：开启后左键点菜单栏图标弹出一个小面板，用当前界面风格把所有卡片排成一列（只看，不能拖、不展开）。为了省纵向空间，一行放得下的读数都排在一行（CPU 的 S / P / W / °C 跟在大数字后面），所有硬盘合成一张“硬盘”卡、一块盘两行；底部是"打开 Vitals"和"退出"；右键仍是原来的菜单。点到面板外面就收起。
 - **前端健壮性**：ErrorBoundary 兜底 + JS 错误遥测（`POST /api/v1/client-log` → `client-errors.log`，512KB 轮转）；WS 断连 watchdog（断 >15s 且 snapshot API 活着 → 自动刷新页面，10 分钟内最多 3 次）；WS 指数退避重连。
 
 - **局域网访问**：About 页"服务与访问"卡里的"允许局域网访问"开关，即时生效并持久化。打开后同卡显示 LAN 地址、token 和 mDNS 名；关闭后已经连着的远程设备也立刻断开。托盘菜单里没有这一项。"开机自启"在界面上没有开关，只能通过命令行或 API 设置，见下文。
@@ -172,7 +175,7 @@ sudo rm /Library/LaunchDaemons/com.vitals.helper.plist /Library/PrivilegedHelper
 ## 配置与数据
 
 - 目录：`~/Library/Application Support/Vitals/`（环境变量 `VITALS_HOME` 可覆盖）。
-  - `config.json`（权限 0600）：`port`、`lan_enabled`、`language`、`token`、`powermetrics_enabled`、`autostart`（信息字段）、`hidden_cards`、`card_order`、`card_sizes`、`custom_series`、`toolbar_time_controls`（默认 true）、`tray_readout`（默认 false）、`tray_popover`（默认 false）、`log_retention_days`（默认 7）、`cpu_display_mode`（默认 `total`）、`theme`（默认 `classic`；另有 `macos27` / `aqua` / `web`，其他值被忽略）。旧 config 里的告警字段（thresholds/notify/silence）加载时被忽略，下次保存即消失。
+  - `config.json`（权限 0600）：`port`、`lan_enabled`、`language`、`token`、`powermetrics_enabled`、`autostart`（信息字段）、`hidden_cards`、`card_order`、`card_sizes`、`custom_series`、`tray_readout`（默认 false）、`tray_popover`（默认 false）、`color_scheme`（默认 `auto`）、`dock_icon`（默认 true）、`log_retention_days`（默认 7）、`cpu_display_mode`（默认 `total`）、`theme`（默认 `classic`；另有 `metal` / `frosted` / `glass` / `skeuo` / `web` / `pink`，其他值被忽略）。旧配置里的 `toolbar_time_controls` 不再起作用（时间预设始终显示）。旧 config 里的告警字段（thresholds/notify/silence）加载时被忽略，下次保存即消失。
   - `vitals.db`：serve 模式的采样（三档宽表 + per_core/temps/disks JSON blob）与注释。
   - `client-errors.log`：前端 JS 错误遥测（512KB 轮转为 `.log.1`）。
 - token：首次启动随机生成 12 字节 hex，**明文存在 `config.json`，不进 Keychain**（代码里没有任何 Keychain 调用）。把 token 置空等于关闭鉴权。
@@ -276,7 +279,7 @@ server/            vitalsd：ffi（mach / IOKit / CF / dispatch，全手写无 b
                    + store（ring 300 帧 / SQLite 三档）+ api + mdns + service + seed
 server/src/bin/    vitals-helper（root 特权助手）
 server/proto/      私有 API 的 C 原型（SMC / 风扇转速 fanrpm.c；`build.sh` 编译，产物不入库）
-app/               Tauri 2 shell（窗口、托盘、内嵌 serve、崩溃自愈）；图标由 `gen_icons.py` 生成
+app/               Tauri 2 shell（窗口、托盘、内嵌 serve、崩溃自愈）；图标由 `scripts/make-icons.mjs` 生成
 web/               React 19 + Vite + TS + zustand + uPlot 前端
 scripts/           build-app.sh：一条命令构建、签名并打包可分发的 App
 tests/             Playwright UI 脚本（r2_ui_test.mjs、click_tour.mjs、mobile_lan_test.mjs、topology_ui_test.mjs、theme_test.mjs、panel_test.mjs）与负载脚本（load/）

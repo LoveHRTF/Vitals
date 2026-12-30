@@ -20,8 +20,6 @@ export interface DeviceInfo {
   display_h?: number
   refresh_hz?: number | null
   filevault?: string
-  tm_latest?: string | null
-  usb_devices?: string[]
 }
 
 export interface CpuMetrics {
@@ -154,7 +152,6 @@ export interface ConfigResponse {
   /** 卡片大小档位：0=小 1=大(2列) 2=特大(2列×2倍高)；缺省按内置默认 */
   card_sizes?: Record<string, number>
   custom_series?: string[]
-  toolbar_time_controls?: boolean
   tray_readout?: boolean
   /** 点菜单栏图标时弹出状态面板 */
   tray_popover?: boolean
@@ -164,8 +161,12 @@ export interface ConfigResponse {
   log_retention_days?: number
   /** CPU 卡显示模式（补17）：total / type / core */
   cpu_display_mode?: string
-  /** 界面风格：classic / metal / frosted / glass / web / pink */
+  /** 界面风格：classic / metal / frosted / glass / skeuo / web / pink */
   theme?: string
+  /** 明暗模式：auto 跟随系统 / light / dark */
+  color_scheme?: 'auto' | 'light' | 'dark'
+  /** Dock 里显不显示图标 */
+  dock_icon?: boolean
 }
 
 export interface HistoryResponse {

@@ -12,6 +12,7 @@ const THEMES = {
   metal: { radius: '5px', valueFont: /^"?Lucida Grande/i, bodyFont: /^"?Lucida Grande/i, green: '#62c44e' },
   frosted: { radius: '8px', valueFont: /^"?Helvetica Neue/i, bodyFont: /^"?Helvetica Neue/i, green: '#4cd964' },
   glass: { radius: '24px', valueFont: /^-apple-system/i, bodyFont: /^-apple-system/i, green: '#30d158' },
+  skeuo: { radius: '9px', valueFont: /^"?Helvetica Neue/i, bodyFont: /^"?Helvetica Neue/i, green: '#5fd068' },
   web: { radius: '10px', valueFont: /Inter/, green: '#34d399' },
   pink: { radius: '22px', valueFont: /^"?Fredoka/i, bodyFont: /^"?Fredoka/i, green: '#1fb894', scheme: 'light' },
 }
@@ -41,7 +42,7 @@ async function fingerprint(page) {
         const painted = el => {
           const chain = []
           for (let node = el; node; node = node.parentElement) chain.unshift(node)
-          let under = matchMedia('(prefers-color-scheme: dark)').matches && root.colorScheme !== 'light' ? [0, 0, 0] : [255, 255, 255]
+          let under = document.documentElement.dataset.scheme === 'dark' && root.colorScheme !== 'light' ? [0, 0, 0] : [255, 255, 255]
           for (const node of chain) {
             const [r, g, b, a] = parse(getComputedStyle(node).backgroundColor)
             under = [r * a + under[0] * (1 - a), g * a + under[1] * (1 - a), b * a + under[2] * (1 - a)]
@@ -216,6 +217,70 @@ await withUi(async page => {
   assert.equal((await config(page)).theme, 'metal', 'the old name "aqua" maps to metal')
   await setTheme(page, 'macos27')
   assert.equal((await config(page)).theme, 'glass', 'the old name "macos27" maps to glass')
+
+  await setTheme(page, 'ios5')
+  assert.equal((await config(page)).theme, 'skeuo', '"ios5" maps to skeuo')
+
+  // 明暗模式：默认跟随系统；设成浅色 / 深色后不管系统是什么都用设定的那一套
+  const setScheme = color_scheme => page.request.post('/api/v1/config', { data: { color_scheme } })
+  assert.equal((await config(page)).color_scheme, 'auto', 'a fresh config follows the system appearance')
+  for (const theme of ['classic', 'metal', 'frosted', 'glass', 'skeuo', 'web']) {
+    await setTheme(page, theme)
+    for (const [system, setting, want] of [['dark', 'light', 'light'], ['light', 'dark', 'dark'], ['dark', 'auto', 'dark'], ['light', 'auto', 'light']]) {
+      await setScheme(setting)
+      await page.emulateMedia({ colorScheme: system })
+      await page.goto('/')
+      await page.locator('[data-card="cpu"] .spark-line').first().waitFor()
+      const got = await fingerprint(page)
+      const label = `${theme}: system ${system}, setting ${setting}`
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.scheme), want, `${label}: <html data-scheme>`)
+      for (const surface of ['page', 'card']) {
+        assert.ok(want === 'dark' ? got.luma[surface] < 0.3 : got.luma[surface] > 0.7, `${label}: ${surface} luminance ${got.luma[surface].toFixed(2)}`)
+      }
+      assert.ok(want === 'dark' ? got.luma.text > 0.75 : got.luma.text < 0.3, `${label}: number colour luminance ${got.luma.text.toFixed(2)}`)
+    }
+  }
+  // 颜色主题只有一套配色，设成深色也不变
+  await setTheme(page, 'pink')
+  await setScheme('dark')
+  await page.goto('/')
+  await page.locator('[data-card="cpu"] .spark-line').first().waitFor()
+  assert.ok((await fingerprint(page)).luma.page > 0.7, 'pink stays light when the setting is dark')
+  await setScheme('sepia')
+  assert.equal((await config(page)).color_scheme, 'dark', 'unknown colour scheme values are ignored')
+
+  // 设置页里的开关：关掉“跟随系统”后出现浅色 / 深色选择，选了马上生效，不用刷新
+  await setTheme(page, 'glass')
+  await setScheme('auto')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.goto('/')
+  await page.locator('[data-card="cpu"] .spark-line').first().waitFor()
+  await page.locator('.topbar > .icon-btn').click()
+  const appearance = page.locator('[data-section="appearance"]')
+  const follow = appearance.locator('.switch-row').first().locator('.toggle')
+  assert.equal(await follow.getAttribute('aria-pressed'), 'true')
+  assert.equal(await appearance.locator('.seg').count(), 0, 'no light / dark choice while following the system')
+  const saved = () => page.waitForResponse(r => r.url().endsWith('/config') && r.request().method() === 'POST')
+  let done = saved()
+  await follow.click()
+  await done
+  assert.equal((await config(page)).color_scheme, 'dark', 'turning "follow system" off keeps what is on screen')
+  const seg = appearance.locator('.seg button')
+  assert.equal(await seg.count(), 2)
+  done = saved()
+  await seg.first().click()
+  await done
+  assert.equal((await config(page)).color_scheme, 'light')
+  await page.waitForFunction(() => document.documentElement.dataset.scheme === 'light')
+  assert.ok(await page.evaluate(() => {
+    const [r, g, b] = getComputedStyle(document.querySelector('.about-card')).color.match(/[\d.]+/g).map(Number)
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.3
+  }), 'the page turns light without a reload')
+  done = saved()
+  await follow.click()
+  await done
+  assert.equal((await config(page)).color_scheme, 'auto')
+  await page.waitForFunction(() => document.documentElement.dataset.scheme === 'dark')
 
   await setTheme(page, 'classic')
 })

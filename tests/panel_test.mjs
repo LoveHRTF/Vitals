@@ -9,7 +9,7 @@ await withUi(async page => {
 
   // 设置页里的开关
   await page.locator('.topbar .icon-btn').last().click()
-  const row = page.locator('.switch-row').filter({ hasText: 'status panel' })
+  const row = page.locator('[data-section="appearance"] .switch-row').filter({ hasText: 'Menu bar panel' })
   await row.waitFor()
   const saved = page.waitForResponse(r => r.url().endsWith('/config') && r.request().method() === 'POST')
   await row.locator('.toggle').click()
@@ -17,10 +17,12 @@ await withUi(async page => {
   assert.equal((await config()).tray_popover, true)
   assert.equal(await row.locator('.toggle').getAttribute('aria-pressed'), 'true')
   // 网页上没有换界面风格的地方（只能在桌面 App 的菜单里换）
-  assert.doesNotMatch(await page.locator('.main').textContent(), /Theme|Appearance|界面风格|主题/)
+  assert.doesNotMatch(await page.locator('.main').textContent(), /Theme|Liquid Glass|Classic Metal|Skeuomorphic|界面风格|主题/)
 
   const actions = []
-  for (const theme of ['classic', 'metal', 'frosted', 'glass', 'web', 'pink']) {
+  const disks = (await (await page.request.get('/api/v1/snapshot')).json()).disk.devices.map(d => d.name)
+  assert.ok(disks.length >= 1)
+  for (const theme of ['classic', 'metal', 'frosted', 'glass', 'skeuo', 'web', 'pink']) {
     assert.ok((await page.request.post('/api/v1/config', { data: { theme } })).ok())
     await page.setViewportSize({ width: 372, height: 660 })
     await page.goto('/?panel=1')
@@ -42,6 +44,15 @@ await withUi(async page => {
         topbar: document.querySelectorAll('.topbar, .card-menu-btn:not([style*="none"])').length,
         chips: [...document.querySelectorAll('.panel-foot .chip')].map(c => c.textContent),
         summary: document.querySelector('.panel-summary').textContent,
+        // 所有硬盘合在一张卡里，一块盘一行
+        diskCards: document.querySelectorAll('[data-card="disks"]').length,
+        diskRows: [...document.querySelectorAll('[data-card="disks"] .disk-row')].map(r => r.dataset.disk),
+        perDisk: document.querySelectorAll('[data-card^="disk-"]').length,
+        diskOverflow: [...document.querySelectorAll('.disk-line')].filter(l => l.scrollWidth > l.clientWidth + 0.5).length,
+        // CPU 的 S / P / W / °C 和大数字在同一行：每一项的标签和数值没有上下叠
+        cpuStacked: [...document.querySelectorAll('[data-card="cpu"] .cluster-values > span, [data-card="cpu"] .inline-stats > span:not(.stats-dot)')]
+          .filter(el => el.getBoundingClientRect().height > 24).length,
+        cpuItems: document.querySelectorAll('[data-card="cpu"] .cluster-values > span').length,
       }
     })
     assert.equal(got.theme, theme, `${theme}: the panel follows the theme`)
@@ -51,6 +62,11 @@ await withUi(async page => {
     assert.equal(got.lefts, 1, `${theme}: one column`)
     assert.ok(got.stacked && got.fits, `${theme}: cards are stacked and fit the panel`)
     assert.equal(got.overflow, 0, `${theme}: no reading overflows`)
+    assert.equal(got.diskCards, 1, `${theme}: one card for all disks`)
+    assert.deepEqual(got.diskRows, disks, `${theme}: one row per disk`)
+    assert.equal(got.perDisk, 0, `${theme}: no per-disk cards in the panel`)
+    assert.equal(got.diskOverflow, 0, `${theme}: disk rows fit`)
+    assert.ok(got.cpuItems >= 2 && got.cpuStacked === 0, `${theme}: CPU readings sit on one line`)
     assert.ok(got.footInView, `${theme}: Open / Quit stay at the bottom`)
     assert.deepEqual(got.chips, ['Open Vitals', 'Quit'])
     assert.match(got.summary, /^CPU \d+% · MEM [\d.]+ GB$/)

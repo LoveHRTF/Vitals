@@ -53,45 +53,43 @@
     radial-gradient(70% 50% at 50% 112%, rgba(48, 209, 88, 0.1), transparent 70%);
 }
 
-@media (prefers-color-scheme: light) {
-  :root[data-theme="glass"] {
-    color-scheme: light;
-    --bg: #f2f2f7;
-    --chrome: #f2f2f7;
-    --card: #ffffff;
-    --border: rgba(60, 60, 67, 0.13);
-    --text: #1d1d1f;
-    --text2: #6e6e73;
-    --bg2: rgba(120, 120, 128, 0.14);
-    --menu-bg: rgba(250, 250, 252, 0.74);
+:root[data-theme="glass"]:where([data-scheme="light"]) {
+  color-scheme: light;
+  --bg: #f2f2f7;
+  --chrome: #f2f2f7;
+  --card: #ffffff;
+  --border: rgba(60, 60, 67, 0.13);
+  --text: #1d1d1f;
+  --text2: #6e6e73;
+  --bg2: rgba(120, 120, 128, 0.14);
+  --menu-bg: rgba(250, 250, 252, 0.74);
 
-    --green: #2fb650;
-    --amber: #f08c00;
-    --blue: #007aff;
-    --red: #ff3b30;
-    --violet: #af52de;
-    --accent: #007aff;
-    --grid: #e6e6eb;
-    --track: #e9e9ee;
-    --spark-fill-top: 0.24;
+  --green: #2fb650;
+  --amber: #f08c00;
+  --blue: #007aff;
+  --red: #ff3b30;
+  --violet: #af52de;
+  --accent: #007aff;
+  --grid: #e6e6eb;
+  --track: #e9e9ee;
+  --spark-fill-top: 0.24;
 
-    --glass: linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.68));
-    --glass-hover: linear-gradient(180deg, rgba(255, 255, 255, 1), rgba(255, 255, 255, 0.86));
-    --glass-rim: inset 0 0 0 1px rgba(255, 255, 255, 0.9), inset 0 1px 0 0 #ffffff;
-    --glass-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 12px 30px -16px rgba(0, 0, 0, 0.22);
-    --control: rgba(255, 255, 255, 0.7);
-    --control-hover: rgba(255, 255, 255, 0.95);
-    --control-rim: inset 0 0 0 0.5px rgba(0, 0, 0, 0.06), inset 0 1px 0 0 #ffffff, 0 1px 3px rgba(0, 0, 0, 0.1);
-    --selected: #ffffff;
-    --field: rgba(120, 120, 128, 0.13);
-    --bar: rgba(242, 242, 247, 0.7);
-    --bar-line: rgba(0, 0, 0, 0.1);
-    --sheet: rgba(250, 250, 252, 0.92);
-    --ambient:
-      radial-gradient(70% 62% at 6% 60%, rgba(0, 122, 255, 0.14), transparent 70%),
-      radial-gradient(64% 60% at 98% 66%, rgba(175, 82, 222, 0.12), transparent 70%),
-      radial-gradient(70% 50% at 50% 112%, rgba(52, 199, 89, 0.1), transparent 70%);
-  }
+  --glass: linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.68));
+  --glass-hover: linear-gradient(180deg, rgba(255, 255, 255, 1), rgba(255, 255, 255, 0.86));
+  --glass-rim: inset 0 0 0 1px rgba(255, 255, 255, 0.9), inset 0 1px 0 0 #ffffff;
+  --glass-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 12px 30px -16px rgba(0, 0, 0, 0.22);
+  --control: rgba(255, 255, 255, 0.7);
+  --control-hover: rgba(255, 255, 255, 0.95);
+  --control-rim: inset 0 0 0 0.5px rgba(0, 0, 0, 0.06), inset 0 1px 0 0 #ffffff, 0 1px 3px rgba(0, 0, 0, 0.1);
+  --selected: #ffffff;
+  --field: rgba(120, 120, 128, 0.13);
+  --bar: rgba(242, 242, 247, 0.7);
+  --bar-line: rgba(0, 0, 0, 0.1);
+  --sheet: rgba(250, 250, 252, 0.92);
+  --ambient:
+    radial-gradient(70% 62% at 6% 60%, rgba(0, 122, 255, 0.14), transparent 70%),
+    radial-gradient(64% 60% at 98% 66%, rgba(175, 82, 222, 0.12), transparent 70%),
+    radial-gradient(70% 50% at 50% 112%, rgba(52, 199, 89, 0.1), transparent 70%);
 }
 
 :root[data-theme="glass"] .app { position: relative; background: var(--ambient), var(--bg); }

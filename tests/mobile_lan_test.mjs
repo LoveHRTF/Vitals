@@ -22,17 +22,17 @@ await withUi(async page => {
     await route.fulfill({ json: cfg })
   })
   await page.getByTitle('About', { exact: true }).click()
-  const row = page.locator('.switch-row').filter({ hasText: 'Allow access from the local network' })
+  const row = page.locator('[data-section="service"] .switch-row').filter({ hasText: 'Local network access' })
   const toggle = row.locator('.toggle')
   const pressed = value => page.waitForFunction(
-    v => document.querySelector('.switch-row .toggle')?.getAttribute('aria-pressed') === v, value)
+    v => document.querySelector('[data-section="service"] .switch-row .toggle')?.getAttribute('aria-pressed') === v, value)
   const fields = () => page.locator('.copy-row input').evaluateAll(els => els.map(el => el.value))
   await pressed('false')
   assert.equal(await page.locator('.switch-hint').count(), 0)
   assert.match((await fields())[0], /^http:\/\/127\.0\.0\.1:\d+$/)
   assert.equal((await fields()).length, 2, 'mDNS name is only shown while LAN access is on')
   // 开关排在第一位：页面上没有“开机自启”，托盘菜单里的两项也不回来
-  assert.equal(await page.locator('.switch-row').first().textContent(), 'Allow access from the local network')
+  assert.equal(await page.locator('[data-section="service"] .switch-row').first().textContent(), 'Local network access')
   assert.doesNotMatch(await page.locator('.about-grid').textContent(), /autostart|Launch at login/i)
 
   await toggle.click()

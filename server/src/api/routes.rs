@@ -354,6 +354,8 @@ struct ConfigPatch {
     log_retention_days: Option<u32>,
     cpu_display_mode: Option<String>,
     theme: Option<String>,
+    color_scheme: Option<String>,
+    dock_icon: Option<bool>,
 }
 
 /// config 富化响应（get/post 共用）：About 页 "服务与访问" 卡数据（DESIGN §5）
@@ -390,6 +392,8 @@ fn config_response(state: &Arc<AppState>) -> axum::response::Response {
         "log_retention_days": cfg.log_retention_days,
         "cpu_display_mode": cfg.cpu_display_mode,
         "theme": cfg.theme,
+        "color_scheme": cfg.color_scheme,
+        "dock_icon": cfg.dock_icon,
     });
     axum::Json(body).into_response()
 }
@@ -456,6 +460,14 @@ async fn post_config(
             if let Some(theme) = crate::config::canonical_theme(&t) {
                 cfg.theme = theme.to_string();
             }
+        }
+        if let Some(scheme) = patch.color_scheme {
+            if crate::config::COLOR_SCHEMES.contains(&scheme.as_str()) {
+                cfg.color_scheme = scheme;
+            }
+        }
+        if let Some(dock) = patch.dock_icon {
+            cfg.dock_icon = dock;
         }
         if let Some(tt) = patch.toolbar_time_controls {
             cfg.toolbar_time_controls = tt;

@@ -2,6 +2,7 @@
 // 补17：yDomain 固定纵轴（CPU 卡三模式 0–100%）；multi 多序列线（分类型/逐核心）。
 // hover：crosshair + tooltip（时间 + 数值；多序列逐序列列值）。
 import { useId, useMemo, useRef, useState } from 'react'
+import { splitAtGaps } from '../gaps'
 
 export interface SparkPoint { t: number; v: number }
 export interface SparkSeries { points: SparkPoint[]; color: string; label?: string; dash?: number[] }
@@ -67,10 +68,17 @@ export function Sparkline({ points, color, height = 44, formatValue, formatTime,
     const out = series.map((s, si) => {
       const pts = s.points.filter((p) => p.v != null && isFinite(p.v))
       if (pts.length < 2) return { d: '', area: '', color: s.color, filled: false }
-      let d = `M ${X(pts[0].t).toFixed(1)} ${Y(pts[0].v).toFixed(1)}`
-      for (let i = 1; i < pts.length; i++) d += ` L ${X(pts[i].t).toFixed(1)} ${Y(pts[i].v).toFixed(1)}`
       const filled = !multi || si === 0
-      const area = filled ? `${d} L ${X(pts[pts.length - 1].t).toFixed(1)} ${H} L ${X(pts[0].t).toFixed(1)} ${H} Z` : ''
+      // 缺数据的那一段不连线：按采样间隔切成几段，每段各画各的线和面积
+      let d = '', area = ''
+      for (const run of splitAtGaps(pts)) {
+        let seg = `M ${X(run[0].t).toFixed(1)} ${Y(run[0].v).toFixed(1)}`
+        // 孤零零的一个点：画成半个单位长的短线，不然看不见
+        if (run.length === 1) seg += ` L ${(X(run[0].t) + 0.5).toFixed(1)} ${Y(run[0].v).toFixed(1)}`
+        for (let i = 1; i < run.length; i++) seg += ` L ${X(run[i].t).toFixed(1)} ${Y(run[i].v).toFixed(1)}`
+        d += (d ? ' ' : '') + seg
+        if (filled) area += `${area ? ' ' : ''}${seg} L ${X(run[run.length - 1].t).toFixed(1)} ${H} L ${X(run[0].t).toFixed(1)} ${H} Z`
+      }
       return { d, area, color: s.color, filled }
     })
     return { paths: out, min: mn, max: mx }

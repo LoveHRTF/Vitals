@@ -107,9 +107,15 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
     {
         let st = state.clone();
         tokio::spawn(async move {
-            let mut last = Instant::now();
             let mut compaction_at = Instant::now();
-            // 首帧立即采一次（拿到非零 per-core 需要第二轮差分，第一帧 util=0 属正常）
+            // 先空采一轮再开始记：CPU 利用率、磁盘 / 网络速率都是两次采样的差，第一轮没有“上一次”，
+            // 算出来是 0。以前这一帧也入库，于是每次启动图上都多一根直插到 0 的线。
+            {
+                let mut cols = st.collectors.lock().unwrap();
+                let _ = cols.sample(0.001, &st.power);
+            }
+            tokio::time::sleep(tokio::time::Duration::from_millis(400)).await;
+            let mut last = Instant::now() - std::time::Duration::from_millis(400);
             loop {
                 let dt = last.elapsed().as_secs_f64();
                 last = Instant::now();

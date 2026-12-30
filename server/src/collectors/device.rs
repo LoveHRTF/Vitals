@@ -16,7 +16,7 @@ extern "C" {
 use libc::c_void;
 
 /// 启动路径上的那一半：只读 sysctl / IORegistry / statfs，毫秒级。
-/// 要起子进程的那几项（序列号、FileVault、时间机器、USB、系统版本号、电脑名）在 `device_details()` 里，
+/// 要起子进程的那几项（序列号、FileVault、系统版本号、电脑名）在 `device_details()` 里，
 /// 由采集器放到后台线程去取——它们以前在这里同步执行、不带超时，而服务要等这个函数返回才开始监听端口：
 /// 新机器上 system_profiler / tmutil 第一次跑得慢（或卡住）时，App 就是“打开后很久没反应，窗口是黑的”。
 pub fn device_info() -> DeviceInfo {
@@ -48,8 +48,6 @@ pub fn device_info() -> DeviceInfo {
         display_h: unsafe { CGDisplayPixelsHigh(CGMainDisplayID()) as u32 },
         refresh_hz: display_refresh(),
         filevault: String::new(),
-        tm_latest: None,
-        usb_devices: Vec::new(),
     }
 }
 
@@ -60,8 +58,6 @@ pub struct DeviceDetails {
     pub computer_name: Option<String>,
     pub os_build: Option<String>,
     pub filevault: String,
-    pub tm_latest: Option<String>,
-    pub usb_devices: Vec<String>,
 }
 
 const SLOW_CMD: std::time::Duration = std::time::Duration::from_secs(20);
@@ -72,8 +68,6 @@ pub fn device_details() -> DeviceDetails {
         computer_name: computer_name(),
         os_build: os_build(),
         filevault: filevault_status(),
-        tm_latest: tm_latest_backup(),
-        usb_devices: usb_devices(),
     }
 }
 
@@ -84,8 +78,6 @@ impl DeviceDetails {
         if let Some(v) = self.computer_name { device.computer_name = v; }
         if let Some(v) = self.os_build { device.os_build = v; }
         device.filevault = self.filevault;
-        device.tm_latest = self.tm_latest;
-        device.usb_devices = self.usb_devices;
     }
 }
 
@@ -121,48 +113,6 @@ fn filevault_status() -> String {
         Some(s) if s.contains("Off") => "Off".into(),
         _ => String::new(),
     }
-}
-
-/// Time Machine 最近备份（需 Full Disk Access；无 → None，前端 "—"）
-fn tm_latest_backup() -> Option<String> {
-    let out = super::command::run("/usr/bin/tmutil", &["latestbackup"], SLOW_CMD).ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if s.is_empty() || s.contains("requires") || s.contains("No") {
-        None
-    } else {
-        Some(s)
-    }
-}
-
-/// USB 设备名（system_profiler SPUSBDataType -json → ProductName 递归收集）
-fn usb_devices() -> Vec<String> {
-    let Ok(out) = super::command::run("/usr/sbin/system_profiler", &["SPUSBDataType", "-json"], SLOW_CMD) else {
-        return Vec::new();
-    };
-    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&out.stdout) else {
-        return Vec::new();
-    };
-    let mut names = Vec::new();
-    fn walk(v: &serde_json::Value, names: &mut Vec<String>) {
-        if let Some(arr) = v.as_array() {
-            for x in arr {
-                walk(x, names);
-            }
-        } else if let Some(obj) = v.as_object() {
-            if let Some(p) = obj.get("ProductName").and_then(|x| x.as_str()) {
-                names.push(p.to_string());
-            }
-            for x in obj.values() {
-                walk(x, names);
-            }
-        }
-    }
-    walk(&v, &mut names);
-    names.dedup();
-    names
 }
 
 fn boottime() -> Option<u64> {

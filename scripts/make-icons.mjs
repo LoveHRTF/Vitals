@@ -1,0 +1,325 @@
+// 生成 Vitals 的全部图标：
+//
+//   node scripts/make-icons.mjs [--sheet <对照图.png>]
+//
+// 产物（都在 app/icons/）：
+//   dock/<风格>-<dark|light>.png   512×512，每套界面风格一张 Dock 图标（樱花粉只有一种配色）
+//   tray-icon.png                  44×44，菜单栏的模板图标（黑色 + 透明度，系统自己按明暗菜单栏着色）
+//   icon.png / 32x32.png / 128x128.png / 128x128@2x.png / icon.icns
+//                                  App 包里的静态图标（= 默认风格深色那一张）
+//
+// Dock 图标和菜单栏图标用的是同一条心电折线（下面的 PULSE），所以两处看上去是同一个东西；
+// 各风格只换“材质”：底板、描边、光泽，折线的形状不变。
+//
+// 图是在这里用 SVG 画的，用 web/node_modules 里的 Playwright（Chromium）渲染成透明底 PNG。
+// 版式按 macOS 的 App 图标网格：1024 画布，中间 824×824 的圆角方块，四周留透明边，带一道软投影。
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
+const ICONS = join(ROOT, 'app', 'icons')
+const { chromium } = createRequire(join(ROOT, 'web', 'package.json'))('playwright')
+
+// ---- 共用的形状 ----
+
+// 心电折线：平 → 上尖峰 → 下深谷 → 小回弹 → 平。坐标在 1024 画布里，竖直方向以 512 为中心。
+const PULSE = [[226, 520], [384, 520], [446, 306], [532, 722], [606, 428], [650, 520], [798, 520]]
+
+/** 折线的 path。scale / (cx, cy)：绕画布中心缩放后再平移到 (cx, cy) */
+function pulsePath(scale = 1, cx = 512, cy = 512) {
+  return PULSE.map(([x, y], i) => `${i ? 'L' : 'M'} ${(cx + (x - 512) * scale).toFixed(1)} ${(cy + (y - 514) * scale).toFixed(1)}`).join(' ')
+}
+
+/** 圆角方块（超椭圆，n≈5 接近系统图标的连续曲率圆角）。half = 半边长 */
+function squircle(half = 412, cx = 512, cy = 512, n = 5) {
+  const pts = []
+  for (let i = 0; i < 360; i++) {
+    const a = (i / 360) * Math.PI * 2
+    const c = Math.cos(a), s = Math.sin(a)
+    pts.push(`${(cx + half * Math.sign(c) * Math.abs(c) ** (2 / n)).toFixed(1)} ${(cy + half * Math.sign(s) * Math.abs(s) ** (2 / n)).toFixed(1)}`)
+  }
+  return `M ${pts.join(' L ')} Z`
+}
+
+const BODY = squircle()
+
+/** 爱心（樱花粉用）。中心 (cx, cy)，s = 大小系数 */
+function heart(cx, cy, s) {
+  const p = (x, y) => `${(cx + x * s).toFixed(1)} ${(cy + y * s).toFixed(1)}`
+  return `M ${p(0, 92)} C ${p(-36, 62)} ${p(-104, 16)} ${p(-104, -36)} C ${p(-104, -76)} ${p(-74, -100)} ${p(-44, -100)} C ${p(-24, -100)} ${p(-8, -90)} ${p(0, -74)} C ${p(8, -90)} ${p(24, -100)} ${p(44, -100)} C ${p(74, -100)} ${p(104, -76)} ${p(104, -36)} C ${p(104, 16)} ${p(36, 62)} ${p(0, 92)} Z`
+}
+
+/** 整张图标：defs + 带投影的底板 + 裁在底板里的内容 + 不裁的前景 */
+function icon({ defs = '', body, inside = '', over = '', shadow = 0.3 }) {
+  return `
+  <defs>
+    <clipPath id="clip"><path d="${BODY}"/></clipPath>
+    <filter id="drop" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000" flood-opacity="${shadow}"/>
+    </filter>
+    ${defs}
+  </defs>
+  <g filter="url(#drop)"><path d="${BODY}" fill="${body}"/></g>
+  <g clip-path="url(#clip)">${inside}</g>
+  ${over}`
+}
+
+/** 折线描边。属性串直接拼在 <path> 上 */
+const pulse = (attrs, scale, cx, cy) => `<path d="${pulsePath(scale, cx, cy)}" fill="none" stroke-linecap="round" stroke-linejoin="round" ${attrs}/>`
+
+/** 底板内侧的一圈描边（沿着轮廓，裁掉外面那一半） */
+const rim = (stroke, width, extra = '') => `<path d="${BODY}" fill="none" stroke="${stroke}" stroke-width="${width * 2}" ${extra}/>`
+
+// ---- 各风格的图标 ----
+
+// 默认：深色卡片 + 图表网格 + 绿色曲线（界面里卡片的样子）
+function classic(dark) {
+  const c = dark
+    ? { top: '#23262b', bottom: '#101113', rim: '#33373d', grid: '#2a2d32', hi: 0.07 }
+    : { top: '#ffffff', bottom: '#eceef1', rim: '#d5d8dc', grid: '#e3e6e9', hi: 0.9 }
+  const green = dark ? '#10b981' : '#0fae79'
+  const grid = [326, 450, 574, 698].map((y) => `<line x1="100" x2="924" y1="${y}" y2="${y}" stroke="${c.grid}" stroke-width="5" stroke-dasharray="14 18"/>`).join('')
+  return icon({
+    defs: `
+      <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c.top}"/><stop offset="1" stop-color="${c.bottom}"/></linearGradient>
+      <linearGradient id="area" x1="0" y1="0" x2="0" y2="1"><stop offset="0.3" stop-color="${green}" stop-opacity="${dark ? 0.26 : 0.2}"/><stop offset="1" stop-color="${green}" stop-opacity="0"/></linearGradient>
+      <filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="22"/></filter>`,
+    body: 'url(#bg)',
+    inside: `
+      ${grid}
+      <path d="${pulsePath()} L 924 520 L 924 924 L 100 924 L 100 520 Z" fill="url(#area)"/>
+      <line x1="100" x2="924" y1="518" y2="518" stroke="${green}" stroke-width="10" opacity="0.4"/>
+      ${dark ? pulse(`stroke="${green}" stroke-width="70" opacity="0.4" filter="url(#glow)"`) : ''}
+      ${pulse(`stroke="${green}" stroke-width="50"`)}
+      ${rim(c.rim, 5)}
+      <path d="${BODY}" fill="none" stroke="#fff" stroke-opacity="${c.hi}" stroke-width="6" transform="translate(0 5)" clip-path="url(#clip)"/>`,
+  })
+}
+
+// 经典金属：Lion 的活动监视器——带颗粒的金属外壳，中间嵌一块黑色玻璃屏，屏上是绿色的波形
+function metal(dark) {
+  const m = dark
+    ? { top: '#74747a', mid: '#4d4d52', bottom: '#2c2c30', edge: '#0c0c0d', hi: 0.34, lo: 0.5 }
+    : { top: '#f4f4f4', mid: '#cfcfcf', bottom: '#9d9d9d', edge: '#5c5c5c', hi: 0.95, lo: 0.3 }
+  const screen = 'M 232 232 H 792 A 44 44 0 0 1 836 276 V 748 A 44 44 0 0 1 792 792 H 232 A 44 44 0 0 1 188 748 V 276 A 44 44 0 0 1 232 232 Z'
+  const grid = [372, 512, 652].map((v) => `<line x1="188" x2="836" y1="${v}" y2="${v}" stroke="#1f3a2b" stroke-width="4"/><line y1="232" y2="792" x1="${v}" x2="${v}" stroke="#1f3a2b" stroke-width="4"/>`).join('')
+  return icon({
+    defs: `
+      <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${m.top}"/><stop offset="0.5" stop-color="${m.mid}"/><stop offset="1" stop-color="${m.bottom}"/></linearGradient>
+      <linearGradient id="scr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0b1410"/><stop offset="1" stop-color="#16241c"/></linearGradient>
+      <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.2"/><stop offset="1" stop-color="#fff" stop-opacity="0.02"/></linearGradient>
+      <clipPath id="scrclip"><path d="${screen}"/></clipPath>
+      <filter id="grain" x="0" y="0" width="100%" height="100%">
+        <feTurbulence type="fractalNoise" baseFrequency="0.012 0.9" numOctaves="2" seed="7" result="n"/>
+        <feColorMatrix in="n" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.55 -0.12"/>
+      </filter>
+      <filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="14"/></filter>`,
+    body: 'url(#bg)',
+    inside: `
+      <rect x="100" y="100" width="824" height="824" filter="url(#grain)" opacity="${dark ? 0.5 : 0.34}"/>
+      ${rim(m.edge, 4, `stroke-opacity="0.7"`)}
+      <path d="${BODY}" fill="none" stroke="#fff" stroke-opacity="${m.hi}" stroke-width="8" transform="translate(0 8)"/>
+      <path d="${BODY}" fill="none" stroke="#000" stroke-opacity="${m.lo}" stroke-width="8" transform="translate(0 -7)"/>
+      <path d="${screen}" fill="none" stroke="#fff" stroke-opacity="${dark ? 0.22 : 0.75}" stroke-width="10" transform="translate(0 5)"/>
+      <path d="${screen}" fill="none" stroke="#000" stroke-opacity="0.55" stroke-width="10" transform="translate(0 -4)"/>
+      <path d="${screen}" fill="url(#scr)" stroke="#050706" stroke-width="6"/>
+      <g clip-path="url(#scrclip)">
+        ${grid}
+        ${pulse('stroke="#3dff7a" stroke-width="50" opacity="0.45" filter="url(#glow)"', 0.86)}
+        <line x1="188" x2="836" y1="517" y2="517" stroke="#52e07a" stroke-width="8" opacity="0.5"/>
+        ${pulse('stroke="#5cf088" stroke-width="32"', 0.86)}
+        <path d="M 188 232 H 836 V 400 C 640 470 400 430 188 520 Z" fill="url(#gloss)"/>
+      </g>`,
+  })
+}
+
+// 毛玻璃：Yosemite——一片柔和的彩色底，上面压一层半透明的磨砂面，细线条
+function frosted(dark) {
+  const tint = dark ? 'rgba(34,34,37,0.62)' : 'rgba(255,255,255,0.6)'
+  const line = dark ? '#3ea0ff' : '#007aff'
+  const blobs = dark
+    ? [['#5e3fd6', 250, 260, 330], ['#0a7aff', 790, 300, 340], ['#ff375f', 300, 820, 300], ['#1fa56a', 800, 800, 300]]
+    : [['#ff9fc4', 250, 250, 340], ['#7fc4ff', 800, 280, 350], ['#ffd27a', 280, 830, 310], ['#9be7b0', 800, 800, 310]]
+  return icon({
+    defs: `
+      <filter id="blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="110"/></filter>
+      <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="${dark ? 0.1 : 0.5}"/><stop offset="0.5" stop-color="#fff" stop-opacity="0"/></linearGradient>`,
+    body: dark ? '#2a2a2e' : '#f4f4f6',
+    inside: `
+      <g filter="url(#blur)">${blobs.map(([c, x, y, r]) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${c}"/>`).join('')}</g>
+      <rect x="100" y="100" width="824" height="824" fill="${tint}"/>
+      <rect x="100" y="100" width="824" height="824" fill="url(#sheen)"/>
+      <line x1="100" x2="924" y1="518" y2="518" stroke="${line}" stroke-width="10" opacity="0.22"/>
+      ${pulse(`stroke="${line}" stroke-width="34"`)}
+      ${rim(dark ? 'rgba(255,255,255,0.2)' : 'rgba(0,0,0,0.14)', 4)}`,
+  })
+}
+
+// 液态玻璃：浅色 = 系统蓝的底上一条乳白玻璃；深色 = 近黑的底上一条发蓝光的玻璃。一圈高光边
+function glass(dark) {
+  const bg = dark ? ['#34343a', '#0d0d0f'] : ['#63c8ff', '#0a6cff']
+  const tube = dark ? ['#8fdcff', '#0a84ff'] : ['#ffffff', '#d6ecff']
+  return icon({
+    defs: `
+      <linearGradient id="bg" x1="0.2" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="${bg[0]}"/><stop offset="1" stop-color="${bg[1]}"/></linearGradient>
+      <linearGradient id="tube" x1="0" y1="0" x2="0" y2="1" gradientUnits="userSpaceOnUse"><stop offset="0.3" stop-color="${tube[0]}"/><stop offset="0.72" stop-color="${tube[1]}"/></linearGradient>
+      <linearGradient id="rimA" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.85"/><stop offset="0.4" stop-color="#fff" stop-opacity="0.05"/><stop offset="0.7" stop-color="#fff" stop-opacity="0.05"/><stop offset="1" stop-color="#fff" stop-opacity="0.5"/></linearGradient>
+      <radialGradient id="spot" cx="0.3" cy="0.12" r="0.75"><stop offset="0" stop-color="#fff" stop-opacity="${dark ? 0.16 : 0.42}"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+      <filter id="soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="20"/></filter>
+      <filter id="hair" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="2.5"/></filter>`,
+    body: 'url(#bg)',
+    inside: `
+      <rect x="100" y="100" width="824" height="824" fill="url(#spot)"/>
+      <path d="${squircle(330)}" fill="#fff" fill-opacity="${dark ? 0.05 : 0.13}" stroke="#fff" stroke-opacity="${dark ? 0.14 : 0.32}" stroke-width="4"/>
+      ${pulse(`stroke="${dark ? '#0a84ff' : '#003a9c'}" stroke-width="64" opacity="${dark ? 0.55 : 0.35}" filter="url(#soft)"`, 1, 512, 536)}
+      ${pulse('stroke="url(#tube)" stroke-width="58"')}
+      ${pulse('stroke="#fff" stroke-width="10" stroke-opacity="0.8" filter="url(#hair)"', 1, 512, 497)}
+      ${rim('url(#rimA)', 7)}`,
+  })
+}
+
+// 拟物：iOS 5 的图标——浓郁的渐变、上半截那块弧形高光、一圈倒角；白色曲线压出投影
+function skeuo(dark) {
+  const bg = dark ? ['#5a5f66', '#22252a', '#050607'] : ['#7fc0ff', '#2f7fe6', '#0f47b0']
+  const line = dark ? ['#b6ffbf', '#35d058'] : ['#ffffff', '#dbe9ff']
+  return icon({
+    defs: `
+      <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${bg[0]}"/><stop offset="0.5" stop-color="${bg[1]}"/><stop offset="1" stop-color="${bg[2]}"/></linearGradient>
+      <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.62"/><stop offset="1" stop-color="#fff" stop-opacity="0.12"/></linearGradient>
+      <linearGradient id="line" x1="0" y1="0" x2="0" y2="1" gradientUnits="userSpaceOnUse"><stop offset="0.3" stop-color="${line[0]}"/><stop offset="0.72" stop-color="${line[1]}"/></linearGradient>
+      <radialGradient id="floor" cx="0.5" cy="1.05" r="0.7"><stop offset="0" stop-color="#fff" stop-opacity="${dark ? 0.14 : 0.3}"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+      <filter id="press" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="9" flood-color="#000" flood-opacity="${dark ? 0.8 : 0.45}"/></filter>
+      <filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="20"/></filter>`,
+    body: 'url(#bg)',
+    shadow: 0.4,
+    inside: `
+      <rect x="100" y="100" width="824" height="824" fill="url(#floor)"/>
+      ${dark ? [372, 512, 652].map((v) => `<line x1="100" x2="924" y1="${v}" y2="${v}" stroke="#fff" stroke-opacity="0.07" stroke-width="4"/><line y1="100" y2="924" x1="${v}" x2="${v}" stroke="#fff" stroke-opacity="0.07" stroke-width="4"/>`).join('') : ''}
+      ${dark ? pulse('stroke="#35d058" stroke-width="70" opacity="0.5" filter="url(#glow)"') : ''}
+      <g filter="url(#press)">${pulse('stroke="url(#line)" stroke-width="56"')}</g>
+      <path d="M 60 60 H 964 V 452 C 760 560 264 560 60 452 Z" fill="url(#shine)"/>
+      ${rim('#000', 5, 'stroke-opacity="0.55"')}
+      <path d="${BODY}" fill="none" stroke="#fff" stroke-opacity="0.55" stroke-width="8" transform="translate(0 9)"/>
+      <path d="${BODY}" fill="none" stroke="#000" stroke-opacity="0.4" stroke-width="10" transform="translate(0 -8)"/>`,
+  })
+}
+
+// 现代 Web：近黑 / 纯白的底、发丝边框、点阵网格、右上角一颗状态灯；折线是尖角的
+function web(dark) {
+  const c = dark
+    ? { bg: '#09090b', rim: '#3f3f46', dot: '#27272a', line: '#fafafa', live: '#34d399' }
+    : { bg: '#ffffff', rim: '#d4d4d8', dot: '#dcdce0', line: '#09090b', live: '#10b981' }
+  return icon({
+    defs: `<pattern id="dots" x="100" y="100" width="58.86" height="58.86" patternUnits="userSpaceOnUse"><circle cx="29.4" cy="29.4" r="5" fill="${c.dot}"/></pattern>`,
+    body: c.bg,
+    shadow: 0.26,
+    inside: `
+      <rect x="100" y="100" width="824" height="824" fill="url(#dots)"/>
+      <path d="${pulsePath()}" fill="none" stroke="${c.bg}" stroke-width="96" stroke-linejoin="miter" stroke-miterlimit="8"/>
+      <path d="${pulsePath()}" fill="none" stroke="${c.line}" stroke-width="40" stroke-linejoin="miter" stroke-miterlimit="8" stroke-linecap="butt"/>
+      <circle cx="770" cy="254" r="46" fill="${c.live}" opacity="0.22"/>
+      <circle cx="770" cy="254" r="24" fill="${c.live}"/>
+      ${rim(c.rim, 5)}`,
+  })
+}
+
+// 樱花粉：粉色波点底，一颗奶油色的贴纸爱心（底下一道实心的“厚度”），心里跳着粉色的折线。没有纯白
+function pink() {
+  return icon({
+    defs: `
+      <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd3e2"/><stop offset="1" stop-color="#ff93ba"/></linearGradient>
+      <pattern id="polka" x="100" y="100" width="137.33" height="137.33" patternUnits="userSpaceOnUse">
+        <circle cx="34" cy="34" r="17" fill="#fff3f8" opacity="0.5"/><circle cx="103" cy="103" r="17" fill="#fff3f8" opacity="0.5"/>
+      </pattern>
+      <linearGradient id="cream" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff8fb"/><stop offset="1" stop-color="#ffe6ef"/></linearGradient>`,
+    body: 'url(#bg)',
+    shadow: 0.26,
+    inside: `
+      <rect x="100" y="100" width="824" height="824" fill="url(#polka)"/>
+      <path d="${heart(512, 566, 3.02)}" fill="#e8457f"/>
+      <path d="${heart(512, 534, 3.02)}" fill="url(#cream)" stroke="#ff5c9a" stroke-width="22" stroke-linejoin="round"/>
+      <path d="M 300 330 C 322 282 366 262 410 268" fill="none" stroke="#fffafc" stroke-width="20" stroke-linecap="round" opacity="0.9"/>
+      ${pulse('stroke="#ff5c9a" stroke-width="42"', 0.74, 512, 506)}
+      ${rim('#ff7fae', 7)}
+      <path d="${BODY}" fill="none" stroke="#fff3f8" stroke-opacity="0.7" stroke-width="8" transform="translate(0 8)"/>`,
+  })
+}
+
+const DOCK = {
+  'classic-dark': classic(true), 'classic-light': classic(false),
+  'metal-dark': metal(true), 'metal-light': metal(false),
+  'frosted-dark': frosted(true), 'frosted-light': frosted(false),
+  'glass-dark': glass(true), 'glass-light': glass(false),
+  'skeuo-dark': skeuo(true), 'skeuo-light': skeuo(false),
+  'web-dark': web(true), 'web-light': web(false),
+  'pink-light': pink(),
+}
+
+// 菜单栏模板图标：同一条折线，撑满 44×44 的宽度（左右各留 2px）。只有黑色和透明度
+const TRAY = `<path d="${pulsePath(40 / 572, 22, 22)}" fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>`
+const TRAY_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="0 0 44 44">${TRAY}</svg>`
+
+// ---- 渲染 ----
+
+const svgDoc = (inner, size) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 1024 1024">${inner}</svg>`
+
+const browser = await chromium.launch()
+const context = await browser.newContext({ deviceScaleFactor: 1 })
+const page = await context.newPage()
+
+async function render(svg, size, path) {
+  await page.setViewportSize({ width: size, height: size })
+  await page.setContent(`<!doctype html><style>html,body{margin:0;background:transparent}svg{display:block}</style>${svg}`)
+  await page.screenshot({ path, omitBackground: true, clip: { x: 0, y: 0, width: size, height: size } })
+}
+
+mkdirSync(join(ICONS, 'dock'), { recursive: true })
+for (const [name, inner] of Object.entries(DOCK)) await render(svgDoc(inner, 512), 512, join(ICONS, 'dock', `${name}.png`))
+await render(TRAY_SVG, 44, join(ICONS, 'tray-icon.png'))
+
+// App 包里的静态图标 = 默认风格深色那一张；小尺寸直接从矢量渲染，不是缩出来的
+const bundle = DOCK['classic-dark']
+await render(svgDoc(bundle, 1024), 1024, join(ICONS, 'icon.png'))
+await render(svgDoc(bundle, 32), 32, join(ICONS, '32x32.png'))
+await render(svgDoc(bundle, 128), 128, join(ICONS, '128x128.png'))
+await render(svgDoc(bundle, 256), 256, join(ICONS, '128x128@2x.png'))
+
+const work = mkdtempSync(join(process.env.VITALS_ICON_TMP || tmpdir(), 'vitals-iconset-'))
+const iconset = join(work, 'icon.iconset')
+mkdirSync(iconset)
+for (const [file, size] of [
+  ['icon_16x16', 16], ['icon_16x16@2x', 32], ['icon_32x32', 32], ['icon_32x32@2x', 64], ['icon_128x128', 128],
+  ['icon_128x128@2x', 256], ['icon_256x256', 256], ['icon_256x256@2x', 512], ['icon_512x512', 512], ['icon_512x512@2x', 1024],
+]) await render(svgDoc(bundle, size), size, join(iconset, `${file}.png`))
+execFileSync('/usr/bin/iconutil', ['-c', 'icns', iconset, '-o', join(ICONS, 'icon.icns')])
+rmSync(work, { recursive: true, force: true })
+
+// 对照图（可选）：全部 Dock 图标在浅 / 深两种底上按 Dock 的大小排开，加上菜单栏图标的 1x / 2x
+const sheetAt = process.argv.indexOf('--sheet')
+if (sheetAt > 0 && process.argv[sheetAt + 1]) {
+  // 用渲染好的 PNG 拼（内联多份 SVG 的话，各图标里同名的渐变 / 滤镜 id 会互相串）
+  const png = (name) => `data:image/png;base64,${readFileSync(join(ICONS, 'dock', `${name}.png`)).toString('base64')}`
+  const cell = (name) => `<figure><img width="128" height="128" src="${png(name)}"><figcaption>${name}</figcaption></figure>`
+  const row = (bg, fg) => `<section style="background:${bg};color:${fg}">${Object.keys(DOCK).map(cell).join('')}</section>`
+  const tray = (bg, invert) => `<span class="bar" style="background:${bg}">
+    <svg width="22" height="22" viewBox="0 0 44 44" style="filter:${invert ? 'invert(1)' : 'none'}">${TRAY}</svg>
+    <svg width="44" height="44" viewBox="0 0 44 44" style="filter:${invert ? 'invert(1)' : 'none'}">${TRAY}</svg>
+    <svg width="88" height="88" viewBox="0 0 44 44" style="filter:${invert ? 'invert(1)' : 'none'}">${TRAY}</svg></span>`
+  await page.setViewportSize({ width: 1100, height: 860 })
+  await page.setContent(`<!doctype html><style>
+    body{margin:0;font:11px -apple-system,sans-serif} section{display:flex;flex-wrap:wrap;gap:10px 6px;padding:18px}
+    figure{margin:0;text-align:center;width:146px} figcaption{opacity:.7;margin-top:2px}
+    .bars{display:flex;gap:20px;padding:18px;background:#888} .bar{display:inline-flex;align-items:center;gap:18px;padding:8px 18px;border-radius:8px}
+  </style>${row('#e9e6e1', '#222')}${row('#1d2733', '#ddd')}<div class="bars">${tray('#e8e8ea', false)}${tray('#1c1c1f', true)}</div>`)
+  await page.screenshot({ path: process.argv[sheetAt + 1], fullPage: true })
+}
+
+await browser.close()
+
+for (const f of [...Object.keys(DOCK).map((n) => `dock/${n}.png`), 'tray-icon.png', 'icon.png', '32x32.png', '128x128.png', '128x128@2x.png', 'icon.icns']) {
+  console.log(`${String(Math.round(statSync(join(ICONS, f)).size / 1024)).padStart(5)} KB  app/icons/${f}`)
+}

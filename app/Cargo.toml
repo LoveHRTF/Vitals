@@ -14,6 +14,12 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 
+# Dock 图标按界面风格换（NSApplication.applicationIconImage）；这几个库 tauri 本来就依赖，版本跟着它走
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData"] }
+
 [lib]
 name = "vitals_app"
 path = "src/lib.rs"

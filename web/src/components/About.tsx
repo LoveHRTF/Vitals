@@ -1,9 +1,11 @@
 import { tr } from '../i18n'
-// About 页（DESIGN §6 三卡）：This Mac / 服务与访问 / 采集器诊断。
+// 设置页：本机配置 / 外观与菜单栏 / 服务与访问 / 卡片 / 采集器诊断。
+// 开关的名字只写名词（“局域网访问”“菜单栏面板”），不写整句；macOS 顶上那一条统一叫“菜单栏 / Menu bar”。
 import { useEffect, useState, type CSSProperties } from 'react'
 import { api } from '../api'
 import { coresSummary } from '../cores'
 import { useStore } from '../store'
+import { systemScheme } from '../theme'
 
 function CopyField({ value }: { value: string }) {
   const [copied, setCopied] = useState(false)
@@ -45,7 +47,17 @@ const inputStyle: CSSProperties = {
   color: 'var(--text)', borderRadius: 6, padding: '3px 6px',
 }
 
-// 自定义序列卡可选序列（R2.3 元功能 series picker）
+// 只有一种配色的颜色主题：明暗模式的设置对它不起作用
+const SINGLE_SCHEME = ['pink']
+
+// 主界面的固定卡片（顺序同默认卡序；硬盘按盘展开，插在风扇后面）
+const DASHBOARD_CARDS: [string, string, string][] = [
+  ['cpu', 'CPU', 'CPU'], ['mem', 'Memory', '内存'], ['gpu', 'GPU', 'GPU'], ['power', 'Power', '功耗'],
+  ['temp', 'Temperature', '温度'], ['fan', 'Fans', '风扇'], ['disk', '', ''],
+  ['net', 'Network', '网络'], ['battery', 'Battery', '电池'], ['proc', 'Processes', '进程'],
+]
+
+// 附加指标卡可选的序列
 const CUSTOM_SERIES_OPTIONS = [
   'cpu.util', 'cpu.load1', 'cpu.load5', 'cpu.load15', 'cpu.freq_p_mhz', 'cpu.freq_e_mhz',
   'cpu.temp_c', 'cpu.package_w', 'gpu.util', 'gpu.power_w', 'ane.power_w',
@@ -82,6 +94,16 @@ export function About() {
   const self = snapshot?.selfmon
   const collectors = snapshot?.collectors ?? []
   const cfg = config
+  const scheme = cfg?.color_scheme ?? 'auto'
+  const oneScheme = SINGLE_SCHEME.includes(cfg?.theme ?? '')
+  // 主界面卡片的清单：没有的硬件不列（无风扇 / 无电池），硬盘一块盘一项
+  const hiddenCards = cfg?.hidden_cards ?? []
+  const dashboardCards: [string, string][] = DASHBOARD_CARDS.flatMap(([id, en, zh]): [string, string][] => {
+    if (id === 'disk') return (snapshot?.disk.devices ?? []).map((disk) => [`disk-${disk.name}`, disk.display_name || disk.name])
+    if (snapshot && id === 'fan' && snapshot.fans.length === 0) return []
+    if (snapshot && id === 'battery' && snapshot.battery == null) return []
+    return [[id, tr(en, zh)]]
+  })
 
   const patch = async (p: Record<string, unknown>) => {
     setBusy(true)
@@ -113,7 +135,7 @@ export function About() {
   return (
     <div className="about-grid">
       {/* 本机配置 */}
-      <div className="about-card">
+      <div className="about-card" data-section="mac">
         <h3>{tr('This Mac', '本机配置')}</h3>
         <div className="kv"><span className="k">{tr('Name', '名称')}</span><span className="v">{d?.computer_name || d?.model || '—'}</span></div>
         {d?.product_name && <div className="kv"><span className="k">{tr('Model', '机型')}</span><span className="v">{d.product_name}</span></div>}
@@ -131,12 +153,45 @@ export function About() {
         <div className="kv"><span className="k">{tr('Uptime', '运行时间')}</span><span className="v">{uptime}</span></div>
         <div className="kv"><span className="k">{tr('Refresh rate', '刷新率')}</span><span className="v">{d?.refresh_hz ? `${d.refresh_hz.toFixed(0)} Hz` : '—'}</span></div>
         <div className="kv"><span className="k">FileVault</span><span className="v">{d?.filevault || '—'}</span></div>
-        <div className="kv"><span className="k">Time Machine</span><span className="v" title={d?.tm_latest ?? tr('Full Disk Access required', '需要 Full Disk Access')}>{d?.tm_latest ? d.tm_latest.split('/').slice(-2).join('/') : tr('— (Full Disk Access required)', '—（需 Full Disk Access）')}</span></div>
-        <div className="kv"><span className="k">{tr('USB devices', 'USB 设备')}</span><span className="v">{d?.usb_devices?.length ? d.usb_devices.join(tr(', ', '、')) : '—'}</span></div>
       </div>
 
+      <div className="about-col">
+      {/* 外观与菜单栏：只在这台 Mac 上能改（经局域网打开的页面跟着桌面的设置走，自己不能设） */}
+      {IS_LOCAL && (
+        <div className="about-card" data-section="appearance">
+          <h3>{tr('Appearance and menu bar', '外观与菜单栏')}</h3>
+          <div className="switch-row">
+            <span>{tr('Follow system appearance', '明暗跟随系统')}</span>
+            <Toggle on={scheme === 'auto'} disabled={!cfg || oneScheme} onChange={(v) => patch({ color_scheme: v ? 'auto' : systemScheme() })} />
+          </div>
+          {oneScheme
+            ? <div className="hint switch-hint">{tr('This theme has a single colour scheme.', '这个主题只有一种配色。')}</div>
+            : scheme !== 'auto' && (
+              <div className="switch-row">
+                <span>{tr('Appearance', '明暗模式')}</span>
+                <span className="seg" role="group">
+                  <button className={scheme === 'light' ? 'active' : ''} aria-pressed={scheme === 'light'} onClick={() => patch({ color_scheme: 'light' })}>{tr('Light', '浅色')}</button>
+                  <button className={scheme === 'dark' ? 'active' : ''} aria-pressed={scheme === 'dark'} onClick={() => patch({ color_scheme: 'dark' })}>{tr('Dark', '深色')}</button>
+                </span>
+              </div>
+            )}
+          <div className="switch-row">
+            <span>{tr('Dock icon', 'Dock 图标')}</span>
+            <Toggle on={cfg?.dock_icon ?? true} disabled={!cfg} onChange={(v) => patch({ dock_icon: v })} />
+          </div>
+          <div className="switch-row">
+            <span>{tr('Menu bar readout', '菜单栏读数')}</span>
+            <Toggle on={cfg?.tray_readout ?? false} disabled={!cfg} onChange={(v) => patch({ tray_readout: v })} />
+          </div>
+          <div className="switch-row">
+            <span>{tr('Menu bar panel', '菜单栏面板')}</span>
+            <Toggle on={cfg?.tray_popover ?? false} disabled={!cfg} onChange={(v) => patch({ tray_popover: v })} />
+          </div>
+        </div>
+      )}
+
       {/* 服务与访问 */}
-      <div className="about-card">
+      <div className="about-card" data-section="service">
         <h3>{tr('Service and access', '服务与访问')}</h3>
         <div className="kv">
           <span className="k">{tr('Status', '状态')}</span>
@@ -156,7 +211,7 @@ export function About() {
         {/* 局域网开关（2026-12-29 恢复）：补28 用户要删的是菜单栏托盘里的那两项，About 里的是误删。
             开机自启仍只走命令行。 */}
         <div className="switch-row">
-          <span>{tr('Allow access from the local network', '允许局域网访问')}</span>
+          <span>{tr('Local network access', '局域网访问')}</span>
           <Toggle on={cfg?.lan_enabled ?? false} disabled={!cfg || busy || lanByFlag} onChange={setLan} />
         </div>
         {cfg?.lan_enabled && (
@@ -166,18 +221,6 @@ export function About() {
               : tr('Devices on this network can open the address below with the token. The connection is not encrypted, so only use it on a network you trust.', '同一网络内的设备可凭下方地址和 token 访问。连接未加密，请只在可信网络中开启。')}
           </div>
         )}
-        <div className="switch-row">
-          <span>{tr('Show time controls in the toolbar', '顶栏时间控件（预设 + 自定义区间）')}</span>
-          <Toggle on={cfg?.toolbar_time_controls ?? false} onChange={(v) => patch({ toolbar_time_controls: v })} />
-        </div>
-        <div className="switch-row">
-          <span>{tr('Show CPU and memory in the menu bar', '菜单栏托盘读数（CPU / MEM 文字）')}</span>
-          <Toggle on={cfg?.tray_readout ?? false} onChange={(v) => patch({ tray_readout: v })} />
-        </div>
-        <div className="switch-row">
-          <span>{tr('Show a status panel when the menu bar icon is clicked', '点菜单栏图标时显示状态面板（所有卡片排成一列）')}</span>
-          <Toggle on={cfg?.tray_popover ?? false} onChange={(v) => patch({ tray_popover: v })} />
-        </div>
         <div className="kv">
           <span className="k">{tr('Port', '端口')}</span>
           <span className="v">
@@ -203,9 +246,50 @@ export function About() {
         )}
         <div className="hint">{tr('For remote access, append ?token=… to the URL or use the Authorization: Bearer header.', '远程访问时，请在地址后加 ?token=… 或使用 Authorization: Bearer 请求头。')}</div>
       </div>
+      </div>
 
+      {/* 卡片：主界面上有哪些卡片都在这里选——固定卡片和附加指标卡是同一种操作（点一下显示 / 不显示） */}
+      <div className="about-card" data-section="cards" style={{ gridColumn: '1 / -1' }}>
+        <h3>{tr('Cards', '卡片')}</h3>
+        <div className="chip-label">{tr('Dashboard cards', '主界面卡片')}</div>
+        <div className="chip-row" data-cards="dashboard">
+          {dashboardCards.map(([id, label]) => {
+            const on = !hiddenCards.includes(id)
+            return (
+              <button
+                key={id} className={`chip ${on ? 'on' : ''}`} aria-pressed={on} data-card-id={id} disabled={!cfg}
+                onClick={() => patch({ hidden_cards: on ? [...hiddenCards, id] : hiddenCards.filter((x) => x !== id) })}
+              >
+                {label}
+              </button>
+            )
+          })}
+        </div>
+        <div className="chip-label">{tr('Extra metric cards', '附加指标卡')}</div>
+        <div className="chip-row" data-cards="metrics">
+          {CUSTOM_SERIES_OPTIONS.map((s) => {
+            const on = (config?.custom_series ?? []).includes(s)
+            // 本机没有的硬件不列出来（与主界面不显示风扇卡 / 电池卡一致）
+            if (snapshot && s.startsWith('fan.') && snapshot.fans.length === 0) return null
+            if (snapshot && s.startsWith('batt.') && snapshot.battery == null) return null
+            return (
+              <button
+                key={s}
+                className={`chip ${on ? 'on' : ''}`} aria-pressed={on}
+                onClick={() => {
+                  const cur = config?.custom_series ?? []
+                  const next = on ? cur.filter((x) => x !== s) : [...cur, s]
+                  patch({ custom_series: next })
+                }}
+              >
+                {s}
+              </button>
+            )
+          })}
+        </div>
+      </div>
       {/* 采集器诊断 */}
-      <div className="about-card" style={{ gridColumn: '1 / -1' }}>
+      <div className="about-card" data-section="diagnostics" style={{ gridColumn: '1 / -1' }}>
         <h3>{tr('Collector diagnostics', '采集器诊断')}</h3>
         <div className="diag-grid">
           {collectors.map((c) => (
@@ -245,32 +329,6 @@ export function About() {
         </div>
       </div>
 
-      {/* 自定义序列卡（R2.3 元功能） */}
-      <div className="about-card" style={{ gridColumn: '1 / -1' }}>
-        <h3>{tr('Custom metric cards', '自定义序列卡')}</h3>
-        <div className="hint" style={{ marginBottom: 8 }}>{tr('Select metrics to add cards with current readings and history.', '勾选后在主界面网格追加迷你卡（实时值 + sparkline）。')}</div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          {CUSTOM_SERIES_OPTIONS.map((s) => {
-            const on = (config?.custom_series ?? []).includes(s)
-            // 本机没有的硬件不列出来（与主界面不显示风扇卡 / 电池卡一致）
-            if (snapshot && s.startsWith('fan.') && snapshot.fans.length === 0) return null
-            if (snapshot && s.startsWith('batt.') && snapshot.battery == null) return null
-            return (
-              <button
-                key={s}
-                className={`chip ${on ? 'on' : ''}`}
-                onClick={() => {
-                  const cur = config?.custom_series ?? []
-                  const next = on ? cur.filter((x) => x !== s) : [...cur, s]
-                  patch({ custom_series: next })
-                }}
-              >
-                {s}
-              </button>
-            )
-          })}
-        </div>
-      </div>
     </div>
   )
 }

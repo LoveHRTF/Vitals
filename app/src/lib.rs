@@ -97,11 +97,12 @@ fn show_main(app: &AppHandle) {
 
 /// 外观菜单里的界面风格：(配置值, 英文名, 中文名)。配置值与 vitalsd::config::THEMES 一致。
 /// 名字按设计语言起，不按系统版本。
-const THEMES: [(&str, &str, &str); 6] = [
+const THEMES: [(&str, &str, &str); 7] = [
     ("classic", "Default", "默认"),
     ("metal", "Classic Metal", "经典金属"),
     ("frosted", "Frosted Glass", "毛玻璃"),
     ("glass", "Liquid Glass", "液态玻璃"),
+    ("skeuo", "Skeuomorphic", "拟物"),
     ("web", "Modern Web", "现代 Web"),
     ("pink", "Sakura Pink", "樱花粉"),
 ];
@@ -125,42 +126,227 @@ fn quit_label(zh: bool) -> &'static str {
     if zh { "退出" } else { "Quit Vitals" }
 }
 
-/// 当前界面风格（系统深浅色切换时要按它重新给标题栏上色）
+/// 当前界面风格和明暗设置（系统深浅色切换时要按它们重新给标题栏上色、换 Dock 图标）
 static WINDOW_THEME: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+static WINDOW_SCHEME: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
 /// 标题栏是透明的，露出来的是窗口底色：让它和各风格的顶栏接上。
 /// (深色, 浅色)；默认风格不动窗口底色，保持原样。
 fn chrome_color(theme: &str) -> Option<((u8, u8, u8), (u8, u8, u8))> {
     match theme {
-        "metal" => Some(((0x4a, 0x4a, 0x4c), (0xe4, 0xe4, 0xe4))),
+        "metal" => Some(((0x5e, 0x5e, 0x60), (0xe4, 0xe4, 0xe4))),
         "frosted" => Some(((0x26, 0x26, 0x28), (0xec, 0xec, 0xec))),
         "glass" => Some(((0x17, 0x17, 0x1a), (0xf2, 0xf2, 0xf7))),
+        "skeuo" => Some(((0x3a, 0x3a, 0x3c), (0xb0, 0xbc, 0xcd))),
         "web" => Some(((0x09, 0x09, 0x0b), (0xff, 0xff, 0xff))),
         "pink" => Some(((0xff, 0xe6, 0xef), (0xff, 0xe6, 0xef))),
         _ => None,
     }
 }
 
-/// 只有浅色的风格把窗口（标题栏和网页的 prefers-color-scheme）固定成浅色；其余跟随系统。
-fn apply_window_theme(window: &tauri::WebviewWindow, theme: &str) {
+/// 窗口固定成浅色 / 深色，还是跟随系统（None）。
+/// 只有一种配色的颜色主题永远是浅色；其余看设置里的明暗模式（auto / light / dark）。
+/// 固定之后网页里的 prefers-color-scheme 也跟着变，页面自己的 data-scheme 与之一致。
+fn forced_appearance(theme: &str, scheme: &str) -> Option<tauri::Theme> {
+    if LIGHT_ONLY.contains(&theme) {
+        return Some(tauri::Theme::Light);
+    }
+    match scheme {
+        "light" => Some(tauri::Theme::Light),
+        "dark" => Some(tauri::Theme::Dark),
+        _ => None,
+    }
+}
+
+fn apply_window_theme(window: &tauri::WebviewWindow, theme: &str, scheme: &str) {
     *WINDOW_THEME.lock().unwrap() = theme.to_string();
-    let forced = if LIGHT_ONLY.contains(&theme) { Some(tauri::Theme::Light) } else { None };
+    *WINDOW_SCHEME.lock().unwrap() = scheme.to_string();
+    let forced = forced_appearance(theme, scheme);
     let _ = window.set_theme(forced);
     paint_title_bar(window, theme, forced.or_else(|| window.theme().ok()));
 }
 
-/// 界面风格换了：主窗口重新上色；菜单栏面板没有标题栏，只需要跟着固定浅色 / 跟随系统。
+/// 界面风格或明暗设置换了：主窗口重新上色、Dock 图标换成这套风格的；菜单栏面板没有标题栏，只需要跟着固定 / 跟随系统。
 /// 两个窗口里的页面各发一个事件，让它们马上重新取配置（页面自己也会在一两秒内靠配置版本号跟上）。
-fn apply_theme_everywhere(app: &AppHandle, theme: &str) {
+fn apply_theme_everywhere(app: &AppHandle, theme: &str, scheme: &str) {
+    let forced = forced_appearance(theme, scheme);
     if let Some(window) = app.get_webview_window("main") {
-        apply_window_theme(&window, theme);
+        apply_window_theme(&window, theme, scheme);
         let _ = window.eval("window.dispatchEvent(new Event('vitals-config'))");
     }
     if let Some(panel) = app.get_webview_window(PANEL) {
-        let forced = if LIGHT_ONLY.contains(&theme) { Some(tauri::Theme::Light) } else { None };
         let _ = panel.set_theme(forced);
         let _ = panel.eval("window.dispatchEvent(new Event('vitals-config'))");
     }
+    refresh_dock_icon(app);
+}
+
+// ---- Dock 图标：每套界面风格一张，和菜单栏图标是同一条心电线（scripts/make-icons.mjs 生成） ----
+
+/// (风格, 深色版, 浅色版)。只有一种配色的风格两栏是同一张。
+const DOCK_ICONS: [(&str, &[u8], &[u8]); 7] = [
+    ("classic", include_bytes!("../icons/dock/classic-dark.png"), include_bytes!("../icons/dock/classic-light.png")),
+    ("metal", include_bytes!("../icons/dock/metal-dark.png"), include_bytes!("../icons/dock/metal-light.png")),
+    ("frosted", include_bytes!("../icons/dock/frosted-dark.png"), include_bytes!("../icons/dock/frosted-light.png")),
+    ("glass", include_bytes!("../icons/dock/glass-dark.png"), include_bytes!("../icons/dock/glass-light.png")),
+    ("skeuo", include_bytes!("../icons/dock/skeuo-dark.png"), include_bytes!("../icons/dock/skeuo-light.png")),
+    ("web", include_bytes!("../icons/dock/web-dark.png"), include_bytes!("../icons/dock/web-light.png")),
+    ("pink", include_bytes!("../icons/dock/pink-light.png"), include_bytes!("../icons/dock/pink-light.png")),
+];
+
+fn dock_icon_png(theme: &str, dark: bool) -> &'static [u8] {
+    let (_, dark_png, light_png) = DOCK_ICONS.iter().find(|(name, _, _)| *name == theme).unwrap_or(&DOCK_ICONS[0]);
+    if dark { dark_png } else { light_png }
+}
+
+/// 按当前风格和实际的明暗换 Dock 图标。只能在主线程调。
+fn refresh_dock_icon(app: &AppHandle) {
+    let theme = WINDOW_THEME.lock().unwrap().clone();
+    let scheme = WINDOW_SCHEME.lock().unwrap().clone();
+    let appearance = forced_appearance(&theme, &scheme)
+        .or_else(|| app.get_webview_window("main").and_then(|window| window.theme().ok()));
+    set_dock_icon_image(dock_icon_png(&theme, appearance == Some(tauri::Theme::Dark)));
+}
+
+#[cfg(target_os = "macos")]
+fn set_dock_icon_image(png: &'static [u8]) {
+    use objc2::{AnyThread, MainThreadMarker};
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::NSData;
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let data = NSData::with_bytes(png);
+    if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
+        unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image)) };
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn set_dock_icon_image(_png: &'static [u8]) {}
+
+/// Dock 里显不显示图标（设置里的开关）。关掉后 App 没有自己的菜单栏菜单，外观 / 语言从菜单栏图标的右键菜单进。
+static DOCK_ON: AtomicBool = AtomicBool::new(true);
+
+fn set_dock_icon_visible(app: &AppHandle, visible: bool) {
+    if DOCK_ON.swap(visible, Ordering::Relaxed) == visible {
+        return;
+    }
+    let shown = app.get_webview_window("main").is_some_and(|window| window.is_visible().unwrap_or(false));
+    let _ = app.set_dock_visibility(visible);
+    if visible {
+        refresh_dock_icon(app);
+    }
+    // 切换时系统会把窗口收到后面：原来开着的主窗口叫回来
+    if shown {
+        show_main(app);
+    }
+}
+
+// ---- 原生菜单：外观 / 语言各有两份——App 菜单栏里一份，菜单栏图标的右键菜单里一份 ----
+
+type Item = MenuItem<tauri::Wry>;
+type Check = CheckMenuItem<tauri::Wry>;
+
+struct MenuSet {
+    english: Check,
+    chinese: Check,
+    language: Submenu<tauri::Wry>,
+    appearance: Submenu<tauri::Wry>,
+    themes: Vec<(&'static str, &'static str, &'static str, Check)>,
+}
+
+struct Menus {
+    open_item: Item,
+    quit_item: Item,
+    sets: Vec<MenuSet>,
+}
+
+/// 建一份“语言 + 外观”子菜单。`prefix` 加在菜单项 id 前面，两份菜单的 id 不能重。
+/// 语言名永远用它自己的文字；菜单标题跟随当前界面语言。
+fn menu_set(app: &AppHandle, prefix: &str, zh: bool, theme: &str) -> tauri::Result<MenuSet> {
+    let english = CheckMenuItem::with_id(app, format!("{prefix}lang-en"), "English", true, !zh, None::<&str>)?;
+    let chinese = CheckMenuItem::with_id(app, format!("{prefix}lang-zh"), "简体中文", true, zh, None::<&str>)?;
+    let language = Submenu::with_items(app, language_label(zh), true, &[&english, &chinese])?;
+    let appearance = Submenu::new(app, appearance_label(zh), true)?;
+    let mut themes = Vec::new();
+    for (id, en, cn) in THEMES {
+        let item = CheckMenuItem::with_id(app, format!("{prefix}theme-{id}"), if zh { cn } else { en }, true, theme == id, None::<&str>)?;
+        appearance.append(&item)?;
+        themes.push((id, en, cn, item));
+    }
+    Ok(MenuSet { english, chinese, language, appearance, themes })
+}
+
+impl Menus {
+    fn sync(&self, zh: bool, theme: &str) {
+        for set in &self.sets {
+            let _ = set.english.set_checked(!zh);
+            let _ = set.chinese.set_checked(zh);
+            let _ = set.language.set_text(language_label(zh));
+            let _ = set.appearance.set_text(appearance_label(zh));
+            for (id, en, cn, item) in &set.themes {
+                let _ = item.set_checked(theme == *id);
+                let _ = item.set_text(if zh { *cn } else { *en });
+            }
+        }
+        let _ = self.open_item.set_text(open_label(zh));
+        let _ = self.quit_item.set_text(quit_label(zh));
+    }
+}
+
+/// 原生这一侧要跟着配置走的几项
+#[derive(Clone, PartialEq, Debug)]
+struct Settings {
+    zh: bool,
+    theme: String,
+    scheme: String,
+    dock: bool,
+}
+
+impl Settings {
+    fn from_config(cfg: &vitalsd::Config) -> Self {
+        Self { zh: cfg.language == vitalsd::config::Language::Zh, theme: cfg.theme.clone(), scheme: cfg.color_scheme.clone(), dock: cfg.dock_icon }
+    }
+
+    fn from_json(cfg: &serde_json::Value) -> Option<Self> {
+        Some(Self {
+            zh: cfg["language"] == "zh",
+            theme: cfg["theme"].as_str()?.to_string(),
+            scheme: cfg["color_scheme"].as_str().unwrap_or("auto").to_string(),
+            dock: cfg["dock_icon"].as_bool().unwrap_or(true),
+        })
+    }
+}
+
+/// 把配置落到原生这一侧：菜单的勾选和文字、窗口明暗和标题栏、Dock 图标。主线程调。
+fn apply_settings(app: &AppHandle, settings: &Settings) {
+    if let Some(menus) = app.try_state::<Menus>() {
+        menus.sync(settings.zh, &settings.theme);
+    }
+    apply_theme_everywhere(app, &settings.theme, &settings.scheme);
+    set_dock_icon_visible(app, settings.dock);
+}
+
+/// 点了外观 / 语言菜单里的某一项（两份菜单共用）
+fn on_setting_menu(app: &AppHandle, id: &str) {
+    let id = id.strip_prefix("tray:").unwrap_or(id);
+    let patch = match id {
+        "lang-en" => serde_json::json!({ "language": "en" }),
+        "lang-zh" => serde_json::json!({ "language": "zh" }),
+        _ => match id.strip_prefix("theme-") {
+            Some(theme) => serde_json::json!({ "theme": theme }),
+            None => return,
+        },
+    };
+    // 以服务端保存后的结果为准；保存失败时菜单回到磁盘上的实际状态
+    let settings = match set_config(patch) {
+        Ok(cfg) => Settings::from_json(&cfg),
+        Err(err) => {
+            eprintln!("Could not save the setting: {err}");
+            None
+        }
+    }
+    .unwrap_or_else(|| Settings::from_config(&vitalsd::Config::load()));
+    apply_settings(app, &settings);
 }
 
 // ---- 菜单栏面板（config.tray_popover，iStat 式）：点菜单栏图标弹出一个小窗，所有卡片排成一列 ----
@@ -221,10 +407,8 @@ fn ensure_panel(app: &AppHandle) -> Option<tauri::WebviewWindow> {
         .build()
         .map_err(|err| eprintln!("Could not create the status panel: {err}"))
         .ok()?;
-    let theme = vitalsd::Config::load().theme;
-    if LIGHT_ONLY.contains(&theme.as_str()) {
-        let _ = window.set_theme(Some(tauri::Theme::Light));
-    }
+    let cfg = vitalsd::Config::load();
+    let _ = window.set_theme(forced_appearance(&cfg.theme, &cfg.color_scheme));
     // 点到别处就收起
     let panel = window.clone();
     window.on_window_event(move |event| {
@@ -313,79 +497,58 @@ pub fn run() {
             // 后台线程等服务能回答请求了再导航过去，见 open_when_server_is_ready。
             let cfg = vitalsd::Config::load();
             let zh = cfg.language == vitalsd::config::Language::Zh;
+            let handle = app.handle().clone();
+            // 菜单栏图标的右键菜单：打开 / 外观 / 语言 / 退出。外观和语言在这里也放一份，
+            // 因为 Dock 图标关掉以后 App 没有自己的菜单栏菜单了。
             let open_item = MenuItem::with_id(app, "open", open_label(zh), true, None::<&str>)?;
-            let sep = PredefinedMenuItem::separator(app)?;
             let quit_item = MenuItem::with_id(app, "quit", quit_label(zh), true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open_item, &sep, &quit_item])?;
+            let tray_set = menu_set(&handle, "tray:", zh, &cfg.theme)?;
+            let menu = Menu::with_items(app, &[
+                &open_item,
+                &PredefinedMenuItem::separator(app)?,
+                &tray_set.appearance,
+                &tray_set.language,
+                &PredefinedMenuItem::separator(app)?,
+                &quit_item,
+            ])?;
 
-            // Keep the native Edit, Window and Help menus and their system shortcuts.
-            // 语言名永远用它自己的文字；菜单标题跟随当前界面语言。
-            let english = CheckMenuItem::with_id(app, "lang-en", "English", true, !zh, None::<&str>)?;
-            let chinese = CheckMenuItem::with_id(app, "lang-zh", "简体中文", true, zh, None::<&str>)?;
-            let language = Submenu::with_items(app, language_label(zh), true, &[&english, &chinese])?;
-
-            let mut theme_items = Vec::new();
-            for (id, en, cn) in THEMES {
-                let item = CheckMenuItem::with_id(app, format!("theme-{id}"), if zh { cn } else { en }, true, cfg.theme == id, None::<&str>)?;
-                theme_items.push((id, en, cn, item));
-            }
-            let appearance = Submenu::new(app, appearance_label(zh), true)?;
-            for (_, _, _, item) in &theme_items {
-                appearance.append(item)?;
-            }
-
+            // App 自己的菜单栏：保留系统的编辑 / 窗口 / 帮助菜单和快捷键，插入语言和外观
+            let app_set = menu_set(&handle, "", zh, &cfg.theme)?;
             let main_menu = Menu::default(app.handle())?;
-            main_menu.insert(&language, 1)?;
-            main_menu.insert(&appearance, 2)?;
+            main_menu.insert(&app_set.language, 1)?;
+            main_menu.insert(&app_set.appearance, 2)?;
             app.set_menu(main_menu)?;
+            app.manage(Menus { open_item, quit_item, sets: vec![app_set, tray_set] });
+
             if let Some(window) = app.get_webview_window("main") {
-                apply_window_theme(&window, &cfg.theme);
-                // 系统在深色 / 浅色之间切换时，标题栏底色跟着换
+                apply_window_theme(&window, &cfg.theme, &cfg.color_scheme);
+                // 系统在深色 / 浅色之间切换时，标题栏底色和 Dock 图标跟着换
                 let handle = window.clone();
                 window.on_window_event(move |event| match event {
                     tauri::WindowEvent::ThemeChanged(appearance) => {
                         let theme = WINDOW_THEME.lock().unwrap().clone();
                         paint_title_bar(&handle, &theme, Some(*appearance));
+                        refresh_dock_icon(handle.app_handle());
                     }
-                    // 菜单栏面板开着时 App 常驻在菜单栏：关主窗口只是收起来。
-                    // （否则窗口被销毁、App 却因为面板窗口还在而不退出，“打开 Vitals”就再也叫不出主窗口。）
-                    tauri::WindowEvent::CloseRequested { api, .. } if PANEL_ON.load(Ordering::Relaxed) => {
+                    // 菜单栏面板开着、或者 Dock 图标关着时，App 常驻在菜单栏：关主窗口只是收起来。
+                    // （否则窗口被销毁，“打开 Vitals”就再也叫不出主窗口。）
+                    tauri::WindowEvent::CloseRequested { api, .. }
+                        if PANEL_ON.load(Ordering::Relaxed) || !DOCK_ON.load(Ordering::Relaxed) =>
+                    {
                         api.prevent_close();
                         let _ = handle.hide();
                     }
                     _ => {}
                 });
             }
-            app.on_menu_event(move |app, event| {
+            refresh_dock_icon(&handle);
+            set_dock_icon_visible(&handle, cfg.dock_icon);
+            app.on_menu_event(|app, event| {
+                // 菜单栏图标菜单里的项（tray: 开头、打开、退出）由托盘自己的回调处理
                 let id = event.id.as_ref();
-                let patch = match id {
-                    "lang-en" => serde_json::json!({ "language": "en" }),
-                    "lang-zh" => serde_json::json!({ "language": "zh" }),
-                    _ => match id.strip_prefix("theme-") {
-                        Some(theme) => serde_json::json!({ "theme": theme }),
-                        None => return,
-                    },
-                };
-                // 以服务端保存后的结果为准；保存失败时菜单回到磁盘上的实际状态
-                let (zh, theme) = match set_config(patch) {
-                    Ok(cfg) => (cfg["language"] == "zh", cfg["theme"].as_str().unwrap_or("classic").to_string()),
-                    Err(err) => {
-                        eprintln!("Could not save the setting: {err}");
-                        let cfg = vitalsd::Config::load();
-                        (cfg.language == vitalsd::config::Language::Zh, cfg.theme)
-                    }
-                };
-                let _ = english.set_checked(!zh);
-                let _ = chinese.set_checked(zh);
-                let _ = language.set_text(language_label(zh));
-                let _ = appearance.set_text(appearance_label(zh));
-                for (id, en, cn, item) in &theme_items {
-                    let _ = item.set_checked(theme == *id);
-                    let _ = item.set_text(if zh { *cn } else { *en });
+                if !id.starts_with("tray:") {
+                    on_setting_menu(app, id);
                 }
-                let _ = open_item.set_text(open_label(zh));
-                let _ = quit_item.set_text(quit_label(zh));
-                apply_theme_everywhere(app, &theme);
             });
 
             let tray_icon = tauri::image::Image::from_bytes(TRAY_ICON_PNG)?;
@@ -405,6 +568,7 @@ pub fn run() {
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_main(app),
                     "quit" => app.exit(0),
+                    id if id.starts_with("tray:") => on_setting_menu(app, id),
                     _ => {}
                 })
                 .build(app)?;
@@ -416,16 +580,26 @@ pub fn run() {
                 let handle = app.handle().clone();
                 // 启动时就按配置来，不等第一轮轮询
                 PANEL_ON.store(cfg.tray_popover, Ordering::Relaxed);
+                let startup = Settings::from_config(&cfg);
                 std::thread::spawn(move || {
                     let mut last = String::new();
                     let mut readout_on: Option<bool> = None;
                     // 面板窗口要等服务就绪才建（open_when_server_is_ready），这里从“还没建”算起
                     let mut panel_on = false;
+                    let mut applied = startup.clone();
                     loop {
                         std::thread::sleep(std::time::Duration::from_secs(2));
                         let config = http("GET", "/api/v1/config", None)
                             .ok()
                             .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok());
+                        // 设置页里改了明暗模式 / Dock 图标（或别处改了风格、语言）：原生这一侧跟上
+                        if let Some(settings) = config.as_ref().and_then(Settings::from_json) {
+                            if settings != applied {
+                                applied = settings.clone();
+                                let handle2 = handle.clone();
+                                let _ = handle.run_on_main_thread(move || apply_settings(&handle2, &settings));
+                            }
+                        }
                         // 设置里开 / 关了菜单栏面板：提前把窗口建好（第一次点就有内容），关掉时销毁
                         if let Some(want) = config.as_ref().and_then(|v| v["tray_popover"].as_bool()) {
                             if want != panel_on {
@@ -575,6 +749,50 @@ fn open_when_server_is_ready(app: AppHandle, port: u16, zh: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn appearance_follows_the_setting_except_for_colour_themes() {
+        assert_eq!(forced_appearance("glass", "auto"), None);
+        assert_eq!(forced_appearance("glass", "light"), Some(tauri::Theme::Light));
+        assert_eq!(forced_appearance("metal", "dark"), Some(tauri::Theme::Dark));
+        assert_eq!(forced_appearance("skeuo", "something else"), None);
+        for scheme in ["auto", "light", "dark"] {
+            assert_eq!(forced_appearance("pink", scheme), Some(tauri::Theme::Light));
+        }
+    }
+
+    #[test]
+    fn every_theme_has_its_own_dock_icon() {
+        let png = [0x89, b'P', b'N', b'G'];
+        let mut seen = std::collections::HashSet::new();
+        for (id, _, _) in THEMES {
+            assert!(DOCK_ICONS.iter().any(|(name, _, _)| *name == id), "{id} has no Dock icon");
+            for dark in [true, false] {
+                let icon = dock_icon_png(id, dark);
+                assert_eq!(icon[..4], png, "{id}: not a PNG");
+                seen.insert(icon.as_ptr());
+            }
+        }
+        // 六套风格各有明暗两张，樱花粉只有一张
+        assert_eq!(seen.len(), 13);
+        assert_eq!(dock_icon_png("no such theme", true).as_ptr(), dock_icon_png("classic", true).as_ptr());
+    }
+
+    #[test]
+    fn native_settings_are_read_from_the_config_json() {
+        let cfg = serde_json::json!({ "language": "zh", "theme": "skeuo", "color_scheme": "dark", "dock_icon": false });
+        assert_eq!(
+            Settings::from_json(&cfg),
+            Some(Settings { zh: true, theme: "skeuo".into(), scheme: "dark".into(), dock: false })
+        );
+        // 老版本服务的回包里没有新字段：跟随系统、显示 Dock 图标
+        let old = serde_json::json!({ "language": "en", "theme": "glass" });
+        assert_eq!(
+            Settings::from_json(&old),
+            Some(Settings { zh: false, theme: "glass".into(), scheme: "auto".into(), dock: true })
+        );
+        assert_eq!(Settings::from_json(&serde_json::json!({ "error": "busy" })), None);
+    }
 
     // 2x 屏：菜单栏高 48（物理像素），可用区域从 y=50 开始
     const WORK: (f64, f64, f64, f64) = (0.0, 50.0, 3456.0, 2100.0);

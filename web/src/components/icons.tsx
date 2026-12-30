@@ -57,6 +57,8 @@ const GEAR_OUTLINE = gear(8, 10, 7.6)
 const GEAR_LION = gear(8, 10.6, 7.9, 0.4, 0.24) + ring(3.5)
 const GEAR_YOSEMITE = gear(12, 10.6, 9, 0.46, 0.3) + ring(6.4)
 const GEAR_SHAPE = gear(8, 10, 7.5, 0.5, 0.16)
+// iOS 5 的“设置”图标：一圈细齿的大齿轮环，里面套一个小齿轮
+const GEAR_IOS = gear(18, 10.9, 9.7, 0.46, 0.34) + ring(7.9) + gear(10, 6.5, 5.2, 0.44, 0.3) + ring(2.3)
 // 一圈圆花瓣，中间挖一颗心
 const FLOWER = (() => {
   const n = 8, R = 8.2, r = 3.5
@@ -76,6 +78,7 @@ const GEAR_WEB = 'M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0
  * - 经典金属（Lion）：实心的八齿齿轮，工具栏“操作”按钮和系统偏好设置图标的那种
  * - 毛玻璃（Yosemite 之后）：细齿的扁平齿轮圈加轮毂，系统偏好设置图标的简化
  * - 液态玻璃：SF Symbols 的 gearshape，圆润的线条齿轮
+ * - 拟物（iOS 5）：“设置”图标上那种大齿轮环套小齿轮
  * - 现代 Web：线性图标库里的齿轮
  * - 樱花粉：花朵形，中间一颗心
  * - 默认：线条齿轮
@@ -98,6 +101,9 @@ export function SettingsIcon({ size = 18 }: { size?: number }) {
   }
   if (theme === 'glass') {
     return <svg {...svg} {...line} strokeWidth={1.7}><path d={GEAR_SHAPE} /><circle cx="12" cy="12" r="3.1" /></svg>
+  }
+  if (theme === 'skeuo') {
+    return <svg {...svg}><path d={GEAR_IOS} fill="currentColor" fillRule="evenodd" /></svg>
   }
   if (theme === 'web') {
     return <svg {...svg} {...line} strokeWidth={1.8}><path d={GEAR_WEB} /><circle cx="12" cy="12" r="3" /></svg>

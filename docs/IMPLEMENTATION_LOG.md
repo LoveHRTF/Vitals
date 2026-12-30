@@ -5,6 +5,19 @@
 
 ---
 
+## 2026-12-30（第三十九轮）· 拟物（iOS 5）主题、缺数据不连线、明暗模式开关、设置页重排、Dock 图标、面板省空间
+
+逐条记录在 `FEEDBACK-2026-12-30.md` 第 15–27 条。改动一览：
+
+- **新风格 `skeuo`（拟物 / Skeuomorphic，iOS 5）**：`web/src/themes/skeuo.css`，明暗两套（深色自己设计）；`config::THEMES`、原生菜单、`theme.ts`、设置图标（两个咬合的齿轮）各加一项；`ios5` 映射到 `skeuo`。
+- **明暗模式**：`config.color_scheme`（auto / light / dark）。所有风格的明暗样式从 `@media (prefers-color-scheme)` 改成 `:root…:where([data-scheme])`；`theme.ts::applyScheme`、`index.html` 内联脚本；原生 `forced_appearance` 固定窗口外观。
+- **缺数据不连线**：`web/src/gaps.ts`；`Sparkline` 分段画，`ExpandedChart` 用 `null` 断线；采样循环先空采一轮。
+- **设置页**：新卡“外观与菜单栏”（本机才显示）；“服务与访问”只留服务相关；“卡片”卡统一管理主界面卡片和附加指标卡；卡片菜单的“隐藏”和主界面的“全部恢复”删掉；时间控件开关删掉（始终显示，`toolbar_time_controls` 字段保留只为读旧配置）；本机配置删掉 Time Machine / USB（连同 `tmutil`、`SPUSBDataType` 两个采集）。
+- **Dock**：`config.dock_icon`；`set_dock_icon_visible`；按风格 / 明暗换 Dock 图标（objc2 `setApplicationIconImage`）；图标全部由 `scripts/make-icons.mjs` 重新生成（旧的 `app/gen_icons.py` 删除）；菜单栏图标右键菜单加外观 / 语言。
+- **菜单栏面板**：读数单行；所有硬盘一张卡。
+- **测试**：新 `tests/gap_test.mjs`；`theme_test`（skeuo、强制明暗、设置页开关）、`r2_ui_test`（分区与用词、卡片管理）、`panel_test`（单行读数、合并硬盘卡）、`mobile_lan_test`（新名字）更新；`vitals-app` 单测 +3，`vitalsd` 单测 +2。`r2_ui_test` 里读 GPU 坐标轴标签前加了等待：第一轮采样不再记 0 之后，服务刚启动的头两三秒 GPU 还不够两个点。
+- **没验证的**：真实 Dock 里图标的样子和切换（没有屏幕录制权限；验证到的是进程类型切换、窗口保持在屏幕上、每套风格都有图）；原生右键菜单的点击；原生窗口标题栏在强制明暗下的颜色。
+
 ## 2026-12-30（第三十八轮）· 首次启动卡住 / 黑屏、所有风格明暗两套、粉色改名
 
 - **首次启动**（用户反馈：新电脑上第一次打开卡很久没有任何提示，主窗口是黑的，要强制退出重开）。本机复现不了（服务 0.6 秒就起来），按代码找到的机制：

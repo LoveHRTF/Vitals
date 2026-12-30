@@ -10,6 +10,7 @@ import { api } from '../api'
 import { currentRange, useStore } from '../store'
 import { byLevel, coreGroups, coreStyle } from '../cores'
 import { alpha, palette } from '../theme'
+import { gapThreshold } from '../gaps'
 import type { Annotation, DeviceInfo } from '../types'
 import { Heatmap } from './Heatmap'
 import { SmartDetails } from './SmartDetails'
@@ -299,21 +300,32 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
       }
     }
     const xs: number[][] = [[]]
-    const ys: number[][] = plotSeries.map(() => [])
+    const ys: (number | null | undefined)[][] = plotSeries.map(() => [])
     // 用所有序列的时间轴并集；各序列独立对齐到共享轴（uPlot 要求同长或 null 填充）
     const allTs = new Set<number>()
-    for (const ps of plotSeries) {
-      const key = ps.base ?? ps.key
-      for (const [t] of ps.src[key] ?? []) allTs.add(t)
-    }
+    // 缺数据的那一段不连线：每条序列按自己的采样间隔找缺口，在缺口中间补一个时间点、值填 null。
+    // uPlot 的约定：null = 这里断开；undefined = 这条序列在这个时间点没有值（别的序列有），照常连过去。
+    const breaks: Set<number>[] = plotSeries.map(() => new Set<number>())
+    plotSeries.forEach((ps, si) => {
+      const rows = (ps.src[ps.base ?? ps.key] ?? []).filter(([, v]) => v != null && isFinite(v))
+      const limit = gapThreshold(rows.map(([t]) => t))
+      for (let i = 0; i < rows.length; i++) {
+        allTs.add(rows[i][0])
+        if (i > 0 && rows[i][0] - rows[i - 1][0] > limit) {
+          const mid = (rows[i][0] + rows[i - 1][0]) / 2
+          allTs.add(mid)
+          breaks[si].add(mid)
+        }
+      }
+    })
     const tsArr = [...allTs].sort((a, b) => a - b)
     if (tsArr.length === 0) return
     xs[0] = tsArr
     for (let si = 0; si < plotSeries.length; si++) {
       const ps = plotSeries[si]
       const key = ps.base ?? ps.key
-      const m = new Map((ps.src[key] ?? []).map(([t, v]) => [t, v]))
-      ys[si] = tsArr.map((t) => (m.has(t) ? m.get(t)! : NaN))
+      const m = new Map((ps.src[key] ?? []).filter(([, v]) => v != null && isFinite(v)).map(([t, v]) => [t, v]))
+      ys[si] = tsArr.map((t) => (breaks[si].has(t) ? null : m.get(t)))
     }
     const uplotData = [xs[0], ...ys]
     const multiDay = to - from > 86400
@@ -369,7 +381,7 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
             width: ps.base ? 1.5 : 2,
             dash: ps.dash,
             fill: ps.base ? undefined : alpha(ps.color, 0.12),
-            spanGaps: true,
+            spanGaps: false,
             points: { show: false },
             value: (u3: uPlot, v: number) => (v == null || isNaN(v) ? '—' : ps.fmt(v)),
           })),

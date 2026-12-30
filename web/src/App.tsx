@@ -7,7 +7,7 @@ import { Monitor } from './components/Monitor'
 import { TopBar } from './components/TopBar'
 import { IS_PANEL, panelAction } from './panel'
 import { useStore } from './store'
-import { applyTheme, resetThemeCache, storedTheme } from './theme'
+import { applyScheme, applyTheme, storedScheme, storedTheme } from './theme'
 import { startWs, stopWs } from './ws'
 
 // 崩溃兜底：React 树任何未捕获渲染错误 → 恢复界面而非白屏
@@ -70,16 +70,19 @@ export default function App() {
   // 界面风格：配置到手前沿用上次的；系统深浅色切换时一并重画。
   // 图表（canvas / uPlot）的颜色是画的时候读的，所以换风格时整棵树重新挂载。
   const [theme, setTheme] = useState(storedTheme)
-  const [scheme, setScheme] = useState(0)
+  // 明暗模式：设置里的 color_scheme（auto = 跟随系统）决定 <html data-scheme>；配置到手前沿用上次的
+  const schemeSetting = config?.color_scheme ?? storedScheme()
+  const [scheme, setScheme] = useState(() => applyScheme(storedScheme()))
   useLayoutEffect(() => {
     if (config?.theme) setTheme(applyTheme(config.theme))
   }, [config?.theme])
+  useLayoutEffect(() => { setScheme(applyScheme(schemeSetting)) }, [schemeSetting])
   useEffect(() => {
     const dark = window.matchMedia('(prefers-color-scheme: dark)')
-    const onChange = () => { resetThemeCache(); setScheme((n) => n + 1) }
+    const onChange = () => setScheme(applyScheme(schemeSetting))
     dark.addEventListener('change', onChange)
     return () => dark.removeEventListener('change', onChange)
-  }, [])
+  }, [schemeSetting])
 
   // JS 错误遥测（白屏排查）+ WS 断连 watchdog
   useEffect(() => {

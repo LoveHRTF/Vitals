@@ -8,6 +8,7 @@ import './themes/metal.css'
 import './themes/frosted.css'
 import './themes/glass.css'
 import './themes/web.css'
+import './themes/skeuo.css'
 import './themes/pink.css'
 
 createRoot(document.getElementById('root')!).render(
