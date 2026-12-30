@@ -87,6 +87,10 @@ await withUi(async page => {
   console.log('Single-row readings and temperature details')
   const checkReadings = async (id, labels) => {
     const row = card(id).locator('.card-value')
+    if (id === 'temp') {
+      assert.ok(!/°C|\(/.test(await card(id).locator('.card-title').textContent()), 'temperature title must not carry a unit')
+      assert.deepEqual(await row.locator('.reading-unit').allTextContents(), (await row.locator('.reading-number').allTextContents()).filter(t => !t.includes('—')).map(() => '°C'))
+    }
     assert.deepEqual(await row.locator('.reading-label').allTextContents(), labels)
     assert.deepEqual(await row.locator('.reading-sep').allTextContents(), labels.slice(1).map(() => '·'))
     assert.ok(await row.evaluate(el => el.scrollWidth <= el.clientWidth), id + ' must not overflow')
@@ -127,7 +131,11 @@ await withUi(async page => {
     }), id + ' secondary readings must fit at the end of the main row')
   }
   const checkPower = async label => {
-    assert.ok((await card('power').locator('.card-title').textContent()).includes(label))
+    // 单位跟在主读数后面（和 CPU / 内存卡一样），不写在标题里
+    const title = await card('power').locator('.card-title').textContent()
+    assert.ok(title.includes(label))
+    assert.ok(!/\(W\)|°C/.test(title), 'power title must not carry a unit: ' + title)
+    assert.equal(await card('power').locator('.card-value > .card-unit').textContent(), 'W')
     const row = card('power').locator('.card-value')
     assert.deepEqual(await row.locator('.power-values > span > span:first-child').allTextContents(), ['CPU', 'GPU', 'ANE'])
     assert.ok(await row.evaluate(el => {
@@ -415,7 +423,7 @@ await withUi(async page => {
   assert.match(await card('gpu').locator('.spark-yaxis').textContent(), /W/)
   assert.equal(await card('gpu').locator('svg g line').count(), 0)
   assert.match(await card('power').locator('.card-value').textContent(), /^211\.4/)
-  assert.deepEqual(await card('power').locator('.power-values > span > span:last-child').allTextContents(), ['111.3', '100.1', '—'])
+  assert.deepEqual(await card('power').locator('.power-values > span > span:last-child').allTextContents(), ['111', '100', '—'])
   assert.match(await temp.locator('.reading-number').last().textContent(), /—$/)
 })
 console.log('UI integration passed')

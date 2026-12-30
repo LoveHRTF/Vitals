@@ -494,26 +494,29 @@ export function ExpandedView() {
     series: fanSeries(snapshot?.fans ?? []).map(line => ({ ...line, unit: 'rpm', fmt: fmtRpm })),
   }], [fanKey, language])
   const charts = useMemo(chartDefinitions, [language])
-  if (!expanded) return null
+  // 图表定义必须 identity 稳定：ChartBlockView 的建图 effect 依赖 block，每次渲染给新对象
+  // 就会每秒（快照轮询）把 uPlot 全部销毁重建，拖到一半的选区也跟着丢。
+  const coreKey = JSON.stringify(snapshot?.device?.core_types ?? snapshot?.device?.cores ?? null)
+  const cpuChartBlocks = useMemo(() => cpuBlocks(charts.cpu, snapshot?.device), [charts, coreKey]) // eslint-disable-line react-hooks/exhaustive-deps
   // 逐盘卡展开（id = disk-<bsd>）：该盘 IO 图（按盘名的序列，每块盘都有）+ SMART 表 + 容量
-  const diskMatch = expanded.startsWith('disk-') ? expanded.slice(5) : null
+  const diskMatch = expanded?.startsWith('disk-') ? expanded.slice(5) : null
+  const diskBlocks = useMemo<ChartBlock[]>(() => diskMatch ? [{
+    title: `${diskMatch} IO`,
+    series: [
+      { name: `disk.${diskMatch}.read_mbs`, label: tr('Read', '读'), color: BLUE, unit: 'MB/s', fmt: fmtMbs },
+      { name: `disk.${diskMatch}.write_mbs`, label: tr('Write', '写'), color: GREEN, unit: 'MB/s', fmt: fmtMbs },
+    ],
+    height: 200,
+    zeroBase: true,
+  }] : [], [diskMatch, language])
+  if (!expanded) return null
   const diskDevices = snapshot?.disk.devices ?? []
   const disk = diskDevices.find(d => d.name === diskMatch)
   const diskTitle = disk?.display_name && disk.display_name !== diskMatch ? `${disk.display_name} (${diskMatch})` : diskMatch
   const blocks: ChartBlock[] = diskMatch
-    ? [
-        {
-          title: `${diskMatch} IO`,
-          series: [
-            { name: `disk.${diskMatch}.read_mbs`, label: tr('Read', '读'), color: BLUE, unit: 'MB/s', fmt: fmtMbs },
-            { name: `disk.${diskMatch}.write_mbs`, label: tr('Write', '写'), color: GREEN, unit: 'MB/s', fmt: fmtMbs },
-          ],
-          height: 200,
-          zeroBase: true,
-        },
-      ]
+    ? diskBlocks
     : expanded === 'cpu'
-      ? cpuBlocks(charts.cpu, snapshot?.device)
+      ? cpuChartBlocks
       : expanded === 'fan' ? fanBlocks : charts[expanded] ?? []
   // 导出序列名（R2.3 功能 #4）：本卡全部图序列；无图卡给兜底
   const exportNames = (() => {

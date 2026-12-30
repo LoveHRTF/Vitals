@@ -153,13 +153,18 @@ function Readings({ items, unit, decimals = 1 }: { items: Reading[]; unit?: stri
             {label}
           </span>
           <span className="reading-number">
-            {value == null ? '—' : value.toFixed(decimals)}
+            {value == null ? '—' : compact(value, decimals)}
             {value != null && unit && <span className="reading-unit">{unit}</span>}
           </span>
         </span>
       ))}
     </span>
   )
+}
+
+/** 三位数起不再带小数：单位跟在数值后面，窄卡要给它留位置（100.5°C → 101°C，111.3 → 111） */
+function compact(value: number, decimals = 1) {
+  return value.toFixed(Math.abs(value) >= 99.95 ? 0 : decimals)
 }
 
 function peak(values: (number | null | undefined)[]) {
@@ -732,8 +737,8 @@ export function Monitor() {
     ),
     temp: (
       <Card
-        key="temp" id="temp" title={airSummary.length ? tr('Temperature (°C)', '温度 (°C)') : tr('Temperature', '温度')} icon={<IconTemp />}
-        value={<Readings unit={airSummary.length ? undefined : '°C'} items={[
+        key="temp" id="temp" title={tr('Temperature', '温度')} icon={<IconTemp />}
+        value={<Readings unit="°C" items={[
           { label: 'CPU', value: cpuTemp, color: AMBER },
           { label: 'GPU', value: gpuTemp, color: BLUE },
         ]} />}
@@ -767,12 +772,12 @@ export function Monitor() {
     ),
     power: (
       <Card
-        key="power" id="power" title={`${tr('Power', '功耗')} · ${powerLabel} (W)`} icon={<IconPower />}
-        value={powerW?.toFixed(1) ?? null}
+        key="power" id="power" title={`${tr('Power', '功耗')} · ${powerLabel}`} icon={<IconPower />}
+        value={powerW?.toFixed(1) ?? null} unit="W"
         valueMeta={
           <span className="cluster-values power-values">
             {Object.entries({ CPU: pkgW, GPU: gpuPower, ANE: anePower }).map(([label, watts]) => (
-              <span key={label}><span>{label}</span> <span>{watts?.toFixed(1) ?? '—'}</span></span>
+              <span key={label}><span>{label}</span> <span>{watts != null ? compact(watts) : '—'}</span></span>
             ))}
           </span>
         }
