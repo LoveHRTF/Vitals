@@ -13,3 +13,6 @@ web/tsconfig.tsbuildinfo
 server/proto/*_test
 server/proto/fanrpm
 app/icons/icon.iconset/
+
+# scripts/build-app.sh 的发布包
+/dist/

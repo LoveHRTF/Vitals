@@ -5,6 +5,13 @@
 
 ---
 
+## 2026-12-29（第三十三轮）· 可分发的构建
+
+- **问题**（用户反馈）：打出来的 App 只有本机能打开。原因是整包没有签名——可执行文件只有链接器自动加的 ad-hoc 签名，Info.plist 和 Resources 没封进去，`codesign --verify` 报 `code has no resources but signature indicates they must be present`；带隔离标记拷到别的 Mac 上会被判"已损坏"。
+- **改动**：`tauri.conf.json` 加 `signingIdentity: "-"`（tauri 给整包做 ad-hoc 签名并开 hardened runtime）；新增 `scripts/build-app.sh` 作为默认构建入口——前端 → vitalsd / helper → 给 helper 签名（它是资源文件，tauri 不签）→ tauri 打包 → `codesign --verify --deep --strict` → `ditto` 压成 `dist/Vitals-<版本>-macos-arm64.zip`。脚本用 `--remap-path-prefix` 去掉二进制里嵌的本机用户目录（原来有 368 处，来自依赖库的 panic 路径）。
+- **验证**：解压 zip、打上隔离标记后签名校验通过；`spctl` 判 rejected、`syspolicy_check distribution` 只报"Adhoc Signed App"一条——即对方首次要手动放行一次，这在没有 Developer ID 的情况下是预期结果。带新签名的构建用独立 `VITALS_HOME` 和端口 18933 启动，采集、HTTP、助手状态都正常。**没有在第二台 Mac 上实际打开过**；Developer ID + 公证路径没有证书，未跑过。
+- **测试时的事故**：第一次隔离启动用的是带隔离标记的解压副本，系统经 App Translocation 把它重新拉起，丢掉了我设的 `VITALS_HOME`，它用真实配置占了 8787 并往真实数据库写了约两分钟（同一份代码，数据格式一致）。发现后停掉它、把用户原来的 App 启动回来。用户原来的实例在此之前约 5 分半（23:39:19）已经不在运行，原因没查到（无崩溃报告，系统日志读不到；对运行中的 App 做签名检查实测不会影响它），历史数据因此有 23:39–23:45 一段空白。教训：隔离测试不要直接执行带隔离标记的副本；配置文件要写全字段，缺字段会被整体重置成默认值（端口回到 8787）。
+
 ## 2026-12-29（第三十二轮）· 去掉读数之间的分隔点
 
 - 温度卡（CPU / GPU）和风扇卡（各路转速）两个读数之间的"·"删掉，只留间距（用户要求）。温度卡风道小字里的"前风道 45.2 · 后风道 50.6"是行内文字的分隔，没动。

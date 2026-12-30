@@ -41,6 +41,37 @@ Mac 硬件监控 Dashboard（Strata 风格）：单个 Rust 二进制 `vitalsd`�
 依赖：Rust、Node、Xcode Command Line Tools。打包 `.app` 另需 `cargo install tauri-cli`。可选运行时依赖：`smartctl`（`brew install smartmontools`，用于 SSD 温度与健康；vitalsd 按候选路径找它，不依赖 PATH——从 Finder/LaunchAgent 启动的进程 PATH 里没有 Homebrew）。App 最低系统版本 macOS 14；只支持 Apple Silicon。
 
 ```sh
+scripts/build-app.sh
+```
+
+这一条命令依次构建前端、`vitalsd` 和 `vitals-helper`，给助手和整个 App 签名、校验，最后打包：
+
+| 产物 | 用途 |
+|---|---|
+| `dist/Vitals-<版本>-macos-arm64.zip` | **发给别的电脑用的就是这个文件**。对方解压后把 `Vitals.app` 拖进"应用程序" |
+| `target/release/bundle/macos/Vitals.app` | 同一个 App，未压缩，本机直接用 |
+
+不要把 `target/release/Vitals` 或 `target/release/vitalsd` 这两个裸可执行文件发给别人：前者离开 `.app` 包就没有图标、Info.plist 和特权助手；后者只是命令行服务。也不要用 `zip -r` 压 `.app`，会丢签名用的扩展属性；用这个脚本生成的 zip 或 Finder 的"压缩"。
+
+### 为什么不能直接拷 `cargo build` 的产物
+
+`cargo build` 出来的可执行文件只带链接器自动加的临时签名，没有把 Info.plist 和 Resources 封进去（`codesign --verify` 报 `code has no resources but signature indicates they must be present`）。这样的 `.app` 在构建它的机器上能跑，拷到别的 Mac 上会被系统判为"已损坏，无法打开"。现在 `tauri.conf.json` 里设了 `signingIdentity: "-"`，`cargo tauri build` 会给整个包做 ad-hoc 签名；脚本另外给作为资源打进包里的 `vitals-helper` 签名（tauri 不签资源文件），并去掉二进制里嵌着的本机用户目录路径。
+
+### 对方第一次打开
+
+默认是 ad-hoc 签名，不需要 Apple 开发者账号，但系统不认识这个开发者，第一次打开会拦一次：
+
+- macOS 15 及以上：双击 → 提示无法验证 → 系统设置 › 隐私与安全性 › 最下方点"仍要打开"。
+- macOS 14：在 App 上点右键 › 打开 › 打开。
+- 或者在终端执行 `xattr -dr com.apple.quarantine /Applications/Vitals.app`。
+
+放行一次之后就能正常双击。对方需要 Apple Silicon Mac、macOS 14 或更新。
+
+想让对方直接双击打开、完全不提示，需要付费的 Apple Developer 账号：用 Developer ID 证书签名并公证。脚本支持（`VITALS_SIGN_IDENTITY="Developer ID Application: …"`，加上 `APPLE_ID` / `APPLE_PASSWORD` / `APPLE_TEAM_ID` 时 tauri 会顺带公证），但这条路径没有实际跑过——本机没有证书。
+
+### 分步构建（开发时）
+
+```sh
 # 1. 前端（产物 web/dist，被 rust-embed 嵌进 vitalsd）
 cd web && npm install && npm run build && cd ..
 
@@ -48,12 +79,12 @@ cd web && npm install && npm run build && cd ..
 cargo build -p vitalsd --release
 
 # 3. 完整 .app（target/release/bundle/macos/Vitals.app）
-cargo tauri build
+cd app && cargo tauri build
 ```
 
-顺序有要求：`tauri.conf.json` 没有配置前置构建命令，并且把 `target/release/vitals-helper` 作为资源打进 bundle，所以第 1、2 步必须先完成。
+顺序有要求：`tauri.conf.json` 没有配置前置构建命令，并且把 `target/release/vitals-helper` 作为资源打进 bundle，所以第 1、2 步必须先完成。分步构建出来的包里助手没有单独签名，只适合本机用；要发给别人用上面的脚本。
 
-可选：构建时设置环境变量 `VITALS_BUILD_ID`，它会显示在 About 页的版本行，并作为 App 窗口 URL 的缓存粉碎参数（`?v=`）；不设则为 `dev`。
+构建号：环境变量 `VITALS_BUILD_ID` 会显示在 About 页的版本行，并作为 App 窗口 URL 的缓存粉碎参数（`?v=`）。脚本默认用"日期-提交短哈希"，分步构建不设则为 `dev`。
 
 ## 运行
 
@@ -232,6 +263,7 @@ server/src/bin/    vitals-helper（root 特权助手）
 server/proto/      私有 API 的 C 原型（SMC / 风扇转速 fanrpm.c；`build.sh` 编译，产物不入库）
 app/               Tauri 2 shell（窗口、托盘、内嵌 serve、崩溃自愈）；图标由 `gen_icons.py` 生成
 web/               React 19 + Vite + TS + zustand + uPlot 前端
+scripts/           build-app.sh：一条命令构建、签名并打包可分发的 App
 tests/             Playwright UI 脚本（r2_ui_test.mjs、click_tour.mjs、mobile_lan_test.mjs、topology_ui_test.mjs）与负载脚本（load/）
 third_party/       打过补丁的 tray-icon crate（经 [patch.crates-io] 引用）
 docs/              设计文稿、实施日志、疑问记录、路线图、测试计划与报告
