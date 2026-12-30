@@ -1,4 +1,4 @@
-//! 仅在后台扫描线程调用。边读边等，避免大段 JSON 填满管道后子进程无法退出。
+//! 带超时地跑一条外部命令。只在后台线程调用（会阻塞到命令结束或超时）。边读边等，避免大段 JSON 填满管道后子进程无法退出。
 use std::io::{self, Read};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};

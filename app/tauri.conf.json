@@ -15,7 +15,7 @@
         "height": 760,
         "minWidth": 900,
         "minHeight": 560,
-        "url": "http://127.0.0.1:8787",
+        "url": "splash.html",
         "center": true,
         "visible": false,
         "titleBarStyle": "Transparent",

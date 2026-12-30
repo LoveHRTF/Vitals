@@ -9,7 +9,7 @@ import { withUi } from './ui_fixture.mjs'
 const THEMES = {
   classic: { radius: '16px', valueFont: /apple-system|system-ui/i, green: '#10b981' },
   // 字体跟各自的年代走：Lion = Lucida Grande，Yosemite = Helvetica Neue，液态玻璃 = 系统的 SF Pro
-  metal: { radius: '5px', valueFont: /^"?Lucida Grande/i, bodyFont: /^"?Lucida Grande/i, green: '#3d9c2b', scheme: 'light' },
+  metal: { radius: '5px', valueFont: /^"?Lucida Grande/i, bodyFont: /^"?Lucida Grande/i, green: '#62c44e' },
   frosted: { radius: '8px', valueFont: /^"?Helvetica Neue/i, bodyFont: /^"?Helvetica Neue/i, green: '#4cd964' },
   glass: { radius: '24px', valueFont: /^-apple-system/i, bodyFont: /^-apple-system/i, green: '#30d158' },
   web: { radius: '10px', valueFont: /Inter/, green: '#34d399' },
@@ -33,6 +33,27 @@ async function fingerprint(page) {
       green: root.getPropertyValue('--green').trim(),
       line: document.querySelector('.card[data-card="cpu"] .spark-line')?.getAttribute('stroke'),
       scheme: root.colorScheme,
+      // 实际画出来的底色和字色（0 = 黑，1 = 白）：深色 / 浅色模式是不是真的换了。
+      // 底色从 <html> 一层层往上叠（半透明的卡片要算上它后面的东西）
+      luma: (() => {
+        const parse = c => { const [r, g, b, a = 1] = c.match(/[\d.]+/g).map(Number); return [r, g, b, a] }
+        const luma = ([r, g, b]) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+        const painted = el => {
+          const chain = []
+          for (let node = el; node; node = node.parentElement) chain.unshift(node)
+          let under = matchMedia('(prefers-color-scheme: dark)').matches && root.colorScheme !== 'light' ? [0, 0, 0] : [255, 255, 255]
+          for (const node of chain) {
+            const [r, g, b, a] = parse(getComputedStyle(node).backgroundColor)
+            under = [r * a + under[0] * (1 - a), g * a + under[1] * (1 - a), b * a + under[2] * (1 - a)]
+          }
+          return luma(under)
+        }
+        return {
+          page: painted(document.querySelector('.main')),
+          card: painted(document.querySelector('.card[data-card="cpu"]')),
+          text: luma(parse(value.color)),
+        }
+      })(),
     }
   })
 }
@@ -75,8 +96,14 @@ await withUi(async page => {
       if (want.bodyFont) assert.match(got.bodyFont, want.bodyFont, `${theme}: body font`)
       icons[theme] = got.icon
       if (scheme === 'dark') assert.equal(got.green, want.green, `${theme}: series colour`)
-      // 只有浅色的风格（经典金属、粉色可爱），系统是深色时也保持浅色
+      // 颜色主题（樱花粉）只有一种配色，系统是深色时也保持浅色；
+      // 其余风格都有明暗两套，跟着系统走：深色下底是深的、字是浅的，浅色下反过来
       if (want.scheme) assert.equal(got.scheme, want.scheme, `${theme}: colour scheme under ${scheme}`)
+      const dark = (want.scheme ?? scheme) === 'dark'
+      for (const surface of ['page', 'card']) {
+        assert.ok(dark ? got.luma[surface] < 0.3 : got.luma[surface] > 0.7, `${theme} ${scheme}: ${surface} background luminance ${got.luma[surface].toFixed(2)}`)
+      }
+      assert.ok(dark ? got.luma.text > 0.75 : got.luma.text < 0.3, `${theme} ${scheme}: number colour luminance ${got.luma.text.toFixed(2)}`)
       assert.equal(got.line, 'var(--green)', 'card sparkline follows the theme colour')
 
       for (const width of [1180, 905, 700, 390]) {

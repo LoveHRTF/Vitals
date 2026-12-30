@@ -12,6 +12,10 @@ use tauri::{AppHandle, Manager};
 const TRAY_ICON_PNG: &[u8] = include_bytes!("../icons/tray-icon.png");
 
 static LAN_ON: AtomicBool = AtomicBool::new(false);
+/// 进程内的服务已经能回答请求了（在那之前主窗口显示的是包内的启动页）
+static SERVER_READY: AtomicBool = AtomicBool::new(false);
+/// 服务最近一次启动失败的原因（比如端口被别的程序占了），启动页上会显示
+static SERVER_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 fn server_port() -> u16 {
     vitalsd::Config::load().port
@@ -99,11 +103,11 @@ const THEMES: [(&str, &str, &str); 6] = [
     ("frosted", "Frosted Glass", "毛玻璃"),
     ("glass", "Liquid Glass", "液态玻璃"),
     ("web", "Modern Web", "现代 Web"),
-    ("pink", "Cute Pink", "粉色可爱"),
+    ("pink", "Sakura Pink", "樱花粉"),
 ];
 
 /// 只有浅色的风格：窗口固定成浅色
-const LIGHT_ONLY: [&str; 2] = ["metal", "pink"];
+const LIGHT_ONLY: [&str; 1] = ["pink"];
 
 fn language_label(zh: bool) -> &'static str {
     if zh { "语言" } else { "Language" }
@@ -128,7 +132,7 @@ static WINDOW_THEME: std::sync::Mutex<String> = std::sync::Mutex::new(String::ne
 /// (深色, 浅色)；默认风格不动窗口底色，保持原样。
 fn chrome_color(theme: &str) -> Option<((u8, u8, u8), (u8, u8, u8))> {
     match theme {
-        "metal" => Some(((0xe4, 0xe4, 0xe4), (0xe4, 0xe4, 0xe4))),
+        "metal" => Some(((0x4a, 0x4a, 0x4c), (0xe4, 0xe4, 0xe4))),
         "frosted" => Some(((0x26, 0x26, 0x28), (0xec, 0xec, 0xec))),
         "glass" => Some(((0x17, 0x17, 0x1a), (0xf2, 0xf2, 0xf7))),
         "web" => Some(((0x09, 0x09, 0x0b), (0xff, 0xff, 0xff))),
@@ -176,6 +180,10 @@ static PANEL_HIDDEN_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync
 fn ensure_panel(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     if let Some(window) = app.get_webview_window(PANEL) {
         return Some(window);
+    }
+    // 服务还没起来时建出来的面板会停在一张加载失败的空白页上
+    if !SERVER_READY.load(Ordering::Relaxed) {
+        return None;
     }
     let url: tauri::Url = format!("http://127.0.0.1:{}/?panel=1&v={}", server_port(), vitalsd::BUILD_ID).parse().ok()?;
     let handle = app.clone();
@@ -292,39 +300,17 @@ pub fn run() {
                     match vitalsd::run_serve(opts) {
                         Ok(()) => break, // ctrl_c 正常退出 → 整个 app 也在退
                         Err(e) => {
+                            *SERVER_ERROR.lock().unwrap() = Some(e.to_string());
                             eprintln!("vitalsd server error: {} — restart in 2s", e);
                             std::thread::sleep(std::time::Duration::from_secs(2));
                         }
                     }
                 }
             });
-            // 等 server 端口就绪再导航。R2 起 device_info() 含 system_profiler SPUSBDataType /
-            // tmutil / fdesetup / SPHardwareDataType，首包要 6-12s；旧的固定 sleep 600ms 导航
-            // 必然 connection refused → WKWebView 白屏且不自动重试（用户见纯白主界面）。
-            {
-                use std::net::{SocketAddr, TcpStream};
-                let addr: SocketAddr = format!("127.0.0.1:{}", port).parse().expect("valid addr");
-                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-                loop {
-                    if TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(300)).is_ok() {
-                        break;
-                    }
-                    if std::time::Instant::now() > deadline {
-                        break; // 30s 还没起来也导航，让 webview 自己撞错误页
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(200));
-                }
-            }
-
-            // 导航到实际端口 + 缓存粉碎查询串。WKWebView 用持久 data store，旧 index.html
-            // 曾被缓存为 max-age=3600（fresh），重启 app 仍从缓存喂旧前端——这就是"只有 CPU
-            // 每秒刷新、其余卡停在旧 snapshot"的根因（旧 bundle 里只有 CPU 走 1Hz WS 帧）。
-            // 每次构建 BUILD_ID 变 → URL 变 → 缓存未命中 → 拉新 index.html（no-store）→ 新哈希 JS。
-            if let Some(w) = app.get_webview_window("main") {
-                let url: tauri::Url = format!("http://127.0.0.1:{}/?v={}", port, vitalsd::BUILD_ID).parse().expect("valid url");
-                let _ = w.navigate(url);
-            }
-
+            // 不在这里等服务：以前主线程最多在这儿卡 30 秒（期间没有窗口、没有菜单栏图标），
+            // 30 秒还没好就照样导航，页面加载失败后是一张不会自己重试的空白页——新机器上第一次打开
+            // 就是这个样子。现在窗口先显示包内的启动页（tauri.conf.json 里的 splash.html），
+            // 后台线程等服务能回答请求了再导航过去，见 open_when_server_is_ready。
             let cfg = vitalsd::Config::load();
             let zh = cfg.language == vitalsd::config::Language::Zh;
             let open_item = MenuItem::with_id(app, "open", open_label(zh), true, None::<&str>)?;
@@ -356,11 +342,18 @@ pub fn run() {
                 apply_window_theme(&window, &cfg.theme);
                 // 系统在深色 / 浅色之间切换时，标题栏底色跟着换
                 let handle = window.clone();
-                window.on_window_event(move |event| {
-                    if let tauri::WindowEvent::ThemeChanged(appearance) = event {
+                window.on_window_event(move |event| match event {
+                    tauri::WindowEvent::ThemeChanged(appearance) => {
                         let theme = WINDOW_THEME.lock().unwrap().clone();
                         paint_title_bar(&handle, &theme, Some(*appearance));
                     }
+                    // 菜单栏面板开着时 App 常驻在菜单栏：关主窗口只是收起来。
+                    // （否则窗口被销毁、App 却因为面板窗口还在而不退出，“打开 Vitals”就再也叫不出主窗口。）
+                    tauri::WindowEvent::CloseRequested { api, .. } if PANEL_ON.load(Ordering::Relaxed) => {
+                        api.prevent_close();
+                        let _ = handle.hide();
+                    }
+                    _ => {}
                 });
             }
             app.on_menu_event(move |app, event| {
@@ -423,13 +416,11 @@ pub fn run() {
                 let handle = app.handle().clone();
                 // 启动时就按配置来，不等第一轮轮询
                 PANEL_ON.store(cfg.tray_popover, Ordering::Relaxed);
-                if cfg.tray_popover {
-                    ensure_panel(&handle);
-                }
                 std::thread::spawn(move || {
                     let mut last = String::new();
                     let mut readout_on: Option<bool> = None;
-                    let mut panel_on = PANEL_ON.load(Ordering::Relaxed);
+                    // 面板窗口要等服务就绪才建（open_when_server_is_ready），这里从“还没建”算起
+                    let mut panel_on = false;
                     loop {
                         std::thread::sleep(std::time::Duration::from_secs(2));
                         let config = http("GET", "/api/v1/config", None)
@@ -481,7 +472,12 @@ pub fn run() {
                 });
             }
 
-            // 初始窗口隐藏，托盘打开
+            // 双击打开 App 马上就有窗口（先是启动页），不再是“只多了一个菜单栏图标”。
+            // 开机自启（LaunchAgent 用 `--serve` 启动这个可执行文件）时不弹窗口，留在菜单栏。
+            if !std::env::args().any(|arg| arg == "--serve") {
+                show_main(app.handle());
+            }
+            open_when_server_is_ready(app.handle().clone(), port, zh);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -493,8 +489,87 @@ pub fn run() {
             uninstall_autostart,
             autostart_installed
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|app, event| {
+            // 点 Dock 图标：把主窗口叫出来
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                show_main(app);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
+}
+
+/// 服务还没就绪时是哪种情况
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Startup {
+    /// 端口上还没有东西在听：服务在启动
+    Starting,
+    /// 端口连得上，但回答的不是 Vitals：被别的程序占了（服务端每秒重试一次绑定）
+    PortBusy,
+}
+
+/// 启动页上的说明。`waited` 是已经等的秒数，`error` 是服务最近一次启动失败的原因。前几秒什么都不写。
+fn startup_status(state: Startup, waited: u64, error: Option<&str>, port: u16, zh: bool) -> String {
+    match (error, state) {
+        (Some(err), _) if zh => format!("本机服务启动失败：{err}。每 2 秒重试一次。"),
+        (Some(err), _) => format!("The local service could not start: {err}. Retrying every 2 seconds."),
+        (None, _) if waited < 4 => String::new(),
+        (None, Startup::PortBusy) if zh => format!("端口 {port} 正被另一个程序占用，Vitals 在等它空出来。退出那个程序后这里会自动继续。"),
+        (None, Startup::PortBusy) => format!("Port {port} is in use by another program. Vitals continues as soon as it is free."),
+        (None, Startup::Starting) if zh => format!("本机服务还在启动，已等待 {waited} 秒。"),
+        (None, Startup::Starting) => format!("The local service is still starting ({waited} s)."),
+    }
+}
+
+/// 后台等进程内的服务能回答请求，再把主窗口从启动页导航到真正的界面；没有时限，等多久都不会留下死页面。
+fn open_when_server_is_ready(app: AppHandle, port: u16, zh: bool) {
+    std::thread::spawn(move || {
+        let started = std::time::Instant::now();
+        let mut shown = String::new();
+        loop {
+            // 回答的得是 Vitals 自己（端口被别的程序占着时，能连上不等于就绪）
+            let answer = http("GET", "/api/v1/config", None);
+            let ready = answer
+                .as_ref()
+                .ok()
+                .and_then(|body| serde_json::from_str::<serde_json::Value>(body).ok())
+                .is_some_and(|config| config.get("theme").is_some());
+            if ready {
+                break;
+            }
+            let state = if answer.is_ok() { Startup::PortBusy } else { Startup::Starting };
+            let error = SERVER_ERROR.lock().unwrap().clone();
+            let status = startup_status(state, started.elapsed().as_secs(), error.as_deref(), port, zh);
+            if status != shown {
+                if let (Some(window), Ok(text)) = (app.get_webview_window("main"), serde_json::to_string(&status)) {
+                    let _ = window.eval(format!("window.vitalsStatus && window.vitalsStatus({text})"));
+                }
+                shown = status;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        SERVER_READY.store(true, Ordering::Relaxed);
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            // 导航到实际端口 + 缓存粉碎查询串。WKWebView 用持久 data store，旧 index.html
+            // 曾被缓存为 max-age=3600（fresh），重启 app 仍从缓存喂旧前端。
+            // 每次构建 BUILD_ID 变 → URL 变 → 缓存未命中 → 拉新 index.html（no-store）→ 新哈希 JS。
+            if let Some(window) = handle.get_webview_window("main") {
+                let url: tauri::Url = format!("http://127.0.0.1:{}/?v={}", port, vitalsd::BUILD_ID).parse().expect("valid url");
+                // 留一行启动记录：以后再有“打开是空白”的反馈，日志里能看出等了多久、从哪一页切过去的
+                let from = window.url().map(|u| u.to_string()).unwrap_or_default();
+                eprintln!("Vitals: service ready after {:.1}s, main window {from} -> {url}", started.elapsed().as_secs_f64());
+                let _ = window.navigate(url);
+            }
+            // 设置里开着菜单栏面板：现在建，第一次点图标就有内容
+            if PANEL_ON.load(Ordering::Relaxed) {
+                ensure_panel(&handle);
+            }
+        });
+    });
 }
 
 #[cfg(test)]
@@ -503,6 +578,19 @@ mod tests {
 
     // 2x 屏：菜单栏高 48（物理像素），可用区域从 y=50 开始
     const WORK: (f64, f64, f64, f64) = (0.0, 50.0, 3456.0, 2100.0);
+
+    #[test]
+    fn startup_page_stays_quiet_at_first_then_says_why_it_is_waiting() {
+        assert_eq!(startup_status(Startup::Starting, 2, None, 8787, false), "");
+        assert_eq!(startup_status(Startup::PortBusy, 2, None, 8787, true), "");
+        assert!(startup_status(Startup::Starting, 12, None, 8787, false).contains("12 s"));
+        assert!(startup_status(Startup::Starting, 12, None, 8787, true).contains("12 秒"));
+        assert!(startup_status(Startup::PortBusy, 12, None, 8787, false).contains("Port 8787 is in use"));
+        assert!(startup_status(Startup::PortBusy, 12, None, 8787, true).contains("端口 8787"));
+        // 服务报了错：马上显示，不等
+        assert!(startup_status(Startup::Starting, 0, Some("disk full"), 8787, false).contains("disk full"));
+        assert!(startup_status(Startup::PortBusy, 0, Some("磁盘已满"), 8787, true).contains("磁盘已满"));
+    }
 
     #[test]
     fn panel_sits_centred_under_the_icon() {

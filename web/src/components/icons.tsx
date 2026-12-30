@@ -77,7 +77,7 @@ const GEAR_WEB = 'M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0
  * - 毛玻璃（Yosemite 之后）：细齿的扁平齿轮圈加轮毂，系统偏好设置图标的简化
  * - 液态玻璃：SF Symbols 的 gearshape，圆润的线条齿轮
  * - 现代 Web：线性图标库里的齿轮
- * - 粉色可爱：花朵形，中间一颗心
+ * - 樱花粉：花朵形，中间一颗心
  * - 默认：线条齿轮
  */
 export function SettingsIcon({ size = 18 }: { size?: number }) {

@@ -58,7 +58,7 @@ pub struct Config {
 
 /// 界面风格，按设计语言命名（顺序 = 外观菜单里的顺序）：
 /// classic 默认深色卡片 · metal 经典金属（OS X Lion）· frosted 毛玻璃（OS X Yosemite 之后）·
-/// glass 液态玻璃（Liquid Glass）· web 现代 Web 控制台 · pink 粉色可爱
+/// glass 液态玻璃（Liquid Glass）· web 现代 Web 控制台 · pink 樱花粉
 pub const THEMES: [&str; 6] = ["classic", "metal", "frosted", "glass", "web", "pink"];
 
 /// 把配置或 API 里的风格名规整成 [`THEMES`] 里的写法；早先按系统版本起的名字仍然认。

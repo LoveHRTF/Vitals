@@ -2,7 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
 import './styles.css'
-// 粉色可爱风格的字体（Fredoka，OFL 许可，随包内嵌；只有用到它的风格才会去取字体文件）
+// 樱花粉风格的字体（Fredoka，OFL 许可，随包内嵌；只有用到它的风格才会去取字体文件）
 import '@fontsource-variable/fredoka/wght.css'
 import './themes/metal.css'
 import './themes/frosted.css'

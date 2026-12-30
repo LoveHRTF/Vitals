@@ -355,14 +355,14 @@ v0.4 设计的七项阈值状态机（CPU 温度/内存压力/功耗/SSD 温度/
 
 ### 界面风格（`config.theme`）
 
-上面的规范是默认风格 `classic`。另有五套，按设计语言命名（`metal` 经典金属、`frosted` 毛玻璃、`glass` 液态玻璃、`web` 现代 Web、`pink` 粉色可爱；旧名 `aqua` / `macos27` 由 `config::canonical_theme` 映射到 `metal` / `glass`），原生菜单"外观 / Appearance"里切换：
+上面的规范是默认风格 `classic`。另有五套，按设计语言命名（`metal` 经典金属、`frosted` 毛玻璃、`glass` 液态玻璃、`web` 现代 Web、`pink` 樱花粉；旧名 `aqua` / `macos27` 由 `config::canonical_theme` 映射到 `metal` / `glass`），原生菜单"外观 / Appearance"里切换：
 
 | `theme` | 设计依据 | 要点 |
 |---|---|---|
 | `glass` | Liquid Glass（26 引入，27 改成整条磨砂顶栏、提高对比度） | 顶栏 `position: absolute` 浮在内容上，内容从下面滚过（`--topbar-h` 由 TopBar 的 ResizeObserver 写入，给内容留位）；控件是玻璃胶囊；卡片半透明 + 上缘高光 + 细亮边，圆角 24px；系统色；字体是系统的 SF Pro（不用圆体）；弹层带着模糊凝出来 |
-| `metal` | OS X Lion（10.7） | 工具栏和标题栏是带细颗粒（SVG 噪点）的金属渐变 `#e4e4e4 → #b4b4b4` 加白色浮雕字；主区域是深色亚麻布；按钮是灰白渐变小圆角，选中是压下去的深灰，默认动作是蓝色并且会呼吸；滚动条用系统的。卡片是"非活跃窗口"（浅色标题栏，用负 margin 顶到卡片边缘，内容区宽度不变），悬停变成"活跃窗口"（深一档的金属经 `::before` 淡入）。展开视图是活跃窗口，`.close-row` 变标题栏，只有红色关闭按钮。字体全部是 Lucida Grande + 黑体-简。只有浅色 |
+| `metal` | OS X Lion（10.7） | 工具栏和标题栏是带细颗粒（SVG 噪点）的金属渐变 `#e4e4e4 → #b4b4b4` 加白色浮雕字；主区域是 Lion 窗口内容区的浅灰 `#ededed`（亚麻布在 Lion 里只在窗口后面，不用）；按钮是灰白渐变小圆角，选中是压下去的深灰，默认动作是蓝色并且会呼吸；滚动条用系统的。卡片是"非活跃窗口"（浅色标题栏，用负 margin 顶到卡片边缘，内容区宽度不变），悬停变成"活跃窗口"（深一档的金属经 `::before` 淡入）。展开视图是活跃窗口，`.close-row` 变标题栏，只有红色关闭按钮。字体全部是 Lucida Grande + 黑体-简。颜色全部走 `metal.css` 顶部的变量；深色（石墨灰，Lion 没有深色模式，自己设计的）在 `@media (prefers-color-scheme: dark)` 里只改变量，造型一条规则都不重写 |
 | `frosted` | OS X Yosemite – macOS 10.15 | 扁平白色小圆角控件、磨砂工具栏（浮在内容上，同 `glass`）、半透明卡片压在彩色底上、Helvetica Neue（中文冬青黑体）细体大数字、当时的系统色；展开视图是磨砂窗口，只有扁平的红色关闭按钮。跟随深浅色 |
-| `pink` | 粉色可爱 | 粉色波点底、奶粉色 22px 圆角卡片加实心"贴纸"阴影、Fredoka（随包内嵌；中文正文圆体、标题娃娃体）、药丸形控件、粉色渐变选中态、糖果色序列、开关圆钮上有爱心。**没有纯白**：白底用 `--cream`，白字用 `--milk`。动效都带回弹。只有浅色 |
+| `pink` | 樱花粉 | 粉色波点底、奶粉色 22px 圆角卡片加实心"贴纸"阴影、Fredoka（随包内嵌；中文正文圆体、标题娃娃体）、药丸形控件、粉色渐变选中态、糖果色序列、开关圆钮上有爱心。**没有纯白**：白底用 `--cream`，白字用 `--milk`。动效都带回弹。颜色主题：只有这一种配色，不跟随系统深浅色 |
 | `web` | 当下的 Web 控制台（中性色 + 发丝边框那一路） | 近黑 / 纯白底、点阵网格、1px 边框、圆角 10px、大写小标题、小号数据文字等宽（大数字不用等宽字体：小数点占一整格太松）、强调色 = 前景色（选中态反色）、焦点环 |
 
 实现约定：
@@ -371,7 +371,7 @@ v0.4 设计的七项阈值状态机（CPU 温度/内存压力/功耗/SSD 温度/
 - **颜色只有一个出处：CSS 变量。** `--green/--amber/--blue/--red/--violet`（数据序列）、`--accent/--accent-ink`（选中态）、`--grid/--track`（图表）。canvas 和 uPlot 读不了 CSS 变量，统一经 `web/src/theme.ts` 的 `palette()` 取计算值；序列色必须写成 6 位十六进制（要拼透明度）。
 - **切换 = 整棵树重新挂载**（`<div class="app" key={theme-scheme}>`）：图表颜色是画的时候读的，重挂最简单也最不容易漏。系统深浅色变化走同一条路。
 - **首帧不闪**：上次的风格存在 `localStorage`，`index.html` 的内联脚本在样式表生效前就设好 `data-theme`；服务端配置到手后以配置为准。
-- **原生窗口**：标题栏是透明的，露出窗口底色，`apply_window_theme` 按风格和深浅色给它上色，让它和顶栏接上；`metal` 和 `pink` 把窗口固定成浅色（标题栏和网页的 `prefers-color-scheme` 一起变）。`classic` 不动窗口底色。
+- **原生窗口**：标题栏是透明的，露出窗口底色，`apply_window_theme` 按风格和深浅色给它上色，让它和顶栏接上；只有颜色主题 `pink` 把窗口固定成浅色（标题栏和网页的 `prefers-color-scheme` 一起变），其余风格都跟随系统。规则：**新风格必须有明暗两套，除非它本身就是一种颜色的主题**（`tests/theme_test.mjs` 按实际画出来的底色和字色亮度检查）。`classic` 不动窗口底色。
 - **展开视图不是可管理的窗口**：任何风格下标题栏都只有关闭，没有最小化 / 放大。
 - **设置图标按风格画**（`icons.tsx` 的 `SettingsIcon`）：默认是线条齿轮，`metal` 是 Lion 的实心操作齿轮，`frosted` 是 Yosemite 系统偏好设置式的细齿齿轮，`glass` 是 gearshape，`web` 是圆润的线条齿轮，`pink` 是中间有爱心的小花。齿形由 `gear(齿数, 外径, 内径, 齿顶宽, 齿根宽)` 生成。
 - **动效**：公共变量 `--t-fast / --t / --t-slow`、`--ease`、`--spring` 定在 `styles.css` 的"动效"一节，风格文件只改变量和关键帧名。展开窗口的 `transform-origin` 由 ExpandedChart 设成被点卡片的中心；关闭先加 `.closing` 放退场动画（150 ms）再卸载。卡片的悬停位移用独立的 `translate / scale / rotate` 属性，不占 `transform`（`transform` 留给拖拽和 FLIP）。`prefers-reduced-motion` 下全部关闭。

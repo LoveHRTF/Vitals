@@ -31,11 +31,11 @@ Mac 硬件监控 Dashboard（Strata 风格）：单个 Rust 二进制 `vitalsd`�
   | Default / 默认 | `classic` | 原有的深色卡片风格 |
   | Frosted Glass / 毛玻璃 | `frosted` | OS X Yosemite 之后那一代：扁平控件、磨砂工具栏和窗口、半透明卡片压在柔和的彩色底上、Helvetica Neue 细体大数字 |
   | Liquid Glass / 液态玻璃 | `glass` | 整条磨砂玻璃顶栏浮在内容上方，玻璃胶囊控件，半透明大圆角卡片，系统色，系统字体 SF Pro |
-  | Classic Metal / 经典金属 | `metal` | OS X Lion 那一代：带细颗粒的金属渐变工具栏和标题栏、灰白小圆角按钮、Lucida Grande；深色亚麻布背景上一张张带标题栏的小窗口（鼠标移上去变成活跃窗口），展开视图是窗口。只有浅色 |
+  | Classic Metal / 经典金属 | `metal` | OS X Lion 那一代：带细颗粒的金属渐变工具栏和标题栏、灰白小圆角按钮、Lucida Grande；浅灰窗口底色上一张张带标题栏的小窗口（鼠标移上去变成活跃窗口），展开视图是窗口。浅色是 Lion 本来的样子；深色是同一套造型换成石墨灰（Lion 没有深色模式，这一版是自己设计的） |
   | Modern Web / 现代 Web | `web` | 现代 Web 控制台：近黑 / 纯白中性底、发丝边框、大写小标题、小号数据文字等宽、点阵网格、选中态反色 |
-  | Cute Pink / 粉色可爱 | `pink` | 粉色波点底、奶粉色大圆角贴纸卡片（没有纯白）、圆头胖字 Fredoka（随包内嵌）、药丸形控件、糖果色曲线、带回弹的动画。只有浅色 |
+  | Sakura Pink / 樱花粉 | `pink` | 粉色波点底、奶粉色大圆角贴纸卡片（没有纯白）、圆头胖字 Fredoka（随包内嵌）、药丸形控件、糖果色曲线、带回弹的动画。颜色主题，只有这一种配色 |
 
-  菜单里的顺序是：默认、经典金属、毛玻璃、液态玻璃、现代 Web、粉色可爱。经典金属和粉色可爱只有浅色，其余跟随系统深浅色。字体跟各自的年代走（Lion = Lucida Grande，Yosemite = Helvetica Neue，液态玻璃 = SF Pro）；右上角的设置图标每套风格各画各的（Lion 的实心齿轮、Yosemite 的细齿齿轮、gearshape、粉色是一朵小花）。展开视图在任何风格下都只有关闭按钮，不能最小化或放大。改名前的 `aqua` / `macos27` 仍然认，会存成 `metal` / `glass`。风格只换样式（`web/src/themes/*.css` + 一组 CSS 变量），布局、卡片尺寸和功能完全相同；图表（canvas / uPlot）的颜色从当前风格的 CSS 变量读。
+  菜单里的顺序是：默认、经典金属、毛玻璃、液态玻璃、现代 Web、樱花粉。除了樱花粉这种颜色主题只有一种配色，其余五套都有明暗两套，跟随系统的浅色 / 深色外观。字体跟各自的年代走（Lion = Lucida Grande，Yosemite = Helvetica Neue，液态玻璃 = SF Pro）；右上角的设置图标每套风格各画各的（Lion 的实心齿轮、Yosemite 的细齿齿轮、gearshape、粉色是一朵小花）。展开视图在任何风格下都只有关闭按钮，不能最小化或放大。改名前的 `aqua` / `macos27` 仍然认，会存成 `metal` / `glass`。风格只换样式（`web/src/themes/*.css` + 一组 CSS 变量），布局、卡片尺寸和功能完全相同；图表（canvas / uPlot）的颜色从当前风格的 CSS 变量读。
   网页（局域网里的手机 / 浏览器）上没有换风格的入口，但它始终和桌面一致：配置每次保存都会让版本号 `rev` +1，每秒的快照带着这个版本号（`config_rev`），页面发现不一致就重新取配置，所以桌面菜单一换，开着的网页约 1 秒内跟着换，不用刷新。
 - **动效**：展开卡片时窗口从被点的卡片位置放大出来，关闭时缩回；页面切换、菜单、开关、按钮、时间输入框都有过渡，每套风格的节奏不同（现代 Web 最快，粉色带回弹）。系统开了"减少动态效果"时全部关闭。
 - **拖拽排序**：按住卡片拖动，卡片浮起来跟着光标，原位留下虚线落点；光标移到哪张卡片上，其他卡片立刻滑开让位；松手后卡片飞进落点。拖到窗口上下边缘自动滚动，Esc 取消。
@@ -145,7 +145,7 @@ curl -X POST http://127.0.0.1:8787/api/v1/config \
 
 LAN 与端口的变化在运行期生效（listener 每秒检查并重新绑定；bind 失败睡 1s 重试，不会变僵尸），无需重启。
 
-**App shell**：直接打开 `target/release/bundle/macos/Vitals.app`。本地构建无签名，首次被 Gatekeeper 拦截时右键 → 打开。App 进程内嵌同一个 vitalsd serve（端口取自 config，默认 8787），窗口初始隐藏，从托盘"打开 Vitals"显示；启动时最多等 30s 端口就绪再导航（device_info 首包含 system_profiler/tmutil/fdesetup，要 6-12s）。
+**App shell**：直接打开 `target/release/bundle/macos/Vitals.app`。本地构建无签名，首次被 Gatekeeper 拦截时右键 → 打开。App 进程内嵌同一个 vitalsd serve（端口取自 config，默认 8787），打开 App 窗口马上出现（开机自启带 `--serve` 启动时不弹窗口，只留菜单栏图标）：先是包内的启动页（`web/public/splash.html`，不依赖服务），后台等服务能回答请求了再切到界面，没有时限；等得久了启动页会写明原因（服务还在启动 / 端口被别的程序占用 / 启动报错）。要起子进程才拿得到的设备信息（序列号、FileVault、时间机器、USB，`system_profiler` / `tmutil` / `fdesetup`）在后台线程取、每条命令最多等 20 秒，不再挡在服务监听端口之前。点 Dock 图标会把主窗口叫出来；菜单栏面板开着时关主窗口只是收起。
 
 **LaunchAgent**：plist 在 `~/Library/LaunchAgents/dev.vitals.server.plist`（KeepAlive，Nice 1），日志在 `~/Library/Logs/vitalsd.out.log` 与 `vitalsd.err.log`。
 

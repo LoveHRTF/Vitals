@@ -137,6 +137,8 @@ pub struct CollectorSet {
     pub ssd: SsdCollector,
     pub wifi: WifiCollector,
     pub device: DeviceInfo,
+    /// 要起子进程的那一半设备信息，后台线程取完从这里送回来；并进 `device` 后置 None
+    device_details: Option<std::sync::mpsc::Receiver<device::DeviceDetails>>,
 }
 
 impl CollectorSet {
@@ -154,6 +156,13 @@ impl CollectorSet {
             ssd: SsdCollector::new(),
             wifi: WifiCollector::new(),
             device: device_info(),
+            device_details: {
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(device::device_details());
+                });
+                Some(rx)
+            },
         }
     }
 
@@ -382,6 +391,17 @@ impl CollectorSet {
         if let Some((total, free)) = self.disk.root_storage() {
             self.device.storage_total_gb = total;
             self.device.storage_free_gb = free;
+        }
+        // 后台取的那一半设备信息到了就并进来（只会到一次）
+        if let Some(rx) = &self.device_details {
+            match rx.try_recv() {
+                Ok(details) => {
+                    details.merge_into(&mut self.device);
+                    self.device_details = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.device_details = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
         }
         if let Some(up) = device::uptime_s() {
             self.device.uptime_s = up;

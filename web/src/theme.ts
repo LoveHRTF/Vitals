@@ -1,6 +1,6 @@
 // 界面风格：配置里的 theme 决定 <html data-theme>，各风格的颜色全部定义在 CSS 变量里
 // （styles.css + themes/*.css）。canvas / uPlot 拿不到 CSS 变量，统一从这里读计算后的值。
-// 按设计语言命名：metal 经典金属 · frosted 毛玻璃 · glass 液态玻璃 · web 现代 Web · pink 粉色可爱
+// 按设计语言命名：metal 经典金属 · frosted 毛玻璃 · glass 液态玻璃 · web 现代 Web · pink 樱花粉
 export const THEMES = ['classic', 'metal', 'frosted', 'glass', 'web', 'pink'] as const
 export type Theme = (typeof THEMES)[number]
 
