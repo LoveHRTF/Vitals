@@ -62,6 +62,7 @@ fn frame_value(f: &Frame, name: &str) -> f64 {
         "cpu.util" => f.cpu.util,
         "cpu.p_residency" => f.cpu.p_residency,
         "cpu.e_residency" => f.cpu.e_residency,
+        "cpu.l2_residency" => f.cpu.l2_residency.unwrap_or(f64::NAN),
         "cpu.package_w" => f.cpu.package_w.unwrap_or(f64::NAN),
         "power.board_w" => f.cpu.board_w.unwrap_or(f64::NAN),
         "power.total_w" => match (f.cpu.package_w, f.gpu.power_w, f.ane.power_w) {
@@ -89,7 +90,7 @@ fn frame_value(f: &Frame, name: &str) -> f64 {
         "net.tx_mbs" => f.net.values().map(|i| i.tx_mbs).sum(),
         "batt.pct" => f.battery.as_ref().and_then(|b| b.pct).unwrap_or(f64::NAN),
         "batt.charging" => f.battery.as_ref().map(|b| if b.charging { 1.0 } else { 0.0 }).unwrap_or(f64::NAN),
-        "fan.rpm" => f.fans.first().map(|x| x.rpm as f64).unwrap_or(f64::NAN),
+        "fan.rpm" => fan_value(f, 0),
         "self.cpu_pct" => f.selfmon.cpu_pct,
         "self.rss_mb" => f.selfmon.rss_mb,
         "cpu.load1" => f.cpu.load[0],
@@ -97,6 +98,7 @@ fn frame_value(f: &Frame, name: &str) -> f64 {
         "cpu.load15" => f.cpu.load[2],
         "cpu.freq_p_mhz" => f.cpu.freq_p_mhz.unwrap_or(f64::NAN),
         "cpu.freq_e_mhz" => f.cpu.freq_e_mhz.unwrap_or(f64::NAN),
+        "cpu.freq_l2_mhz" => f.cpu.freq_l2_mhz.unwrap_or(f64::NAN),
         "cpu.throttled" => f.cpu.throttled as u8 as f64,
         "cpu.proc_count" => f.cpu.proc_count as f64,
         "cpu.thread_count" => f.cpu.thread_count as f64,
@@ -121,6 +123,9 @@ fn frame_value(f: &Frame, name: &str) -> f64 {
         "disk.d1_read_mbs" => f.disk.devices.get(1).map(|d| d.read_mbs).unwrap_or(f64::NAN),
         "disk.d1_write_mbs" => f.disk.devices.get(1).map(|d| d.write_mbs).unwrap_or(f64::NAN),
         _ => {
+            if let Some(i) = fan_index(name) {
+                return fan_value(f, i);
+            }
             if let Some(idx) = name.strip_prefix("cpu.core.") {
                 if let Ok(i) = idx.parse::<usize>() {
                     return f.cpu.per_core.get(i).copied().unwrap_or(f64::NAN);
@@ -138,6 +143,15 @@ fn frame_value(f: &Frame, name: &str) -> f64 {
             f64::NAN
         }
     }
+}
+
+fn fan_value(f: &Frame, index: usize) -> f64 {
+    f.fans.iter().find(|fan| fan.index() == Some(index))
+        .map(|fan| fan.rpm as f64).unwrap_or(f64::NAN)
+}
+
+pub fn fan_index(series: &str) -> Option<usize> {
+    series.strip_prefix("fan.")?.strip_suffix(".rpm")?.parse::<usize>().ok().filter(|i| *i < 8)
 }
 
 /// snapshot.history 默认序列（sparkline 用）

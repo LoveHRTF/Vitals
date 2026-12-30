@@ -58,7 +58,7 @@ impl ProcCollector {
 
     fn rescan(&mut self) {
         // 枚举 pid（先估 4096 个，不够再扩）
-        let mut cap = 4096usize;
+        let cap = 4096usize;
         let mut buf: Vec<u32> = vec![0; cap];
         let mut n = unsafe { proc_listpids(PROC_ALL_PIDS, 0, buf.as_mut_ptr() as *mut c_void, (cap * 4) as i32) };
         if n <= 0 {

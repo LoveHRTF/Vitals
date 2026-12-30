@@ -1,7 +1,8 @@
+import { tr } from '../i18n'
 import { useState } from 'react'
 import { currentRange, useStore } from '../store'
 import { PRESETS } from '../types'
-import { IconEvents, IconGear, IconHub } from './icons'
+import { IconGear } from './icons'
 
 function toLocalInput(ts: number): string {
   const d = new Date(ts * 1000)
@@ -10,27 +11,22 @@ function toLocalInput(ts: number): string {
 }
 
 export function TopBar() {
-  const { view, setView, timeMode, setTimeMode, goLive, hosts, host, setHost, config } = useStore()
+  const { view, setView, timeMode, setTimeMode, config } = useStore()
   const [showCustom, setShowCustom] = useState(false)
-  // 用户反馈 2026-12-28：顶栏默认只留图标（品牌+事件/hub/about），时间控件在设置里开
   const showTime = view === 'monitor' && (config?.toolbar_time_controls ?? false)
 
-  const isLive = timeMode.kind === 'live'
   const range = currentRange(timeMode)
   return (
     <div className="topbar">
       <span className="brand">Vitals<span className="dot">.</span></span>
 
-      {/* 时间控制只在 Monitor 视图 + 设置开启时显示（About/Hub 用不到） */}
       {showTime && (<>
-      {/* 补28c：Live/历史 指示徽章移除（用户反馈：顶栏不需要）；预设按钮组保留 */}
       <div className="time-presets">
-        <button className={isLive ? 'active live' : ''} onClick={goLive}>Live</button>
         {PRESETS.map((p) => (
           <button
             key={p.seconds}
             className={timeMode.kind === 'preset' && timeMode.seconds === p.seconds ? 'active' : ''}
-            onClick={() => setTimeMode({ kind: 'preset', seconds: p.seconds, label: p.label })}
+            onClick={() => { setShowCustom(false); setTimeMode({ kind: 'preset', ...p }) }}
           >
             {p.label}
           </button>
@@ -39,7 +35,7 @@ export function TopBar() {
           className={timeMode.kind === 'custom' ? 'active' : ''}
           onClick={() => setShowCustom((v) => !v)}
         >
-          自定义
+          {tr('Custom', '自定义')}
         </button>
       </div>
 
@@ -47,20 +43,20 @@ export function TopBar() {
         <span className="custom-range">
           <input
             type="datetime-local"
-            value={range ? toLocalInput(range.from) : ''}
+            value={toLocalInput(range.from)}
             onChange={(e) => {
               const from = Math.floor(new Date(e.target.value).getTime() / 1000)
-              const to = range ? range.to : from + 3600
+              const to = range.to
               if (!isNaN(from)) setTimeMode({ kind: 'custom', from, to })
             }}
           />
           <span style={{ color: 'var(--text2)' }}>→</span>
           <input
             type="datetime-local"
-            value={range ? toLocalInput(range.to) : ''}
+            value={toLocalInput(range.to)}
             onChange={(e) => {
               const to = Math.floor(new Date(e.target.value).getTime() / 1000)
-              const from = range ? range.from : to - 3600
+              const from = range.from
               if (!isNaN(to)) setTimeMode({ kind: 'custom', from, to })
             }}
           />
@@ -70,21 +66,7 @@ export function TopBar() {
 
       <span className="spacer" />
 
-      {hosts.length > 1 && (
-        <select className="host-select" value={host ?? ''} onChange={(e) => setHost(e.target.value || null)}>
-          <option value="">本机</option>
-          {hosts.map((h) => (
-            <option key={h.host_id} value={h.host_id}>{h.name}</option>
-          ))}
-        </select>
-      )}
-      <button className={`icon-btn ${view === 'events' ? 'active' : ''}`} title="事件列表" onClick={() => setView(view === 'events' ? 'monitor' : 'events')}>
-        <IconEvents />
-      </button>
-      <button className={`icon-btn ${view === 'hub' ? 'active' : ''}`} title="多 Mac 总览" onClick={() => setView(view === 'hub' ? 'monitor' : 'hub')}>
-        <IconHub />
-      </button>
-      <button className={`icon-btn ${view === 'about' ? 'active' : ''}`} title="About" onClick={() => setView(view === 'about' ? 'monitor' : 'about')}>
+      <button className={`icon-btn ${view === 'about' ? 'active' : ''}`} title={tr('About', '关于')} onClick={() => setView(view === 'about' ? 'monitor' : 'about')}>
         <IconGear />
       </button>
     </div>

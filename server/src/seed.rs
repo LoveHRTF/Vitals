@@ -12,7 +12,7 @@ use crate::store::Db;
 pub fn run_seed(days: i64) -> anyhow::Result<()> {
     let dir = crate::app_support_dir()?;
     let db_path = dir.join("vitals.db");
-    let db = Db::open(&db_path)?;
+    Db::open(&db_path)?; // 初始化表结构
     // 直接拿 conn 批量插（seed 是一次性写入，走 Db 公开接口太绕）
     let conn = Connection::open(&db_path)?;
     conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;

@@ -27,6 +27,7 @@ pub fn device_info() -> DeviceInfo {
 
     DeviceInfo {
         model,
+        product_name: product_name(),
         chip,
         cores: Cores { p, e },
         core_types,
@@ -45,6 +46,18 @@ pub fn device_info() -> DeviceInfo {
         tm_latest: tm_latest_backup(),
         usb_devices: usb_devices(),
     }
+}
+
+/// 产品名：设备树 `/product` 的 `product-name`（M1 起都有）。机型标识从 M2 开始不再带产品线
+/// （"Mac14,2"），要区分 Air / Pro / mini 只能看这个。
+pub fn product_name() -> String {
+    let entry = io_entry_from_path("IODeviceTree:/product");
+    if entry == 0 {
+        return String::new();
+    }
+    let name = io_entry_string(entry, "product-name").unwrap_or_default();
+    unsafe { IOObjectRelease(entry) };
+    name
 }
 
 /// 主显刷新率（R2.3）：CGDisplayCopyDisplayMode → GetRefreshRate

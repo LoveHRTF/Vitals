@@ -5,6 +5,160 @@
 
 ---
 
+## 2026-12-29（第三十轮）· 适配 M1 – M6
+
+- **起因**：代码里好几处只在一台机器上验证过的假设——核心顺序"最低性能级在前"、无风扇只认 `MacBookAir` 前缀、簇频率按簇名首字母配核心类型、只处理两级核心。
+- **核心拓扑改读设备树**：`IODeviceTree:/cpus/cpuN` 的 `logical-cpu-id` + `cluster-type`，配到 sysctl perflevel（已知字母按 P > M > E 排名并用核数校验，没见过的字母按核数配）。对不上才回落旧顺序，诊断 `cpu` 行写明来源。簇类型字母不是标签：本机 `P` 簇是 Super 核、`M` 簇是 Performance 核。
+- **本机压测核对**：6 个后台 QoS 进程只压满 CPU 6–11（标为 P），6 个普通优先级进程压满 CPU 12–17（标为 S），与设备树一致。
+- **簇频率按 CPU 序号归属**：powermetrics 簇头后面跟着该簇的 `CPU n frequency` 行，记下 CPU → 簇，再按拓扑取每一级的频率。基础款 M5 的簇名随 macOS 版本从 `P-Cluster` 改成 `S-Cluster`、M5 Max 的 `P0`/`P1` 簇其实是 Performance 核，按名字配都会错。用本机实采的一整块 powermetrics 输出做了 fixture。
+- **三级核心（M6：Super + Performance + Efficiency，序号排列 E、S、P）**：`cpu.l2_residency` / `cpu.freq_l2_mhz` 一路加到快照、环形缓冲、SQLite（缺列自动补）、展开图和 CPU 卡副标题。
+- **同类型不连续（M1 Ultra：E 核在 CPU 0–1 和 10–11）**：前端分组从"起点 + 个数"改成 CPU 序号列表，一种核心一组；以前会出两个 E 组、逐核标签重号。
+- **无风扇**：调研发现 Air / Neo 的 SMC 是**没有 `FNum` 键**而不是 `FNum=0`，原实现会落到"读不到"→ 靠机型前缀猜，而 M2 起的 Air 机型标识是 `Mac14,2` 这种，猜不中，会画出两条推断风扇。现在区分 SMC 结果码 0x84（键不存在）与读失败；兜底改看设备树产品名和机型名单。
+- **板级功率**：加 `PD0R` 作第三候选并设 0.05 W 下限（M5 Ultra Studio 的 `PSTR`/`PDTR` 恒 0；笔记本用电池时 `PDTR` ≈ 0.0001）。
+- **台式机电池诊断**：没有电源条目显示 `no battery (desktop)`，不再是红色的 `missing`。GPU 诊断原来写死"temp via HID tdev"，本机实际用的是 SMC `Tg*`，改成写实际来源。
+- **About** 本机配置卡加"机型"一行（设备树 `product-name`）。`vitalsd --probe` 加产品名、perflevel、设备树逐核簇类型、采用的拓扑及来源、电池、`FNum` 是否存在、实际采用的功率值。
+- **验证**：40 项单测（新增各代拓扑、powermetrics 行形状、功率键回落、无风扇判定、SMC 缺键识别）+ 四套 Playwright（新增 `topology_ui_test.mjs`，模拟 M1 / M1 Ultra / M5 / M5 Max / M6）全过；临时实例在旧库上启动，缺列补齐、历史查询正常。**实机只有这一台 M5 Max**；M1–M4、M5 基础款 / Pro / Ultra、M6 都是照公开数据（iSMC 实机 dump、Stats issue 里的 ioreg、公开 powermetrics 原文）适配的，没在真机上跑过。M6 的 powermetrics 文本、M2 / M3 / M5 Ultra 的 CPU 序号没找到公开样本。
+- **无风扇 / 无电池一视同仁**（用户要求）：风扇卡本来就在没有风扇时隐藏；补上漏的两处——About"自定义序列卡"不再列出 `fan.rpm` / `batt.*`，以前勾选过的这类自定义卡在没有对应硬件的机器上也不显示。`topology_ui_test.mjs` 加了 Air（有电池无风扇）、mini（单风扇无电池）、MacBook Pro（都有）三种组合。
+- **没做**：回落顺序在 M6 / Ultra 上仍是错的（只在设备树读不到时才走到）；推断风扇固定两条；CPU 温度没有 SMC 兜底。
+
+## 2026-12-29（第二十九轮）· About 局域网开关恢复 + 手机 / 平板布局
+
+- **局域网开关**：About "服务与访问"卡加回"允许局域网访问"。补28 用户要删的是托盘菜单里的两项，About 里的属于误删；托盘菜单不动，开机自启不恢复。`--lan` 启动时开关置灰并说明；从远程设备关闭前弹确认。
+- **关闭后旧连接还活着**：listener 重绑只停 accept，实测关掉开关后同一条 keep-alive 连接仍能取到 snapshot，远程 WS 继续收帧。`require_auth` 增加 `remote_allowed()` 检查（非 loopback 且 LAN 关 → 403，`--bind` 例外），`handle_ws` 对远程流逐帧检查后关闭。
+- **移动端**：≤560px 单列、561–900px 两列；顶栏预设单行横滑；展开视图全屏 + 关闭行钉顶；About 修横向溢出（`minmax(0,1fr)`）与诊断区挤成竖排；触屏常显卡片菜单、收起鼠标提示和缩放手柄；输入框 16px；安全区留白。展开图 x 轴刻度按标签宽度留间距，窄屏用 24 小时短标签。
+- **复制按钮**：经 LAN 访问时 `navigator.clipboard` 不存在，原实现吞掉异常照样显示"已复制"。改为退回 `execCommand('copy')`，失败不提示成功。
+- 顺带：展开视图底部中文提示还写着"告警触发/恢复会自动写入注释"，告警早已删除，改掉。
+- **验证**：临时实例（独立 `VITALS_HOME`、端口 18931）经本机 LAN IP 实测——默认拒连；About 打开后无 token 401、带 token 200，手机视口经 LAN 加载并收到 WS 帧；关闭后原 keep-alive 连接 403、远程 WS 被关、新连接拒连、本机不受影响；`--lan` 启动时开关置灰。新增 `tests/mobile_lan_test.mjs` 并入 `npm --prefix web test`，全套通过（29 项单测 + 三套 Playwright）。未在真机 iOS Safari 上验证（只用了 Chromium 的手机视口与触屏模拟）。
+
+## 2026-12-29（第二十八轮）· 时间栏、单机模式、SMART 与语言（build 2026-12-30-language-smart）
+
+- 默认 5m，主界面随时间滚动，保留每秒更新的读数。移除 Live 与多机总览、Hub 代理、上报模式和相关 CLI 参数，保留原有数据库与单机访问能力。
+- 后台扫描使用 smartctl -j -x，按 BSD 名返回单盘缓存。硬盘弹窗增加身份信息、寿命、累计读写、错误、NVMe 日志、ATA 属性表和完整报告。
+- 英语为默认语言，原生菜单提供英语和简体中文。独立实例通过 AppKit 菜单依次切换两种语言并检查 WKWebView 文案及菜单勾选。
+
+## 2026-12-29（第二十七轮）· 风道标签与数值同行（build 2026-12-30-airflow-row）
+
+温度卡以 12px 次要文字横排显示“前风道 46.4 · 后风道 51.3”。可用宽度不足时简写为“前”和“后”，保留悬停明细。界面测试检查标签与数值的实际位置。
+
+## 2026-12-29（第二十六轮）· 主行次要读数（build 2026-12-29-inline-stats）
+
+CPU 和 GPU 的功耗、温度移至利用率主行末尾，CPU 集群仍紧跟总利用率。温度卡的前后风道均温与 CPU、GPU 同行，保留各探头悬停明细。移动的读数沿用 12px 次要文字。窄卡把标签和单位放到数字上方。增加同行布局、字号、缺测和风道均值的回归检查。
+
+## 2026-12-29（第二十五轮）· GPU 利用率刻度（build 2026-12-29-gpu-axis）
+
+GPU 利用率卡与 CPU 共用 0–100% 固定轴，每 20% 一条网格线。展开图分离利用率、瓦数和温度，修正百分比重复乘 100。缺测时跳过快照中的空值，回退图保留自己的单位。自动化测试通过，重启后实测上下限和四条虚线均已显示。
+
+## 2026-12-29（第二十四轮）· 功耗、风道和逐扇历史（build 2026-12-29-airflow）
+
+- 功耗分项采用 CPU 集群的次要文字。温度、风扇读数用中点分隔。温度副行移除磁盘温度，按 [iSMC 传感器表](https://github.com/dkorunic/iSMC/blob/master/smc/sensors.go#L102-L105) 与实机探测结果读取 TaFL、TaFR、TaRL、TaRR，显示前后风道均温，悬停提供四路明细。
+- 单独存储风扇 0–7 的转速，按编号匹配实时帧、快照、历史查询及导出。风扇 0 兼容原 fan.rpm。其余风扇在升级前缺测，不回填。小图与展开图均按风扇编号区分曲线，用虚线解决两只风扇同速时的遮挡。
+- 29 项单测、UI 集成和两轮巡游通过。已在旧库副本实测迁移，备份原应用与数据库后重启，核对四路风道与两路真实风扇转速及历史写入。
+
+## 2026-12-29（第二十三轮）· 监控卡主行读数（build 2026-12-29-cardrows2）
+
+- 功耗卡按整机、CPU、GPU、ANE 排成一行，单位 W。整机功率缺失时用 SoC 标示分项合计。温度卡并列 CPU、GPU，副行按可用性显示 NAND、最高盘温、电池温度与异常热状态。多风扇按名称同行显示 rpm。CPU 总利用率旁以次要文字显示各集群利用率。
+- 已通过 `npm --prefix web test` 和 Tauri 打包。浏览器实测 905、1180、1440px，另在 901px 模拟三类核心满载、四风扇及传感器缺失。保留既有应用标识 `dev.vitals.app`，Tauri 对其后缀有打包提示。
+
+## 2026-12-29（第二十二轮）· 自动化测试、编译警告与 SSD 采集
+
+- SSD 扫描移到后台，单轮运行，完成 60 秒后刷新。主循环在扫描期间读取缓存。磁盘元数据和 SMART 采集共用命令执行器，边读 stdout 边等待，超时终止并回收子进程。SMART 超时直接跳过该盘，保留非零退出码下有效的 JSON。
+- 修复 Chromium 点击巡游触发的 SQLite 历史查询崩溃。逐核、传感器与逐盘历史原先用首个时间戳减去 `i64::MIN`，调试版溢出导致数据库互斥锁中毒。现在首行直接采纳，之后按步长取样。
+- 清理 Rust 编译警告和未用依赖。更新 Playwright 断言，按设备拓扑和可用硬件验证。测试使用临时目录、独立回环端口和合成历史，模拟空 Hub 与剪贴板。负载脚本增加清理逻辑，支持小规模验证。
+- 本机 macOS 27.2，6S + 12P，5 块盘。`npm --prefix web test` 通过，含 27 项单测、UI 集成和两轮点击巡游。`cargo test --workspace --locked` 与 `cargo check --workspace --all-targets --release --locked` 均通过，无编译警告。负载脚本仅做小规模运行和中断验证。
+
+---
+
+## 2026-12-29（第二十一轮）· 轴/温度/功耗卡/事件页删除/盘名进标题 + 磁盘 meta 挂死修复（build 2026-12-29-diskmeta3）
+
+用户五条反馈，全部落地：
+
+1. **内存轴 0–总内存**：`yDomain=[0, memTotal]`（原 yFloor=0 只到数据 max）。
+2. **温度卡 CPU + GPU 双线重叠**（multi，同功耗卡；GPU 无数据时只画 CPU）。
+3. **固定上限图的网格线**：Sparkline 在 `yDomain` 存在时画上下限实线 + 每 20% 虚线（secondary 色）——CPU（0–100）、内存（0–总内存）、电池（0–100）命中；功耗/风扇/磁盘/网络/进程是数据上限，不画。展开视图对应 block `zeroBase` 同步。
+4. **事件页删除**：顶栏按钮、`Events.tsx`、store view、About 入口、`IconEvents` 全移除；注释只以图上垂直线/区域呈现。README/DESIGN/TEST-PLAN 同步。
+5. **diskX 进标题**：`卷名 · 型号 · diskX · 外置`（去重：meta 缺失时 display 回退 BSD 名不重复出现）。
+
+### 顺带修的磁盘 meta 挂死（排查链很长，记全）
+
+- 症状：逐盘卡显示名全退成 `disk0/disk4…`、free=None、外置标记丢失。
+- 根因链：① macOS 27.2 上 `diskutil info disk4`（USB 盒坏状态）**永久挂死**；② 挂死的 diskutil 子进程堆叠，后续所有 info disk4 调用排在它后面一起挂；③ vitalsd 扫描线程卡在第一个挂死调用上 → `scanning` guard 永锁 → 之后所有重扫直接 return → meta 永远不更新。15:00 左右还好的，之后某次 USB 瞬断进入坏状态。杀掉堆叠的 diskutil 后 shell 里 0.09s 恢复。
+- 修复（`disk.rs`）：`run_du()` 给每个 diskutil 调用加超时（list 10s / info 15s，超时 kill 子进程跳过）；external 改从 `diskutil list` 的 `(external, physical)` 行解析（list 不挂，info 挂了内外置标记也不丢）；EFI/NO NAME 等引导分区名不当盘名候选（rank 垫底，只有它时才用介质名兜底）。
+- 中途自己踩的坑：`run_du` 初版 `spawn()` 没 piped stdout → `wait_with_output()` 拿到空输出 → ids 空 → meta 全 fallback（比原 bug 更隐蔽）。教训：换 spawn+超时模型时别忘了 `.output()` 自带 piped。
+- 验证：连两个 compaction 周期 5 盘全好（Macintosh HD/SSD 970 PRO/SAMSUNG 860 EVO/Time Machine/SAMSUNG 990 EVO Plus + free + 外置标记）；单测 22/22。
+
+### 验证
+
+Playwright：mem 轴 0.0–48.0 GB + 6 网格线；cpu 12 线（双图×6）；temp 2 stroke；topbar 只剩 多 Mac 总览/About；盘标题 `Macintosh HD · APPLE SSD AP1024Z · disk0` / `SSD 970 PRO · Samsung SSD 970 PRO 512GB · disk4 · 外置`。GPU 大数字 99%（助手装后 powermetrics 活）、功耗卡副行 cpu/gpu/ane。
+
+---
+
+## 2026-12-29（第二十轮）· 工具链落地 + 外置盘 SMART 修复 + 逐盘卡改版（build 2026-12-29-diskcard）
+
+### 工具链（本机第一次真正能构建）
+
+rustup stable（Rust 1.101.0）+ tauri-cli + smartmontools 7.5 装齐；node v26 / Xcode CLT 本来就有。`cargo test -p vitalsd` 22/22、`cargo build --release`、`cargo tauri build` 全通。
+
+### 外置盘 SMART 修复
+
+- **根因**：这台机器没装 smartctl → vitalsd 走 `system_profiler SPNVMeDataType` 降级档，而该档只枚举内置 NVMe——4 块外置 USB 盘（disk4 970 PRO / disk5 860 EVO / disk7 东芝 HDD / disk9 990 EVO Plus）整块消失。不是 USB 盘读不了：装回 smartctl 后终端裸探测 4 块全通。
+- **代码修复**（`collectors/ssd.rs`）：
+  1. smartctl 路径**每轮 scan 重查**（原来只在 `SsdCollector::new()` 查一次——装了 smartctl 也得重启服务才认）；
+  2. **USB 桥接兜底链**：裸探测识别不出设备类型 / 无 SMART 数据时依次试 `-d sat / usbjmicron / sntasmedia / usbcypress / usbprolific`（本机用不上，换盒子兜底）；
+  3. 新单测 3 个（兜底触发 / 裸探测成功不多试 / 全失败不塞空记录），总数 19 → 22。
+- 活体验证：临时实例（:18799）与替换后的 App（:8787）snapshot 均 5 盘全SMART（温度/寿命/通电h/TBW）；disk7 机械盘 life=None 属正常（无磨损属性）。
+
+### GPU 卡用率 + 功耗卡 secondary + 内存轴（用户反馈，build 2026-12-29-gpuutil）
+
+- **GPU 卡显示温度**的根因不是前端：这台机器 powermetrics 从未启用（无 sudoers、无助手、`sudo -n` 失败）→ `gpu.util`/`power_w` 恒 None → 大数字 "—"、图退温度。修法 = 装特权助手（About 一键，管理员密码一次）：装完 `gpu.util=68.8%`、`gpu.power_w=10.4W`、`cpu.package_w=13.8W`、`ane.power_w=0`、板级 80W 全有。
+- GPU 卡图序改 **利用率优先**（原功耗优先）：大数字=用率，副行功耗/温度。
+- 功耗卡 sparkline 改三线 multi：整机（面积主线）+ CPU + GPU secondary 线（原单线 board_w）。
+- 内存卡 `yFloor={0}`（轴 0–max）+ 展开"内存"block `zeroBase`。
+- 验证：Playwright 断言 gpu 大数字 69%/轴 0–76%、power 轴 0.0–91.1W 三线、mem 轴 0.0–37.0GB；截图确认。
+
+### 纵轴从 0 起（用户反馈：功耗/风扇/磁盘/进程/网络）
+
+- 旧 `yFloor` 语义只防负刻度（`mn = max(dataMin, yFloor)`）——idle 功耗 min 0.3W 时轴仍从 0.3 开始。改为**轴下限固定 = yFloor**（`mn = yFloor`），并给网络/进程卡补 `yFloor={0}`（功耗/风扇/逐盘卡/gpu 原本就有）。
+- 展开视图（uPlot）同步：`ChartBlock.zeroBase` → y range `[0, max+8%]`（全 0 数据 [0,1]），加在功耗两块、风扇、磁盘聚合、逐盘 IO、网络 block。温度/内存/CPU（固定域）/电池不变。
+- Playwright 断言：五类卡 sparkline 轴底 = 0（`0.0 W` / `0 rpm` / `0 KB/s` / `0`）；功耗展开截图确认 uPlot 刻度 0.0 起。
+
+### 逐盘卡改版（用户反馈）
+
+- 标题行 = `卷名 · 型号 · 外置`（型号从副行挪上来，dot 分割；card-title 加单行截断 + hover title）。
+- 大数字行 = 可用容量 + **健康/温度同行缀后**（Card 新 prop `valueMeta`；健康 ≤20% 琥珀 / ≤5% 红保留）。
+- 副行去掉"SMART 正常"（PASSED 不显示；失败/无 SMART 才显示）、去掉型号（已进标题）。
+- Playwright DOM 断言 5 卡全过：`Macintosh HD · APPLE SSD AP1024Z` / `624GB 可用 / 1.00 TB · 健康 100% · 44 °C` / 副行无"SMART 正常"。
+- `~/Downloads/Vitals.app` 替换为 rebuild 并重启（新 bundle 无隔离属性，不再 AppTranslocation，原地运行）。README/TEST-PLAN T15-06 同步。
+
+---
+
+## 2026-12-29（第十九轮）· 全部文档按代码重写 + 告警删除补记
+
+用户指出文档与代码脱节（"别只依赖文档，以代码为准"），要求全部重写。逐文件读完 server（全部 19 个采集器 + api/store/hub/config/service/mdns/seed）、app、web 全部组件后重写：
+
+### 补记：告警系统已在 round 2 squash 中删除，但当时无人记录
+
+`server/src/alerts.rs`（265 行，七项阈值状态机 + 冷却/静默 + 原生通知 + webhook/Bark/ntfy + `WS /api/v1/alerts/stream` + About 阈值/渠道配置）在 commit 681a6db（"round 2 … docs sync"）中被整体删除——**该 commit 自己更新的 README/DESIGN 却仍把告警当现状描述**，日志也没有任何一条记录这次删除。第十八轮还在讨论 `power_for_alert` 口径。删除后的残留：config 旧告警字段加载时忽略；旧库 `kind='alert'` 注释行保留但 `list_annotations` 过滤；About"事件列表（注释 + 告警）"按钮文案过时。详见 PUZZLE P21。
+
+### 文档重写（全部按代码核对）
+
+- **README.md**：告警章节删除并明示"没有告警系统"；SMC 章节改为单一 80B 实现（用户态直读风扇/PSTR/Tg*，`smc: ok` 是常态——旧文"84 字节旧采集器不可用、missing 属正常"整段作废）；`server/data/smc_keys.toml` 已删；保留改为三档（1s×24h → 1m×90d → 5min×1y，compaction 按 log_retention_days 裁剪，默认 7d）；API 表去掉 alerts/stream；CLI 表补 `--probe`；hub history 只有 7 序列、hub_samples 无 compaction、sudo 兜底路径无 ane sampler、`powermetrics_enabled` 仅信息字段——全部按代码写实。
+- **DESIGN.md**：v0.4"设计意图 + §0 差异表"→ v0.5"设计即现状"。差异表删除（差异已不存在）；采集表、特权助手、SMC ABI、API 草图、前端规格、存储、风险全部对齐代码；里程碑标注完成状态（M5 告警已删）。
+- **IMPLEMENTATION_PUZZLE.md**：P2（toml 表退役）、P11（SMC 用户态通了，降级面比当时设想小）、P13（thermalState 已采）、P20（随告警作废）更新；新增 P21（告警删除全记录）、P22（round 2 commit message 两处与代码不符：事件总线从未实现、内存带宽是空壳）。
+- **FEATURE-ROADMAP.md**：v0.1 开工盘点 → v0.2 逐项实际完成状态。R2.1 全完成；R2.2 13/14（内存带宽死路）；R2.3 完成度见文；功能 #1 阈值编辑/#6 通知渠道随告警消失；事件总线（追加 A）从未实现；常驻热力行做了又删（补19）。
+- **TEST-PLAN.md**：v0.3。告警用例移除；T9 改注释/事件；T3 补特权助手/风扇推断/断连回落；T6 按 --lan 仅本次进程语义重写；T10 补卡片交互持久化/CPU 四模式；T15 补板级功耗/真实 rpm/sudo 降级矩阵（无 ANE）/时间控件开关。
+- **TEST-REPORT.md**：历史快照不重写，开头加现状注记（哪些用例对当前代码无效）。
+
+### 顺手修的代码
+
+- `web/src/components/About.tsx`："事件列表（注释 + 告警）→" → "事件列表（注释）→"（告警已删）。
+
+### 验证
+
+- 本机无 Rust 工具链（cargo/rustc 均不存在），`cargo test -p vitalsd` 未跑；单测按源码计数 = 19 个（smc/ssd/power/cpu/collectors-mod/disk/temp/routes/ring 九个文件）。文档中所有行为断言均直接对照源码写出，未凭记忆。
+- 文档间交叉一致性自查：README/DESIGN/PUZZLE/ROADMAP/TEST-PLAN 对"告警已删、SMC 用户态可读、风扇降级链、三档保留、--lan 语义、托盘菜单、hub 7 序列"的表述一致。
+
+---
+
 ## 2026-12-29（第十八轮）· 文档按代码核对 + 核对中发现的 5 个问题修复
 
 README / DESIGN 按代码重新核对（README 重写为实际行为，DESIGN 加 §0 差异表）。核对时发现并修复：

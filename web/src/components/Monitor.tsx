@@ -1,14 +1,16 @@
+import { tr } from '../i18n'
 // Monitor 页：Strata 复刻布局（DESIGN §6）——2 大卡 + 小卡网格（R2 扩到 13 卡 + 自定义序列卡）。
-// Live = WS 帧 ring sparkline；历史范围 = /api/v1/history 范围图（所有卡片同步切换）。
+
 // R2.1：per-interface 网络分解、内存分解条、负载平均、热状态、磁盘容量卡、逐盘 IO、风扇全量、
 //       卡片 hide/show + 排序（config 持久化）、进程/线程总数。
 // R2.2：进程 Top 卡、CPU 频率、GPU 利用率、电池健康、SSD 卡、接口 errors/drops、充放电速率、节流指示。
 // R2.3：Wi-Fi 链路、常驻逐核热力图行、TCP 连接数、自定义序列卡。
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { fanSeries } from '../fans'
 import { api } from '../api'
 import { currentRange, useStore } from '../store'
-import type { DiskDevIo, Frame, Snapshot } from '../types'
-import { byLevel, coreColor as coreColorOf, coreGroups, coreLabel, coreStyle, type CoreGroup } from '../cores'
+import type { DiskDevIo, Frame } from '../types'
+import { byLevel, coreColor as coreColorOf, coreGroups, coreLabel, coreStyle, pick, type CoreGroup } from '../cores'
 import { Card, MemBreakdownBar, UsageBar } from './Card'
 import type { SparkPoint } from './Sparkline'
 import {
@@ -36,19 +38,16 @@ const FRAME_SERIES: Record<string, (f: Frame) => number | null> = {
     f.cpu.package_w == null && f.gpu.power_w == null
       ? null
       : (f.cpu.package_w ?? 0) + (f.gpu.power_w ?? 0) + (f.ane.power_w ?? 0),
-  // 补27：板级整机功率优先（SMC PSTR）；helper 未装回落 SoC 合计
-  'power.board_w': (f) => {
-    if (f.cpu.board_w != null) return f.cpu.board_w
-    if (f.cpu.package_w == null && f.gpu.power_w == null) return null
-    return (f.cpu.package_w ?? 0) + (f.gpu.power_w ?? 0) + (f.ane.power_w ?? 0)
-  },
+  'power.board_w': (f) => f.cpu.board_w ?? null,
   'cpu.p_residency': (f) => f.cpu.p_residency,
   'cpu.e_residency': (f) => f.cpu.e_residency,
+  'cpu.l2_residency': (f) => f.cpu.l2_residency ?? null,
   'cpu.load1': (f) => f.cpu.load?.[0] ?? null,
   'cpu.load5': (f) => f.cpu.load?.[1] ?? null,
   'cpu.load15': (f) => f.cpu.load?.[2] ?? null,
   'cpu.freq_p_mhz': (f) => f.cpu.freq_p_mhz ?? null,
   'cpu.freq_e_mhz': (f) => f.cpu.freq_e_mhz ?? null,
+  'cpu.freq_l2_mhz': (f) => f.cpu.freq_l2_mhz ?? null,
   'cpu.throttled': (f) => (f.cpu.throttled ? 1 : 0),
   'cpu.proc_count': (f) => f.cpu.proc_count ?? null,
   'cpu.thread_count': (f) => f.cpu.thread_count ?? null,
@@ -73,18 +72,10 @@ const FRAME_SERIES: Record<string, (f: Frame) => number | null> = {
   'batt.pct': (f) => f.battery?.pct ?? null,
   'batt.health_pct': (f) => f.battery?.health_pct ?? null,
   'batt.rate_w': (f) => f.battery?.rate_w ?? null,
-  'fan.rpm': (f) => f.fans[0]?.rpm ?? null,
+  'fan.rpm': (f) => f.fans.find(fan => fan.name === 'Fan 0')?.rpm ?? null,
   'ssd.temp_c': (f) => (f.ssds ?? []).reduce((m: number | null, s) => (s.temp_c != null ? (m == null ? s.temp_c : Math.max(m, s.temp_c)) : m), null),
   'ssd.pct_used': (f) => (f.ssds ?? []).reduce((m: number | null, s) => (s.pct_used != null ? (m == null ? s.pct_used : Math.max(m, s.pct_used)) : m), null),
   'thermal': (f) => (f.thermal === 'critical' ? 3 : f.thermal === 'serious' ? 2 : f.thermal === 'fair' ? 1 : 0),
-}
-
-function framesToPoints(frames: Frame[], name: string): SparkPoint[] {
-  const get = FRAME_SERIES[name]
-  if (!get) return []
-  return frames
-    .map((f, i) => ({ t: f.ts_ms / 1000 - (frames.length - 1 - i), v: get(f) ?? NaN }))
-    .filter((p) => isFinite(p.v))
 }
 
 function histToPoints(rows: [number, number][] | undefined): SparkPoint[] {
@@ -123,11 +114,11 @@ const fmtRpm = (v: number) => `${v.toFixed(0)} rpm`
 const rateless = (gb: number): { v: string; u: string } =>
   gb >= 1000 ? { v: (gb / 1000).toFixed(2), u: 'TB' } : { v: gb.toFixed(0), u: 'GB' }
 
-const THERMAL_LABEL: Record<string, string> = { nominal: '正常', fair: '偏高', serious: '严重', critical: '危急' }
+
 
 // 默认卡序（R2.1 功能 #2：config.card_order 覆盖，hidden_cards 隐藏）。
 // 'disk' 是占位 token：渲染时展开为逐盘卡（disk-<bsd>，内置+外置全显示，每盘一卡含全部信息）。
-// 用户反馈 2026-12-29：删 ANE 卡（功率并在功耗卡副行）；GPU 升大卡；风扇紧跟功耗；
+// 用户反馈 2026-12-29：删 ANE 卡（功率并在功耗卡主行）；GPU 升大卡；风扇紧跟功耗；
 // 电池/风扇条件显示（无电池/无风扇机型不占位）。
 const DEFAULT_ORDER = ['cpu', 'mem', 'gpu', 'power', 'temp', 'fan', 'disk', 'net', 'battery', 'proc']
 // 卡片大小档位（用户反馈 2026-12-29）：0=小(1列) 1=大(2列) 2=特大(2列×2倍高)；
@@ -137,14 +128,52 @@ const DEFAULT_SIZES: Record<string, number> = { cpu: 1, mem: 1, gpu: 1 }
 
 // ---- 组件 ----
 
+type Reading = { label: string; value: number | null; color?: string }
+
+function PowerTemp({ watts, temp }: { watts: number | null; temp: number | null }) {
+  if (watts == null && temp == null) return null
+  return (
+    <span className="inline-stats">
+      {watts != null && <span>{watts.toFixed(1)} <span>W</span></span>}
+      {watts != null && temp != null && <span className="stats-dot"> · </span>}
+      {temp != null && <span>{temp.toFixed(0)} <span>°C</span></span>}
+    </span>
+  )
+}
+
+function Readings({ items, unit, decimals = 1 }: { items: Reading[]; unit?: string; decimals?: number }) {
+  return (
+    <span className={`readings${items.length > 2 ? ' compact' : ''}`}>
+      {items.map(({ label, value, color }, i) => (
+        <span className="reading" key={label}>
+          {/* 用户反馈 2026-12-29：标题与数据同一行——点分隔符放项间，标签+数值横排 */}
+          {i > 0 && <span className="reading-sep" aria-hidden="true">·</span>}
+          <span className="reading-label">
+            {color && <span className="reading-dot" style={{ background: color }} />}
+            {label}
+          </span>
+          <span className="reading-number">
+            {value == null ? '—' : value.toFixed(decimals)}
+            {value != null && unit && <span className="reading-unit">{unit}</span>}
+          </span>
+        </span>
+      ))}
+    </span>
+  )
+}
+
+function peak(values: (number | null | undefined)[]) {
+  const valid = values.filter((v): v is number => v != null && Number.isFinite(v))
+  return valid.length ? Math.max(...valid) : null
+}
+
 export function Monitor() {
-  const { frames, snapshot, timeMode, config, setExpanded, setConfig } = useStore()
-  const isLive = timeMode.kind === 'live'
+  const { frame, snapshot, timeMode, config, setExpanded, setConfig } = useStore()
   const range = currentRange(timeMode)
 
   // 补17：CPU 卡三模式（total/type/core）；逐核序列名 cpu.core.<i>（ring + 历史 blob 两路已支持）
   const cpuMode = config?.cpu_display_mode ?? 'total'
-  const livePerCore = frames.length ? (frames[frames.length - 1].cpu.per_core ?? []) : []
+  const livePerCore = frame && Date.now() - frame.ts_ms <= 3000 ? frame.cpu.per_core ?? [] : []
   const curPerCore = snapshot?.cpu.per_core ?? []
   const coreN = Math.max(livePerCore.length, curPerCore.length)
   // 核心分组来自服务端 device.core_types（P/E、S/P…按机器实际类型），不写死 P/E
@@ -154,72 +183,42 @@ export function Monitor() {
   // 逐盘序列按盘名取（disk.<bsd>.read_mbs），盘数不限
   const diskNames = (snapshot?.disk.devices ?? []).map((d) => d.name)
   const diskKey = diskNames.join(',')
+  const fanKey = snapshot?.fans.map(fan => fan.name).join(',') ?? ''
+  const fanLines = useMemo(() => fanSeries(snapshot?.fans ?? []), [fanKey])
+  const series = useMemo(() => [...new Set([...Object.keys(FRAME_SERIES), ...fanLines.map(line => line.name)])], [fanLines])
 
   // 历史模式：拉全部卡片序列（CPU 非 total 模式加逐核序列）
   const [hist, setHist] = useState<Record<string, [number, number][]> | null>(null)
   useEffect(() => {
-    if (isLive || !range) { setHist(null); return }
     let cancelled = false
+    setHist(null)
     const load = () => {
-      const names = Object.keys(FRAME_SERIES)
+      const names = [...series]
       if (cpuMode !== 'total') for (let i = 0; i < coreN; i++) names.push(`cpu.core.${i}`)
       for (const n of diskKey ? diskKey.split(',') : []) names.push(`disk.${n}.read_mbs`, `disk.${n}.write_mbs`)
-      api.history(names, range.from, range.to)
+      const { from, to } = currentRange(timeMode)
+      api.history(names, from, to)
         .then((r) => { if (!cancelled) setHist(r.series) })
         .catch(() => { /* 下轮重试 */ })
     }
     load()
-    // hist 模式 3s 轮询：所选窗口（尤其 now-ending 预设）的末点随新数据持续刷新
-    const iv = setInterval(load, isLive ? 0 : 3000)
+    const iv = timeMode.kind === 'preset' ? setInterval(load, 3000) : undefined
     return () => { cancelled = true; clearInterval(iv) }
-  }, [isLive, range?.from, range?.to, cpuMode, coreN, diskKey])
+  }, [timeMode, cpuMode, coreN, diskKey, series])
 
-  // live：每帧刷新（frames 变化触发重渲染）；hist 模式 3s 轮询
   const points = useMemo(() => {
     const out: Record<string, SparkPoint[]> = {}
-    // 补27：live 但 WS 帧环空/停更（webview WS 死）时，图表回退 snapshot.history ring——
-    // 大数字本就走 snapshot 轮询兜底，图不能比数字先死
-    const freshFrame = frames.length > 0 && Date.now() - frames[frames.length - 1].ts_ms <= 5000
-    const hw = snapshot?.history
-    for (const name of Object.keys(FRAME_SERIES)) {
-      if (isLive && !freshFrame && hw?.series[name]?.length) {
-        const arr = hw.series[name]
-        const now = Date.now() / 1000
-        out[name] = arr.map((v, i) => ({ t: now - (arr.length - 1 - i) * hw.step_s, v }))
-      } else {
-        out[name] = isLive ? framesToPoints(frames, name) : histToPoints(hist?.[name])
-      }
-    }
+    for (const name of series) out[name] = histToPoints(hist?.[name])
     return out
-  }, [frames, hist, isLive, snapshot])
+  }, [hist, series])
 
-  // 逐盘读/写序列（每块盘都有，按盘名；以前只有序号 0/1 两块盘有图，第三块起图表是空的）
   const diskPoints = useMemo(() => {
     const out: Record<string, { r: SparkPoint[]; w: SparkPoint[] }> = {}
-    const freshFrame = frames.length > 0 && Date.now() - frames[frames.length - 1].ts_ms <= 5000
-    const hw = snapshot?.history
     for (const n of diskKey ? diskKey.split(',') : []) {
-      const rk = `disk.${n}.read_mbs`, wk = `disk.${n}.write_mbs`
-      if (!isLive) {
-        out[n] = { r: histToPoints(hist?.[rk]), w: histToPoints(hist?.[wk]) }
-      } else if (freshFrame) {
-        const r: SparkPoint[] = [], w: SparkPoint[] = []
-        frames.forEach((f, i) => {
-          const d = f.disk.devices?.find((x) => x.name === n)
-          if (!d) return // 这一帧时盘还没插上
-          const t = f.ts_ms / 1000 - (frames.length - 1 - i)
-          r.push({ t, v: d.read_mbs }); w.push({ t, v: d.write_mbs })
-        })
-        out[n] = { r, w }
-      } else {
-        const now = Date.now() / 1000
-        const conv = (arr: number[] | undefined) =>
-          (arr ?? []).map((v, i, a) => ({ t: now - (a.length - 1 - i) * (hw?.step_s ?? 1), v })).filter((p) => p.v != null && isFinite(p.v))
-        out[n] = { r: conv(hw?.series[rk]), w: conv(hw?.series[wk]) }
-      }
+      out[n] = { r: histToPoints(hist?.[`disk.${n}.read_mbs`]), w: histToPoints(hist?.[`disk.${n}.write_mbs`]) }
     }
     return out
-  }, [frames, hist, isLive, snapshot, diskKey])
+  }, [hist, diskKey])
 
   // 补17：CPU 多序列（type = 各核心类型均值；core = 逐核）。Y 轴固定 0–100%（yDomain）。
   // per_core 的排列 = groups 的顺序（服务端 core_types）；值 0..1 → ×100。
@@ -230,27 +229,16 @@ export function Monitor() {
   const mode = cpuMode === 'core' ? 'core-all' : cpuMode
   const { cpuCharts } = useMemo(() => {
     if (mode === 'total' || coreN === 0) return { cpuCharts: undefined as undefined }
-    // 逐核点序列（live = WS 帧；hist = cpu.core.<i> blob）
+
     const perCorePts: SparkPoint[][] = []
     for (let i = 0; i < coreN; i++) {
-      perCorePts.push(isLive
-        ? frames.map((f) => ({ t: f.ts_ms / 1000, v: (f.cpu.per_core?.[i] ?? 0) * 100 }))
-        : (hist?.[`cpu.core.${i}`] ?? []).filter(([, v]) => v != null && isFinite(v)).map(([t, v]) => ({ t, v: v * 100 })))
+      perCorePts.push((hist?.[`cpu.core.${i}`] ?? []).filter(([, v]) => v != null && isFinite(v)).map(([t, v]) => ({ t, v: v * 100 })))
     }
     if (mode === 'type') {
       // 类型均值
       const typePts = (g: CoreGroup): SparkPoint[] => {
-        if (isLive) {
-          const out: SparkPoint[] = []
-          for (const f of frames) {
-            const pc = f.cpu.per_core ?? []
-            if (!pc.length) continue
-            out.push({ t: f.ts_ms / 1000, v: avgPct(pc.slice(g.start, g.start + g.count)) })
-          }
-          return out
-        }
         const byTs = new Map<number, number[]>()
-        for (let i = g.start; i < g.start + g.count; i++) {
+        for (const i of g.indices) {
           for (const p of perCorePts[i] ?? []) {
             let row = byTs.get(p.t)
             if (!row) { row = []; byTs.set(p.t, row) }
@@ -274,7 +262,7 @@ export function Monitor() {
         cpuCharts: groupsByLevel.map((g) => ({
           label: `${g.label} ×${g.count}`,
           color: coreStyle(g.label).color,
-          series: perCorePts.slice(g.start, g.start + g.count).map((pts, i) => ({ points: pts, color: coreColor(g.start + i), label: `${g.label}${i}` })),
+          series: g.indices.filter((ci) => ci < perCorePts.length).map((ci, i) => ({ points: perCorePts[ci], color: coreColor(ci), label: `${g.label}${i}` })),
         })),
       }
     }
@@ -286,33 +274,14 @@ export function Monitor() {
         series: [{ points: pts, color: coreColor(i) }],
       })),
     }
-  }, [mode, frames, hist, isLive, coreN, groups]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mode, hist, coreN, groups]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const snap: Snapshot | null = snapshot
+  const cur = snapshot
   const latest = (name: string): number | null => {
-    // 大数字一律优先最新 WS 帧（1Hz）——WS 与 timeMode 无关，hist 模式下帧照样在推，
-    // 所以非 Live 模式的大数字也能秒级刷新（之前 hist 读历史末点 + stale snapshot → 冻住）。
-    const f = frames[frames.length - 1]
-    if (f && Date.now() - f.ts_ms <= 3000 && FRAME_SERIES[name]) return FRAME_SERIES[name](f)
-    // 帧停更 >3s：hist 模式回退历史末点；live 模式返回 null（由 lv 的 curVal=snapshot 兜底）
-    if (!isLive) {
-      const rows = hist?.[name]
-      return rows && rows.length ? rows[rows.length - 1][1] : null
-    }
+    if (frame && Date.now() - frame.ts_ms <= 3000 && FRAME_SERIES[name]) return FRAME_SERIES[name](frame)
     return null
   }
 
-  // 当前值优先用 snapshot（REST 首屏），live 时用最新帧
-  const cur = snap ? {
-    cpu: snap.cpu, gpu: snap.gpu, ane: snap.ane, mem: snap.mem,
-    disk: snap.disk, net: snap.net, battery: snap.battery, fans: snap.fans, temps: snap.temps,
-    ssds: snap.ssds ?? [], processes: snap.processes ?? [], wifi: snap.wifi ?? null,
-    thermal: snap.thermal ?? 'nominal', tcp: snap.tcp_established ?? 0,
-  } : null
-
-  // 大数字一律优先 frameVal：live = 最新 WS 帧（1Hz 当前值）；hist = 所选窗口历史末点
-  // （随历史轮询刷新）。snapshot 仅兜底（首屏/帧停/历史未加载）。之前 hist 模式优先 stale
-  // snapshot → 大数字冻住不刷新。
   const lv = <T,>(frameVal: T | null | undefined, curVal: T | null | undefined, dflt: T): T =>
     frameVal ?? curVal ?? dflt
 
@@ -321,12 +290,14 @@ export function Monitor() {
   const pkgW = lv(latest('cpu.package_w'), cur?.cpu.package_w, null)
   // 各核心类型当前利用率：直接由逐核数据按分组求均值
   const nowPerCore = livePerCore.length ? livePerCore : curPerCore
-  const typeUtil = groupsByLevel.map((g) => ({ label: g.label, pct: avgPct(nowPerCore.slice(g.start, g.start + g.count)) }))
+  const typeUtil = groupsByLevel.map((g) => ({ label: g.label, pct: avgPct(pick(g, nowPerCore)) }))
   // 频率序列按 perflevel：freq_p_mhz = level 0，freq_e_mhz = level 1（名字是历史遗留）
   const lvlLabel = (lvl: number) => groups.find((g) => g.level === lvl)?.label
   const load1 = lv(latest('cpu.load1'), cur?.cpu.load?.[0], null)
   const freqP = lv(latest('cpu.freq_p_mhz'), cur?.cpu.freq_p_mhz, null)
   const freqE = lv(latest('cpu.freq_e_mhz'), cur?.cpu.freq_e_mhz, null)
+  // 第三级：只有三级机型（M6 的 E 核）有值
+  const freqL2 = lv(latest('cpu.freq_l2_mhz'), cur?.cpu.freq_l2_mhz, null)
   const throttled = cur?.cpu.throttled ?? false
   const procCount = cur?.cpu.proc_count ?? 0
   const threadCount = cur?.cpu.thread_count ?? 0
@@ -344,18 +315,41 @@ export function Monitor() {
   const netTx = lv(latest('net.tx_mbs'), cur ? Object.values(cur.net).reduce((s, i) => s + i.tx_mbs, 0) : null, 0)
   const batt = cur?.battery ?? null
   const fans = cur?.fans ?? []
-  const fan = fans[0] ?? null
   const ssds = cur?.ssds ?? []
+  const THERMAL_LABEL: Record<string, string> = { nominal: tr('Normal', '正常'), fair: tr('Elevated', '偏高'), serious: tr('Serious', '严重'), critical: tr('Critical', '危急') }
   const thermal = cur?.thermal ?? 'nominal'
   const processes = cur?.processes ?? []
   const topProc = processes[0] ?? null
   const wifi = cur?.wifi ?? null
-  const tcp = cur?.tcp ?? 0
+  const tcp = cur?.tcp_established ?? 0
 
-  const pkgTotal = (pkgW ?? 0) + (gpuPower ?? 0) + (anePower ?? 0)
-  // 补27：整机功率 = SMC PSTR 板级瓦数；helper 未装回落 SoC 合计
   const boardW = lv(latest('power.board_w'), cur?.cpu.board_w, null)
-  const powerW = boardW ?? pkgTotal
+  const useSoc = boardW == null && (pkgW != null || gpuPower != null)
+  const powerLabel = useSoc ? 'SoC' : tr('System', '整机')
+  const powerW = useSoc ? (pkgW ?? 0) + (gpuPower ?? 0) + (anePower ?? 0) : boardW
+  const airflow = (cur?.temps ?? []).filter(t => t.group === 'airflow')
+  const airGroups = [
+    { label: tr('Front', '前风道'), left: 'SMC TaFL', right: 'SMC TaFR' },
+    { label: tr('Rear', '后风道'), left: 'SMC TaRL', right: 'SMC TaRR' },
+  ]
+  const airDetails: string[] = []
+  const airSummary = airGroups.flatMap(({ label, left, right }) => {
+    const l = airflow.find(t => t.name === left)?.temp_c
+    const r = airflow.find(t => t.name === right)?.temp_c
+    if (l != null) airDetails.push(`${tr(label + ' left', '左' + label[0])} ${l.toFixed(1)}°C`)
+    if (r != null) airDetails.push(`${tr(label + ' right', '右' + label[0])} ${r.toFixed(1)}°C`)
+    if (l == null && r == null) return []
+    const value = l != null && r != null ? (l + r) / 2 : l ?? r!
+    return [{ label, value }]
+  })
+  const batteryTemp = batt?.temperature_c ?? peak((cur?.temps ?? []).filter(t => t.group === 'battery').map(t => t.temp_c))
+  const cpuDetails = [
+    load1 != null && `load ${load1.toFixed(1)}`,
+    freqP != null && [`${lvlLabel(0) ?? 'P'} ${fmtMhz(freqP)}`,
+      freqE != null && lvlLabel(1) && `${lvlLabel(1)} ${fmtMhz(freqE)}`,
+      freqL2 != null && lvlLabel(2) && `${lvlLabel(2)} ${fmtMhz(freqL2)}`].filter(Boolean).join(' / '),
+    procCount > 0 && `${procCount} ${tr('processes', '进程')} / ${threadCount} ${tr('threads', '线程')}`,
+  ].filter(Boolean).join(' · ')
 
   const subStats = (name: string, fmt: (v: number) => string) => {
     const s = stats(points[name] ?? [])
@@ -364,8 +358,8 @@ export function Monitor() {
   }
 
   const open = (id: string) => setExpanded(id)
-  // 历史模式：x 轴按选中窗口缩放，数据不足处留空（live 模式用 ring buffer 自身范围）
-  const xDomain: [number, number] | undefined = isLive || !range ? undefined : [range.from, range.to]
+
+  const xDomain: [number, number] | undefined = [range.from, range.to]
 
   // ---- 卡片排序/隐藏（R2.1 功能 #2；用户反馈 2026-12-29：上移/下移 → 整卡拖拽）----
   const hidden = new Set(config?.hidden_cards ?? [])
@@ -416,10 +410,10 @@ export function Monitor() {
     return {
       ...base,
       items: [
-        { label: '总利用率', active: mode === 'total', onClick: () => patchCards({ cpu_display_mode: 'total' }) },
-        { label: `分核心类型（${groupsByLevel.map((g) => g.label).join('/') || 'P/E'}）`, active: mode === 'type', onClick: () => patchCards({ cpu_display_mode: 'type' }) },
-        { label: '逐核心·分类型', active: mode === 'core-type', onClick: () => patchCards({ cpu_display_mode: 'core-type' }) },
-        { label: '逐核心·全部（单图）', active: mode === 'core-all', onClick: () => patchCards({ cpu_display_mode: 'core-all' }) },
+        { label: tr('Total utilization', '总利用率'), active: mode === 'total', onClick: () => patchCards({ cpu_display_mode: 'total' }) },
+        { label: `${tr('By core type (', '分核心类型（')}${groupsByLevel.map((g) => g.label).join('/') || 'P/E'}${tr(')', '）')}`, active: mode === 'type', onClick: () => patchCards({ cpu_display_mode: 'type' }) },
+        { label: tr('Per core by type', '逐核心·分类型'), active: mode === 'core-type', onClick: () => patchCards({ cpu_display_mode: 'core-type' }) },
+        { label: tr('All cores (individual charts)', '逐核心·全部（单图）'), active: mode === 'core-all', onClick: () => patchCards({ cpu_display_mode: 'core-all' }) },
       ],
     }
   }
@@ -438,7 +432,7 @@ export function Monitor() {
   const dragFloat = useRef<{ el: HTMLDivElement; startX: number; startY: number } | null>(null)
 
   // FLIP：仅当卡片顺序（visible key）真变化时才做换位动画。
-  // 补13 教训：无门控时每渲染都跑——Live 1Hz 刷新/副行文字变化/页面滚动都会改 rect，
+
   // 全卡被误判成"位移"上下跳；拖动中浮卡 transform 也被反复覆写 → 乱飞。
   const measureRects = () => {
     const next = new Map<string, DOMRect>()
@@ -544,7 +538,7 @@ export function Monitor() {
         rs.tip.style.display = 'block'
         rs.tip.style.left = `${e.clientX + 14}px`
         rs.tip.style.top = `${e.clientY + 14}px`
-        rs.tip.textContent = ['小', '大', '特大'][rs.tier]
+        rs.tip.textContent = [tr('Small', '小'), tr('Large', '大'), tr('Extra large', '特大')][rs.tier]
         return
       }
       if (dragSrc.current) {
@@ -681,17 +675,15 @@ export function Monitor() {
       <Card
         key="cpu" id="cpu" big={sizeOf('cpu') >= 1} title="CPU" icon={<IconCpu />}
         value={(cpuUtil * 100).toFixed(0)} unit="%"
-        sub={
-          <>
-            {typeUtil.map((t) => `${t.label} 集群 ${t.pct.toFixed(0)}%`).join(' · ')}
-            {pkgW != null && <> · package {pkgW.toFixed(1)} W</>}
-            {cpuTemp != null && <> · {cpuTemp.toFixed(0)} °C</>}
-            {load1 != null && <> · load {load1.toFixed(1)}</>}
-            {freqP != null && <> · {lvlLabel(0) ?? 'P'} {fmtMhz(freqP)}{freqE != null && lvlLabel(1) && <> / {lvlLabel(1)} {fmtMhz(freqE)}</>}</>}
-            {procCount > 0 && <> · {procCount} 进程 / {threadCount} 线程</>}
-            {throttled && <span className="warn"> · 降频中</span>}
-          </>
-        }
+        valueMeta={<>
+          <span className="cluster-values">
+            {typeUtil.map(t => (
+              <span key={t.label}><span>{t.label}<span className="cluster-word"> {tr('cluster', '集群')}</span></span> {t.pct.toFixed(0)}<span className="cluster-unit">%</span></span>
+            ))}
+          </span>
+          <PowerTemp watts={pkgW} temp={cpuTemp} />
+        </>}
+        sub={<>{cpuDetails}{throttled && <span className="warn"> · {tr('Throttling', '降频中')}</span>}</>}
         points={points['cpu.util'].map((p) => ({ t: p.t, v: p.v * 100 }))} color={GREEN} formatValue={(v) => `${v.toFixed(0)}%`}
         charts={cpuCharts} chartsCompact={mode === 'core-all'} yDomain={[0, 100]}
         xDomain={xDomain} onClick={() => open('cpu')} onMenu={menuFor('cpu')} onResizeStart={resizeFor('cpu')}
@@ -699,13 +691,13 @@ export function Monitor() {
     ),
     mem: (
       <Card
-        key="mem" id="mem" big={sizeOf('mem') >= 1} title="统一内存" icon={<IconMem />}
+        key="mem" id="mem" big={sizeOf('mem') >= 1} title={tr('Unified memory', '统一内存')} icon={<IconMem />}
         value={memUsed.toFixed(1)} unit={`/ ${memTotal.toFixed(0)} GB`}
         sub={
           <>
-            压力 <span className={pressure === 'critical' ? 'crit' : pressure === 'warn' ? 'warn' : ''}>{pressure}</span>
+            {tr('Pressure', '压力')} <span className={pressure === 'critical' ? 'crit' : pressure === 'warn' ? 'warn' : ''}>{pressure}</span>
             {' · '}swap {swap.toFixed(1)} GB
-            {cur?.mem.compressed_gb != null && <> · 压缩 {cur.mem.compressed_gb.toFixed(1)} GB</>}
+            {cur?.mem.compressed_gb != null && <> · {tr('Compressed', '压缩')} {cur.mem.compressed_gb.toFixed(1)} GB</>}
             {(cur?.mem.pagein_ps ?? 0) > 0 && <> · page-in {cur!.mem.pagein_ps!.toFixed(0)}/s</>}
           </>
         }
@@ -716,7 +708,9 @@ export function Monitor() {
             total={memTotal}
           />
         ) : undefined}
+        // 用户反馈 2026-12-29：内存轴 0–总内存（固定上限 → 带 20% 虚线网格）
         points={points['mem.used_gb']} color={GREEN} formatValue={fmtGb}
+        yDomain={memTotal > 0 ? [0, memTotal] : undefined} yFloor={memTotal > 0 ? undefined : 0}
         danger={pressure === 'critical'}
         xDomain={xDomain} onClick={() => open('mem')} onMenu={menuFor('mem')} onResizeStart={resizeFor('mem')}
       />
@@ -725,15 +719,12 @@ export function Monitor() {
       <Card
         key="gpu" id="gpu" big={sizeOf('gpu') >= 1} title="GPU" icon={<IconGpu />}
         value={gpuUtil != null ? gpuUtil.toFixed(0) : null} unit="%"
-        sub={
-          // 用户反馈 2026-12-29：删降级警告文案（"需 powermetrics（sudo）"等）
-          gpuPower != null ? <>{gpuPower.toFixed(1)} W{gpuTemp != null && <> · {gpuTemp.toFixed(0)} °C</>}</> : gpuTemp != null ? <>{gpuTemp.toFixed(0)} °C</> : null
-        }
-        // 图表：有功耗画功耗；没有（powermetrics 不可用的机型/未装助手）退到利用率，再退到温度——不留空图
-        {...(points['gpu.power_w'].length
-          ? { points: points['gpu.power_w'], formatValue: fmtW, yFloor: 0 }
-          : points['gpu.util'].length
-            ? { points: points['gpu.util'], formatValue: (v: number) => `${v.toFixed(0)}%`, yFloor: 0 }
+        valueMeta={<PowerTemp watts={gpuPower} temp={gpuTemp} />}
+        // 图表：GPU 卡主指标是用率（用户反馈 2026-12-29）→ 利用率优先；没有退到功耗，再退到温度——不留空图
+        {...(points['gpu.util'].length
+          ? { points: points['gpu.util'], formatValue: (v: number) => `${v.toFixed(0)}%`, yDomain: [0, 100] }
+          : points['gpu.power_w'].length
+            ? { points: points['gpu.power_w'], formatValue: fmtW, yFloor: 0 }
             : { points: points['gpu.temp_c'], formatValue: fmtC })}
         color={GREEN}
         xDomain={xDomain} onClick={() => open('gpu')} onMenu={menuFor('gpu')} onResizeStart={resizeFor('gpu')}
@@ -741,28 +732,56 @@ export function Monitor() {
     ),
     temp: (
       <Card
-        key="temp" id="temp" title="温度" icon={<IconTemp />}
-        value={cpuTemp != null ? cpuTemp.toFixed(1) : null} unit="°C"
+        key="temp" id="temp" title={airSummary.length ? tr('Temperature (°C)', '温度 (°C)') : tr('Temperature', '温度')} icon={<IconTemp />}
+        value={<Readings unit={airSummary.length ? undefined : '°C'} items={[
+          { label: 'CPU', value: cpuTemp, color: AMBER },
+          { label: 'GPU', value: gpuTemp, color: BLUE },
+        ]} />}
+        valueMeta={airSummary.length > 0 && (
+          <span className="airflow-values" title={`${tr('Airflow', '风道')} · ${airDetails.join(' · ')}`}>
+            {airSummary.map(({ label, value }, i) => (
+              <span key={label}>
+                {i > 0 && <span aria-hidden="true"> · </span>}
+                <span className="airflow-label">{label[0]}<span>{label.slice(1)}</span></span>{' '}
+                <span className="airflow-number">{value.toFixed(1)}</span>
+              </span>
+            ))}
+          </span>
+        )}
         sub={
           <>
-            {gpuTemp != null ? <>GPU {gpuTemp.toFixed(1)} °C</> : null}
-            {thermal !== 'nominal' && <span className={thermal === 'critical' ? 'crit' : 'warn'}> · 热状态 {THERMAL_LABEL[thermal] ?? thermal}</span>}
+            {thermal !== 'nominal' && <span className={thermal === 'critical' ? 'crit' : 'warn'}>
+              {tr('Thermal state', '热状态')} {THERMAL_LABEL[thermal]}{batteryTemp != null && ' · '}
+            </span>}
+            {batteryTemp != null && <>{tr('Battery', '电池')} {batteryTemp.toFixed(0)}°C</>}
           </>
         }
-        points={points['cpu.temp_c']} color={AMBER} formatValue={fmtC}
+        // 用户反馈 2026-12-29：温度卡 CPU + GPU 重叠显示（同功耗卡 multi；GPU 无数据时只画 CPU）
+        multi={[
+          { points: points['cpu.temp_c'], color: AMBER, label: 'CPU' },
+          ...(points['gpu.temp_c'].length ? [{ points: points['gpu.temp_c'], color: BLUE, label: 'GPU' }] : []),
+        ]}
+        color={AMBER} formatValue={fmtC}
         xDomain={xDomain} onClick={() => open('temp')} onMenu={menuFor('temp')} onResizeStart={resizeFor('temp')}
       />
     ),
     power: (
       <Card
-        key="power" id="power" title="功耗" icon={<IconPower />}
-        value={powerW > 0 ? powerW.toFixed(1) : null} unit="W"
-        sub={
-          pkgTotal > 0
-            ? <>cpu {(pkgW ?? 0).toFixed(1)} · gpu {(gpuPower ?? 0).toFixed(1)}{anePower != null && <> · ane {anePower.toFixed(1)}</>}</>
-            : null
+        key="power" id="power" title={`${tr('Power', '功耗')} · ${powerLabel} (W)`} icon={<IconPower />}
+        value={powerW?.toFixed(1) ?? null}
+        valueMeta={
+          <span className="cluster-values power-values">
+            {Object.entries({ CPU: pkgW, GPU: gpuPower, ANE: anePower }).map(([label, watts]) => (
+              <span key={label}><span>{label}</span> <span>{watts?.toFixed(1) ?? '—'}</span></span>
+            ))}
+          </span>
         }
-        points={points['power.board_w']} color={GREEN} formatValue={fmtW}
+        multi={[
+          { points: points[useSoc ? 'power.total_w' : 'power.board_w'], color: GREEN, label: powerLabel },
+          { points: points['cpu.package_w'], color: BLUE, label: 'CPU' },
+          { points: points['gpu.power_w'], color: AMBER, label: 'GPU' },
+        ]}
+        color={GREEN} formatValue={fmtW}
         yFloor={0} // 功率非负；idle 0.x W 波动要看得见
         xDomain={xDomain} onClick={() => open('power')} onMenu={menuFor('power')} onResizeStart={resizeFor('power')}
       />
@@ -770,11 +789,11 @@ export function Monitor() {
     // 逐盘卡由 diskCard() 动态生成（id = disk-<bsd>），不在此表内
     net: (
       <Card
-        key="net" id="net" title="网络" icon={<IconNet />}
+        key="net" id="net" title={tr('Network', '网络')} icon={<IconNet />}
         value={rateParts(netRx).v} unit={`${rateParts(netRx).u} ↓`}
         sub={
           <>
-            ↑ 发送 {fmtRate(netTx)}
+            ↑ {tr('Sent', '发送')} {fmtRate(netTx)}
             {/* 用户反馈 2026-12-29：macOS 枚举 en0-en6 等 7 个接口，全列太长。
                 只列有流量的（≥0.05 MB/s）且 ≥2 个时才显示；全量明细在展开视图。 */}
             {(() => {
@@ -782,29 +801,29 @@ export function Monitor() {
               if (active.length < 2) return null
               return (
                 <> · {active.slice(0, 3).map(([k, i]) => `${k} ↓${fmtRate(i.rx_mbs)} ↑${fmtRate(i.tx_mbs)}`).join(' · ')}
-                  {active.length > 3 && ` 等 ${active.length} 个`}</>
+                  {active.length > 3 && tr(` of ${active.length}`, ` 等 ${active.length} 个`)}</>
               )
             })()}
             {wifi && <span> · Wi-Fi{wifi.ssid ? ` ${wifi.ssid}` : ''}{wifi.rssi != null && ` ${wifi.rssi} dBm`}{wifi.channel != null && ` ch${wifi.channel}`}{wifi.tx_rate_mbps != null && ` ${wifi.tx_rate_mbps.toFixed(0)} Mbps`}</span>}
             {tcp > 0 && <span> · TCP {tcp}</span>}
           </>
         }
-        points={points['net.rx_mbs']} color={BLUE} formatValue={fmtRate}
+        points={points['net.rx_mbs']} color={BLUE} formatValue={fmtRate} yFloor={0}
         xDomain={xDomain} onClick={() => open('net')} onMenu={menuFor('net')} onResizeStart={resizeFor('net')}
       />
     ),
     battery: (
       <Card
-        key="battery" id="battery" title="电池" icon={<IconBattery />}
+        key="battery" id="battery" title={tr('Battery', '电池')} icon={<IconBattery />}
         value={batt?.pct != null ? (batt.pct * 100).toFixed(0) : null} unit="%"
         sub={
           batt
             ? <>
-                {batt.charging ? '充电中' : '放电'}
+                {batt.charging ? tr('Charging', '充电中') : tr('Discharging', '放电')}
                 {batt.rate_w != null && <> · {Math.abs(batt.rate_w).toFixed(1)} W</>}
-                {batt.health_pct != null && <> · 健康 {batt.health_pct.toFixed(0)}%</>}
+                {batt.health_pct != null && <> · {tr('Health', '健康')} {batt.health_pct.toFixed(0)}%</>}
                 {batt.time_min != null && batt.time_min > 0 && <> · {batt.time_min >= 60 ? `${Math.floor(batt.time_min / 60)}h${batt.time_min % 60}m` : `${batt.time_min}m`}</>}
-                {batt.cycle_count != null && <> · {batt.cycle_count} 循环</>}
+                {batt.cycle_count != null && <> · {batt.cycle_count} {tr('cycles', '循环')}</>}
               </>
             : null
         }
@@ -815,24 +834,21 @@ export function Monitor() {
     ),
     fan: (
       <Card
-        key="fan" id="fan" title="风扇" icon={<IconFan />}
-        value={fan ? fan.rpm.toFixed(0) : null} unit="rpm"
-        sub={
-          fans.length > 0
-            ? <span>{fans.every((f) => f.rpm === 0) ? '静音' : fans.map((f) => `${f.name} ${f.rpm === 0 ? '停转' : `${f.rpm} rpm`}`).join(' · ')}</span>
-            : null
-        }
-        points={points['fan.rpm']} color={GREEN} formatValue={fmtRpm}
+        key="fan" id="fan" title={fans.length > 2 ? tr('Fans · rpm', '风扇 · rpm') : tr('Fans', '风扇')} icon={<IconFan />}
+        value={<Readings decimals={0} unit={fans.length <= 2 ? 'rpm' : undefined}
+          items={fanLines.map((line, i) => ({ ...line, value: fans[i].rpm }))} />}
+        multi={fanLines.map(line => ({ ...line, points: points[line.name] }))}
+        color={GREEN} formatValue={fmtRpm}
         yFloor={0} // 用户反馈 2026-12-29：rpm 非负量，idle 停转全 0 时轴不冒负数
         xDomain={xDomain} onClick={() => open('fan')} onMenu={menuFor('fan')} onResizeStart={resizeFor('fan')}
       />
     ),
     proc: (
       <Card
-        key="proc" id="proc" title="进程" icon={<IconCpu />}
-        value={procCount > 0 ? String(procCount) : null} unit="个"
+        key="proc" id="proc" title={tr('Processes', '进程')} icon={<IconCpu />}
+        value={procCount > 0 ? String(procCount) : null} unit={tr('', '个')}
         sub={topProc ? <span>Top: {topProc.name} {topProc.cpu_pct.toFixed(1)}% · {topProc.mem_mb.toFixed(0)} MB</span> : <span>—</span>}
-        points={points['cpu.proc_count']} color={GREEN} formatValue={(v) => v.toFixed(0)}
+        points={points['cpu.proc_count']} color={GREEN} formatValue={(v) => v.toFixed(0)} yFloor={0}
         xDomain={xDomain} onClick={() => open('proc')} onMenu={menuFor('proc')} onResizeStart={resizeFor('proc')}
       />
     ),
@@ -851,28 +867,40 @@ export function Monitor() {
       ssd?.overall === 'FAILED' || (ssd?.critical_warning ?? 0) !== 0 || (ssd?.media_errors ?? 0) > 0 || (life != null && life <= 5)
     const pts = diskPoints[d.name] ?? { r: [], w: [] }
     const capParts = free != null ? rateless(free) : size > 0 ? rateless(size) : null
+    // 用户反馈 2026-12-29：型号进标题行（卷名 · 型号 · 外置）；健康/温度与容量同行（valueMeta）；
+    // "SMART 正常"不显示——只在失败或完全没有 SMART 数据时出现。
+    // 用户反馈 2026-12-29：diskX 进标题——实际名称后方、"外置"前方；去重（meta 缺失时 display 回退 BSD 名）
+    const title = [d.display_name || d.name, ssd?.model, d.name]
+      .filter((x, i, a) => x && a.indexOf(x) === i)
+      .join(' · ') + (d.external ? tr(' · External', ' · 外置') : '')
     return (
       <Card
-        key={d.name} id={`disk-${d.name}`} title={`${d.display_name || d.name}${d.external ? ' · 外置' : ''}`} icon={<IconDisk />}
+        key={d.name} id={`disk-${d.name}`} title={title} icon={<IconDisk />}
         value={capParts ? capParts.v : null}
-        unit={capParts ? (free != null ? `${capParts.u} 可用${size > 0 ? ` / ${fmtCap(size)}` : ''}` : `${capParts.u} 容量`) : undefined}
+        unit={capParts ? (free != null ? `${capParts.u} ${tr('free', '可用')}${size > 0 ? ` / ${fmtCap(size)}` : ''}` : `${capParts.u} ${tr('capacity', '容量')}`) : undefined}
+        valueMeta={
+          (life != null || ssd?.temp_c != null) ? (
+            <span className="card-value-meta">
+              {' · '}
+              {life != null && <span className={life <= 5 ? 'crit' : life <= 20 ? 'warn' : ''}>{tr('Health', '健康')} {life.toFixed(0)}%</span>}
+              {life != null && ssd?.temp_c != null && ' · '}
+              {ssd?.temp_c != null && <>{ssd.temp_c.toFixed(0)} °C</>}
+            </span>
+          ) : undefined
+        }
         sub={
           <>
-            {life != null && <span className={life <= 5 ? 'crit' : life <= 20 ? 'warn' : ''}>健康 {life.toFixed(0)}%</span>}
-            {ssd?.temp_c != null && <>{life != null && ' · '}{ssd.temp_c.toFixed(0)} °C</>}
-            {ssd && ssd.overall && <> · <span className={ssd.overall === 'FAILED' ? 'crit' : ''}>SMART {ssd.overall === 'PASSED' ? '正常' : ssd.overall === 'FAILED' ? '失败' : ssd.overall}</span></>}
-            {!ssd && <>无 SMART</>}
-            {' · '}↓ {fmtRate(d.read_mbs)} ↑ {fmtRate(d.write_mbs)}
-            {' · '}{d.name}
-            {ssd?.model && <> · {ssd.model}</>}
-            {ssd?.tb_written != null && <> · 已写 {ssd.tb_written.toFixed(1)} TB</>}
-            {ssd?.poh != null && <> · 通电 {ssd.poh.toFixed(0)} h</>}
+            {!ssd && <>{tr('No SMART', '无 SMART')} · </>}
+            {ssd && ssd.overall === 'FAILED' && <><span className="crit">{tr('SMART failed', 'SMART 失败')}</span> · </>}
+            ↓ {fmtRate(d.read_mbs)} ↑ {fmtRate(d.write_mbs)}
+            {ssd?.tb_written != null && <> · {tr('Written', '已写')} {ssd.tb_written.toFixed(1)} TB</>}
+            {ssd?.poh != null && <> · {tr('Power on', '通电')} {ssd.poh.toFixed(0)} h</>}
           </>
         }
         extra={free != null && size > 0 ? <UsageBar used={Math.max(0, size - free)} total={size} /> : undefined}
         multi={[
-          { points: pts.r, color: BLUE, label: '读' },
-          { points: pts.w, color: GREEN, label: '写' },
+          { points: pts.r, color: BLUE, label: tr('Read', '读') },
+          { points: pts.w, color: GREEN, label: tr('Write', '写') },
         ]}
         color={BLUE} formatValue={fmtRate}
         yFloor={0} // 用户反馈 2026-12-29：速率非负量，idle 全 0 时轴不冒负数
@@ -883,8 +911,10 @@ export function Monitor() {
   }
 
   // 自定义序列卡（R2.3 元功能）
-  const customCards = (config?.custom_series ?? []).filter((s) => FRAME_SERIES[s]).map((name) => {
-    const v = latest(name)
+  // 没有的硬件不出卡：与风扇卡 / 电池卡同一条规则（以前选过 fan.rpm 的配置换到无风扇机型上也不显示）
+  const hasHardware = (s: string) => !cur || ((!s.startsWith('fan.') || fans.length > 0) && (!s.startsWith('batt.') || batt != null))
+  const customCards = (config?.custom_series ?? []).filter((s) => FRAME_SERIES[s] && hasHardware(s)).map((name) => {
+    const v = latest(name) ?? hist?.[name]?.at(-1)?.[1]
     return (
       <Card
         key={`custom-${name}`} id={`custom-${name}`} title={name} icon={<IconCpu />}
@@ -927,8 +957,8 @@ export function Monitor() {
 
       {hidden.size > 0 && (
         <div className="hint" style={{ marginTop: 8 }}>
-          {hidden.size} 张卡已隐藏 ·{' '}
-          <button className="link-btn" onClick={() => patchCards({ hidden_cards: [] })}>全部恢复</button>
+          {hidden.size} {tr(hidden.size === 1 ? 'card hidden' : 'cards hidden', '张卡已隐藏')} ·{' '}
+          <button className="link-btn" onClick={() => patchCards({ hidden_cards: [] })}>{tr('Restore all', '全部恢复')}</button>
         </div>
       )}
     </div>

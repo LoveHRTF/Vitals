@@ -1,375 +1,392 @@
 # Vitals 设计文稿
 ## Mac 硬件监控 Dashboard（Strata 风格，本地 App + LAN 服务）
 
-> 版本 v0.4 · 2026-12-28 · 开放问题已全部定稿；v0.4 增补历史数据查看功能集（参考 Grafana/Beszel），待批准开工
-> 命名：App `Vitals.app` · 服务二进制 `vitalsd` · mDNS `_vitals._tcp` · LaunchAgent `dev.vitals.server.plist`
-> 配套文档：`TEST-PLAN.md`（集成测试计划，用户视角，T1–T14）
-> 参考对象：LM Studio / Strata 的 Monitor 页（大数字卡片 + sparkline 网格）与 About 页（设备信息 + 可复制的访问地址）。
-
----
-
-## 0. 与当前实现的差异（2026-12-29 按代码核对）
-
-本文是**设计意图**，正文保留原样以便追溯决策。下表列出正文与代码不一致之处；当前实际行为以 `README.md` 和代码为准。
-
-| 正文位置 | 设计写法 | 代码实际 |
-|---|---|---|
-| R3、§2 结论、§4 采集表 | IOReport / AppleSMC 无 sudo 拿全功耗、GPU、ANE、温度、风扇 | macOS 27 上 IOReport 值 API 消失、用户态 SMC 不可用。温度走 HID 传感器；功耗 / 频率 / GPU 利用率走 powermetrics（需特权助手或免密 sudo）；风扇与板级功率由特权助手读 SMC；ANE 利用率无路径 |
-| §3 架构图 | 采集器列表含 gpu / ane（IOReport） | 没有独立的 gpu / ane 采集器，数值来自 power 采集器；另有 temp(HID)、thermal、proc、ssd、wifi、selfmon、device |
-| §3、R6、M4 | 分级保留 1s×24h / 1min×90d / 5min×1y | 1s×24h，之后 1min，保留到 `log_retention_days`（默认 7 天）即删除；5min 档表存在但实际不留数据 |
-| §3 架构图 | Tauri shell 提供"暴露到 LAN"开关与开机自启 | 托盘菜单只有 打开 / 退出；LAN 只能经 `--lan`（仅本次进程，不持久化）或 `POST /api/v1/config`（持久化），自启只能经 `--install-service` |
-| §4 特权助手 | 攻击面只有 powermetrics + 只读 SMC | 属实；但 socket 权限 0666，本机任意用户可读广播 |
-| §4 | SoC key 表 toml 化 | `server/data/smc_keys.toml` 存在，但只被旧的 84 字节用户态 SMC 采集器使用，该采集器在 macOS 27 上不可用 |
-| §5 鉴权 | token 存 Keychain；LAN 访问需 token | token 明文存 `config.json`（0600）。`/api/v1/*` 与 `/metrics` 经统一中间件鉴权（loopback 豁免） |
-| §5 About"服务与访问"卡 | 状态 [停止]、开机自启开关、暴露到局域网开关 | 没有停止按钮，两个开关已移除；该卡现有：日志保留时长、顶栏时间控件开关、托盘读数开关、端口、地址、token、mDNS |
-| §5 API 草图 | `snapshot` / `device` / `history` / `annotations` / `stream` | 另有 `export`、`config`、`collectors`、`alerts/stream`、`hub/*`、`power/sudo`、`helper/install`、`helper/status`、`client-log`、`/metrics` |
-| §6 Monitor 布局 | CPU + 内存 2 大卡，GPU / 温度 / 功耗 / ANE / 磁盘 / 网络 / 电池 / 风扇 8 小卡 | CPU / 内存 / GPU 3 大卡 + 功耗 / 温度 / 风扇 / 逐盘卡 / 网络 / 电池 / 进程；无 ANE 卡；卡片可隐藏、拖拽排序、三档大小 |
-| §6 布局图 | 顶栏 `[Live ●]` 徽章 | 徽章已移除，只留 Live 按钮和预设按钮组 |
-| §6 历史查看 | 常驻逐核热力图；Cmd+drag 加区域注释；内存压力 / thermalState / 电池三条 timeline | 热力图只在 CPU 展开视图；注释是 Cmd/Ctrl+click 加点，shift+拖拽为平移；timeline 只有内存压力和电池两条 |
-| §6 About 布局 | 三卡 | 五卡：本机配置 / 告警与通知 / 服务与访问 / 采集器诊断 / 自定义序列卡 |
-| §7 Rust crate | `sysinfo` 兜底、bindgen 生成绑定 | 未使用 sysinfo 和 bindgen；FFI 全部手写（`server/src/ffi/`）。实际依赖见 `server/Cargo.toml` |
-| M5 | 阈值告警：温度 / 功耗 / 内存压力 | 七项：另有 SSD 温度、SSD 健康、电池健康、CPU 节流；另有 webhook / Bark / ntfy 渠道与静默 |
-| M6 | agent 为 `vitalsd --serve` headless 上报 | agent 是独立模式 `vitalsd --agent <url>` |
+> 版本 v0.5 · 2026-12-29 · **本文描述当前代码的实际设计**（按代码核对重写；v0.4 及以前的"设计意图 vs 实现差异"对照表已删除——差异已不存在）。
+> 命名：App `Vitals.app` · 服务二进制 `vitalsd` · root 助手 `vitals-helper` · mDNS `_vitals._tcp`（target 固定 `vitals.local`）· LaunchAgent `dev.vitals.server.plist` · root LaunchDaemon `com.vitals.helper`
+> 配套：实际行为速查见 `README.md`，决策与实测记录见 `IMPLEMENTATION_PUZZLE.md` / `IMPLEMENTATION_LOG.md`。
 
 ---
 
 ## 1. 背景与目标
 
-参考截图的两个界面：
-
-- **Monitor 页**：深色卡片网格。每张卡片 = 图标 + 标题 + 大数字（带灰色单位）+ 副行（min/max/avg 或说明文字）+ 单序列 sparkline 面积图。顶部两张大卡（Speed / Model），下方 4×2 小卡（GPU load、VRAM、GPU temp、Power、PCIe、CPU、Disk read、System RAM）。
-- **About 页**：左右两栏卡片。左栏是引擎/模型详情，右栏是 "This PC"（GPU/CPU/RAM 静态信息）和 "Connect your tools"（`http://10.0.0.72:8080/v1` 这类**可一键复制的局域网地址**）。
-
-我们要做的东西把两者合起来：一台 Mac 的硬件监控面板，**既是本地原生 App，又能一键把同一个面板暴露到局域网**，About 页里给出可复制的 LAN 地址——正是 Strata "Connect your tools" 的硬件版。
+参考 Strata / LM Studio 的 Monitor 页（大数字卡片 + sparkline 网格）与 About 页（设备信息 + 可一键复制的局域网地址），做一台 Mac 的硬件监控面板：**既是本地原生 App，又能一键把同一个面板暴露到局域网**。
 
 ### 需求
 
-| # | 需求 | 说明 |
-|---|------|------|
-| R1 | 本地 Mac App | 菜单栏托盘 + 可打开的窗口，原生体验，低占用 |
-| R2 | App 内启动网络服务 | 一个开关把 dashboard 暴露到 LAN；About 页显示并复制地址（含 token） |
-| R3 | Apple Silicon 深度指标 | P/E 集群 CPU、GPU 利用率与功耗、统一内存、内存压力、温度、package 功耗、ANE、电池、风扇——**无需 sudo** |
-| R4 | 低占用 | 监控自身 CPU < 2%、内存 < 100MB（含 App shell） |
-| R5 | 本地优先 | 无云依赖，数据不出本机（LAN 暴露是用户主动行为） |
-| R6 | 历史与告警 | 分级保留历史（1s×24h / 1min×90d / 5min×1y）+ 全局时间栏 + 卡片展开图（zoom/共享 tooltip/阈值线）+ 逐核热力图 + 注释 + 告警原生通知 |
-| R7 | 多 Mac 聚合 | vitalsd headless agent 上报 hub，单页多 Mac 总览（借鉴 Beszel hub 模式，自托管单二进制） |
+| # | 需求 | 说明 | 现状 |
+|---|------|------|------|
+| R1 | 本地 Mac App | 菜单栏托盘 + 可打开的窗口，原生体验，低占用 | ✅ Tauri 2 shell |
+| R2 | App 内启动网络服务 | dashboard 暴露到 LAN；About 页显示并复制地址（含 token） | ✅ About "允许局域网访问"开关（第二十九轮恢复）；手机 / 平板布局见 §6 |
+| R3 | Apple Silicon 深度指标 | P/E（或 S/P）集群、GPU 利用率与功耗、统一内存、压力、温度、package/板级功耗、ANE 功率、电池、风扇 | ⚠️ macOS 27 现实：功耗/GPU 利用率/频率需特权助手或免密 sudo；ANE 利用率无路径；内存带宽无路径 |
+| R4 | 低占用 | 监控自身 CPU < 2%、内存 < 100MB（含 App shell） | 自监控进 About 诊断卡（P9），未设硬门槛 |
+| R5 | 本地优先 | 无云依赖，数据不出本机（LAN 暴露是用户主动行为） | ✅ 纯本地 HTTP |
+| R6 | 历史 | 分级保留 + 全局时间栏 + 卡片展开图（zoom/共享 crosshair/阈值注释）+ 逐核热力图 + 注释 | ✅ 告警部分缩水：阈值状态机/原生通知/推送渠道已删（见 §5.4） |
 
-### v1 非目标
+### 非目标
 
-- Intel Mac：v1 完全不支持（任何指标都不跑 Intel 路径），二期补齐
+- Intel Mac（SMC 80B ABI 不覆盖；powermetrics 仍工作）
 - Windows / Linux
+- 只读立场（用户决定 2026-12-28）：不做 terminate / eject / Wi-Fi 开关 / 阻止睡眠等系统动作；dashboard 自身的配置写操作（LAN/端口/注释/卡片布局）保留。
 
 ---
 
-## 2. 市面方案调研
+## 2. 市面方案调研（结论保留）
 
-| 方案 | 形态 | Apple Silicon 指标深度 | 网络暴露 | 许可 | 评价 |
-|------|------|------------------------|----------|------|------|
-| **Stats** (exelban/stats, 44k★) | 菜单栏 App | ★★★ SMC 温度/风扇/电压 + IOReport 功耗，无 sudo；Apple Silicon 专用 SMC key 表 | 仅自家云（api.mac-stats.com）远程模块，**无自托管 web UI** | MIT | 采集层事实标准；但远程是云托管，UI 是菜单栏 dropdown，不是 Strata 式面板 |
-| **iStat Menus**（付费） | 菜单栏 App | ★★★ 温度/功耗/风扇全有，Intel+AS | 无 | 商业 | 菜单栏之王，无 web、不可 LAN |
-| **macmon** (vladkens/macmon, 2.3k★) | Rust TUI + **JSON/Prometheus metrics server** | ★★★ IOReport 全通道（CPU/GPU/ANE 功耗、集群 residency），无 sudo | 有 Prometheus/JSON server，但无 UI、无 App shell | MIT | **采集库的最佳参考**：证明了"无 sudo 拿全 AS 指标"完全可行，且做成了可复用 Rust library |
-| **Glances** | Python TUI + web + REST API | ★☆ macOS 可跑，但传感器几乎不可用（AS 温度拿不到） | ★★★ `glances -w` :61208，web UI + REST + 密码保护 | LGPL | 部署最轻（pip），但 UI 是老式服务器风，离 Strata 最远；AS 指标是硬伤 |
-| **Netdata** | Agent + 自托管 web | ★★ macOS 支持，硬件传感器标注 "Some" | ★★★ 1s 延迟流式 dashboard | GPLv3 agent / UI 闭源 | 全能 observability，<5% 一核；但对"一台 Mac"来说太重，UI 风格自成一套 |
-| **Beszel** (henrygd/beszel, 28k★) | hub + agent（Docker 为主） | ★☆ agent 以 Linux 为中心，macOS 支持未确认 | ★★★ hub web UI，历史图+告警 | MIT | 架构（轻量 agent + hub）值得借鉴；AS 指标和原生 App 都没有 |
-| **Grafana + node_exporter / prometheus-smc-exporter** | DIY 组合 | ★★☆ smc exporter 拿温度，功耗要自己接 IOReport | ★★★ | AGPL/各组件 | 最强但最重：三件套部署，不是"App" |
-| **TG Pro / Macs Fan Control** | 菜单栏控制工具 | ★★★ 温度/风扇**控制** | 无 | 商业 | 控制工具不是 dashboard |
+| 方案 | 借鉴点 |
+|------|--------|
+| Stats (exelban/stats) | 采集层事实标准；其 84 字节 `SMCKeyData_t` 在 macOS 27 上错位（0xE00002C2），真实 ABI 是 80 字节 Message |
+| macmon | 证明 powermetrics/IOReport 路线可做成可复用 Rust 库 |
+| iStat Menus 7 | **特权助手架构的直接来源**：root LaunchDaemon 读 SMC + 跑 powermetrics，无权限菜单栏 App 连它（本机验证 `com.bjango.istatmenus.daemon`） |
+| Grafana | 时间选择器全面板同步、zoom 回写、legend min/max/mean、annotations、table 面板 |
+| Netdata / node_exporter | 分级保留、errors/drops、page-in/out、load average |
 
-### 调研结论（gap）
-
-1. **采集层已被验证**：Stats 和 macmon 证明无 sudo 即可拿到 Apple Silicon 全套指标（IOReport 功耗/集群 residency + AppleSMC 温度 + thermal state 兜底）。我们直接复用这条技术路线，不必自己趟坑。
-2. **没有现成组合同时满足**：原生 App 体验 + Strata 式卡片 UI + 一键 LAN 暴露 + AS 深度指标。Stats 的远程是云、Glances/Netdata/Beszel 是服务器风 web、macmon 只有 TUI。
-3. **因此自建，但站在采集层的巨人肩上**：Rust 采集核心（IOReport/SMC FFI）+ 自写 Strata 风格前端 + 同一个二进制兼任 App 与 LAN 服务。
+调研时的核心假设"无 sudo 拿全 Apple Silicon 指标"（IOReport 值 API + 用户态 AppleSMC）在 macOS 27 上**部分破产**：IOReport 值 API 消失，AppleSMC 用户态可读但 ABI 与 Stats 不同，powermetrics 需 root。最终形态 = 用户态 SMC（风扇/板级功率/GPU 温度键）+ HID 温度 + mach 计数 + powermetrics（经特权助手或免密 sudo）。
 
 ---
 
 ## 3. 总体架构
 
-**一个 Rust 二进制，两个壳，一套前端。**
+**一个 Rust 二进制，两个壳，一套前端。** workspace 两个 crate：`server`（lib + bin `vitalsd` + bin `vitals-helper`）、`app`（Tauri shell，依赖 server lib）。前端 `web/` 构建产物经 rust-embed 嵌进 vitalsd。
 
 ```
-┌─────────────────────────  vitals-core (Rust)  ───────────────────────┐
-│                                                                      │
-│  collectors (1Hz tick, tokio)                                        │
-│  ├─ cpu    host_statistics64 + IOReport (P/E residency, power)       │
-│  ├─ gpu    IOReport GPU channels / MTLDevice                         │
-│  ├─ mem    vm_statistics64 + memory-pressure source + swap           │
-│  ├─ disk   IOBlockStorageDriver stats delta                          │
-│  ├─ net    getifaddrs / if_data delta (per iface)                    │
-│  ├─ smc    AppleSMC IOKit: temps, fans   (+ thermalState fallback)   │
-│  ├─ ane    IOReport ANE channel                                      │
-│  └─ batt   IOPSCopyPowerSourcesInfo                                  │
-│        │                                                             │
-│        ▼                                                             │
-│  ring buffer 5min @1Hz  ──►  snapshot JSON                           │
-│        │                                                             │
-│        ▼                                                             │
-│  axum server                                                         │
-│  ├─ GET  /api/v1/snapshot      全量（device + 当前值 + 5min 历史）    │
-│  ├─ GET  /api/v1/device        About 页静态信息                      │
-│  ├─ GET  /api/v1/history       范围查询（series/from/to/step auto）   │
-│  ├─ GET/POST /api/v1/annotations  注释读写（告警/事件/手动标记）      │
-│  ├─ WS   /api/v1/stream        1Hz 推送帧                            │
-│  └─ GET  /                     SPA（构建产物内嵌）                    │
-└──────────┬──────────────────────────────────┬────────────────────────┘
-           │ 进程内嵌                          │ 同一二进制 headless
-           ▼                                  ▼
-    Tauri 2 App shell                  `vitalsd --serve`
-    ├─ 窗口 + 菜单栏托盘                ├─ bind 0.0.0.0:8787
-    ├─ "暴露到 LAN" 开关                ├─ token 鉴权
-    ├─ 开机自启 (LaunchAgent)           └─ mDNS 广播 _vitals._tcp       
-    └─ WKWebView 加载同一 SPA
-           │                                  │
-           ▼                                  ▼
-    React + Vite 前端（单 codebase：App 内与 LAN 浏览器加载同一 bundle）
+┌─────────────────────────  vitalsd (Rust, ~7.2k 行)  ──────────────────────┐
+│  CollectorSet::sample(dt)  1Hz tick，任一采集器失败只影响对应卡片          │
+│  ├─ cpu    host_statistics64 + host_processor_info 差分；perflevel 拓扑    │
+│  ├─ mem    vm_statistics64 + memory-pressure dispatch source + swapusage   │
+│  ├─ disk   IOBlockStorageDriver 差分（按 BSD 名）+ diskutil 元数据         │
+│  ├─ net    getifaddrs/if_data 差分 + lsof TCP 数                           │
+│  ├─ temp   HID AppleVendor 温度传感器（0xff00/0x05）                       │
+│  ├─ smc    AppleSMC 80B Message：FNum/F{i}Ac、PSTR、Tg*（用户态直读）      │
+│  ├─ batt   IOPSCopyPowerSourcesInfo + system_profiler 健康（300s 异步）    │
+│  ├─ ssd    smartctl -j（60s 慢 tick，可选依赖）                            │
+│  ├─ proc   proc_listpids + proc_pid_rusage top12（2s 节流）                │
+│  ├─ wifi   CoreWLAN（5s 慢 tick）                                          │
+│  ├─ power  powermetrics：助手 socket 优先 → sudo -n 子进程兜底             │
+│  ├─ thermal NSProcessInfo.thermalState（objc msgSend）                     │
+│  ├─ device sysctl/IORegistry/statfs/CGDisplay/fdesetup/tmutil/SPUSB        │
+│  └─ selfmon proc_pid_rusage 自身 CPU/RSS                                   │
+│        │                                                                  │
+│        ▼                                                                  │
+│  ring buffer 300 帧(5min@1Hz) ─► snapshot.history / sparkline             │
+│  SQLite 三档宽表 1s×24h → 1m×90d → 5m×1y，按保留时长裁剪（默认 7d）        │
+│        │                                                                  │
+│        ▼                                                                  │
+│  axum server ─ REST + WS 1Hz + 内嵌 SPA + /metrics                        │
+└──────────┬─────────────────────────────────┬──────────────────────────────┘
+           │ 进程内嵌（同一 run_serve）        │ 同一二进制 headless
+           ▼                                 ▼
+    Vitals.app (Tauri 2)                vitalsd --serve
+    ├─ 窗口（初始隐藏）+ 托盘            ├─ --lan 绑 0.0.0.0 + mDNS
+    ├─ 托盘文字读数（默认关）            ├─ --install-service LaunchAgent
+    └─ 内嵌 server 崩溃 2s 自愈         └─ --compact 历史压缩
+           │                                 │
+           ▼                                 ▼
+    React 19 + Vite + TS + zustand + uPlot（同一 bundle，WKWebView 与浏览器共用）
 ```
 
 ### 关键决策
 
-- **单二进制双壳**：Tauri shell 只做窗口/托盘/LaunchAgent 管理，server 就是进程内同一个 axum 实例。headless 模式（SSH 装到别的 Mac、或不要 App 只要服务）是同一二进制的 `--serve` 参数。避免 "App 一套指标、服务另一套指标" 的分裂。
-- **前端单 bundle**：App 内 WKWebView 和 LAN 浏览器访问的是同一份静态资源（axum 内嵌），零重复维护。
-- **推拉结合**：WS/SSE 1Hz 推快照帧驱动 sparkline；REST snapshot 用于首屏和轮询客户端（Prometheus 抓取方也可二期加 `/metrics`）。
-- **内存 ring buffer + SQLite 分级保留**：5min @1Hz 全指标常驻内存驱动 sparkline；同时落 SQLite（rusqlite），分级保留 **raw 1s × 24h → 1min × 90d → 5min × 1y**，后台 compaction 任务定期降采样，支撑范围查询与多机 hub 查询。
+- **单二进制双壳**：Tauri shell 只做窗口/托盘；server 就是进程内同一个 axum 实例（`vitalsd::run_serve`）。headless 是同一二进制的 `--serve`。避免"App 一套指标、服务另一套指标"。
+- **前端单 bundle**：rust-embed 嵌 `web/dist`；index.html no-store、带哈希资产 immutable（WKWebView 持久缓存曾喂旧前端造成"只有 CPU 在刷新"，补28c 又加 `?v=BUILD_ID` 缓存粉碎导航）。
+- **推拉结合**：WS 1Hz 推 Frame 驱动 sparkline 与大数字；REST snapshot 1s 轮询兜底（首屏/WS 死/历史模式末点）。前端 watchdog：WS 断 >15s 且 snapshot API 活 → 自动 reload（限 3 次/10min）。
+- **内存 ring + SQLite 分级**：ring 300 帧常驻内存；SQLite 宽表（~47 列 + per_core/temps/disks JSON blob），WAL，compaction 每小时。
+- **手写 FFI，不用 bindgen/sysinfo**：`server/src/ffi/`（mach/iokit/cf/dispatch）+ 各采集器内裸 extern；objc 互操作直接 `objc_msgSend`（thermal/wifi/device）。
+- **降级是设计的一部分**：每个指标独立采集器，失败 → 卡片 "—" + 诊断卡可见原因（`CollectorDiag`）。
 
 ---
 
-## 4. 采集层（Apple Silicon 独占 · v1）
+## 4. 采集层（Apple Silicon · macOS 27 实测）
 
 | 指标 | API / 来源 | sudo | 备注 |
 |------|-----------|------|------|
-| CPU 总利用率 / 逐核 | `host_processor_info` + `host_statistics64` 差分 | 否 | sysinfo crate 可兜底 |
-| CPU P/E 集群 residency、package 功耗 W | **IOReport**（IOReportShell 私有框架，Energy/Dynamic 通道） | 否 | Stats / macmon 同路线；无 sudo 是核心卖点 |
-| GPU 利用率、GPU 功耗 | IOReport GPU 通道（renderer/business idle residency）；`MTLDevice` 兜底 | 否 | AS 无独立 VRAM，统一内存即显存 |
-| ANE 利用率/功耗 | IOReport ANE 通道 | 否 | Strata 没有，我们多给一张卡 |
-| 统一内存 used/total、压力、swap | `vm_statistics64` + memory-pressure dispatch source + `sysctl hw.memsize` + `vm.swapusage` | 否 | 压力等级（normal/warn/critical）直接做状态色 |
-| 磁盘读写 MB/s | IOKit `IOBlockStorageDriver` statistics 差分 | 否 | 按物理盘聚合；SMART 健康二期（smartctl 可选） |
-| 网络 per-iface 收发 | `getifaddrs` + `if_data` 差分；default route 选主接口 | 否 | Wi-Fi/Ethernet/Thunderbolt 分卡或分序列 |
-| 温度 °C | **AppleSMC** IOKit 私有接口，key 表按 SoC 代际（M1/M2/M3/M4 的 Tp*/Tg*/Th* 不同） | 否 | Stats 维护着同款 key 表；`NSProcessInfo.thermalState` + `powermetrics` 兜底 |
-| 风扇 RPM | AppleSMC 风扇 key（AS 桌面款可能无风扇 → 卡显示 "—"） | 否 | 降级不报错 |
-| 电池 电量/状态/循环 | `IOPSCopyPowerSourcesInfo` | 否 | 台式机无电池则隐藏卡 |
-| 设备静态信息 | `sysctl hw.model` / `machdep.cpu.brand_string` / `hw.ncpu` / `hw.perflevel*` + IOKit registry | 否 | About 页 "This Mac" 卡片 |
-| 兜底采样器 | `powermetrics --samplers cpu_power,gpu_power,thermal` 子进程 | **是** | 仅当 IOReport 通道缺失时提示用户开启，非常态 |
+| CPU 总利用率 / 逐核 | `host_statistics64` + `host_processor_info` 差分 | 否 | 首帧逐核 = 0（差分需第二轮） |
+| 核心类型拓扑 | sysctl `hw.nperflevels` / `hw.perflevelN.name` / `.logicalcpu` | 否 | 名字和数量按 sysctl，不写死 P/E：P+E、S+P、三级都按系统报告。CPU 序号 → 级别读设备树 `IODeviceTree:/cpus/cpuN` 的 `logical-cpu-id` + `cluster-type`，再把簇类型字母配到 perflevel（已知字母按 P > M > E 排名并用核数校验，没见过的字母按核数配）；配不上才回落"最低性能级在前"（`LOWEST_FIRST`）。注意簇类型字母不是标签：M5 Max 上 `P` 簇 = Super 核、`M` 簇 = Performance 核 |
+| P/E residency | 逐核利用率按类型求均值（近似推导） | 否 | p_res = perflevel0 级，e_res = perflevel1 级 |
+| 负载平均 | `getloadavg` | 否 | |
+| 温度 | HID AppleVendor（event type 15，值 °C） | 否 | 关键词分组：tdie/pACC/eACC/sacc/cpu→cpu；含 gpu→gpu；battery/gauge→battery；nand→nand；tdev 仅无明确 GPU 传感器时归 gpu |
+| 热状态 | `NSProcessInfo.thermalState` | 否 | 取不到 → nominal（保守） |
+| 内存 used/分解/换页 | `vm_statistics64` | 否 | used = internal+wired+compressor（活动监视器近似口径）；app/cache/purgeable = internal/external/purgeable；pagein/out 差分 |
+| 内存压力 | dispatch memory-pressure source | 否 | 无事件时启发式：压缩占比 >8% 或 swap >4GB → warn |
+| swap | `vm.swapusage` | 否 | |
+| 内存带宽 | — | — | macOS 27 powermetrics 无 bandwidth sampler，IOReport 值 API 死 → 字段恒 None（P14） |
+| 磁盘读写（逐盘） | `IOBlockStorageDriver` statistics 差分 | 否 | 按 **BSD 名**记账（枚举序号随插拔变，曾串盘）；5s 重新枚举 |
+| 磁盘元数据 | `diskutil list/info` + IOMedia Size | 否 | 60s 后台线程（几十个子进程，不能进 1Hz tick）；APFS 容器可用空间只计一次 |
+| 网络 per-iface + errors/drops | `getifaddrs` + if_data 差分 | 否 | macOS if_data 32 位计数器，wrapping_sub 差分 |
+| TCP 连接数 | `lsof -nP -iTCP -sTCP:ESTABLISHED` | 否 | netstat 非 tty 下 TCP 表为空（P15）；lsof 只数当前用户进程 |
+| Wi-Fi 链路 | CoreWLAN `CWWiFiClient`（objc msgSend） | 否 | 选择器是 `sharedWiFiClient`；SSID 需定位权限（P19），RSSI/信道/速率不受限 |
+| 电池 电量/状态/速率/剩余 | `IOPSCopyPowerSourcesInfo` | 否 | 无电池 → None → 前端藏卡；循环计数键本机缺失 |
+| 电池健康 | `system_profiler SPPowerDataType` | 否 | IORegistry 容量键移位进 BatteryData blob（P16）；300s 异步刷新缓存，不阻塞 tick |
+| SSD 温度/健康/TBW | `smartctl -j -x diskN` | 否 | 后台单线程扫描，完成 60s 后再扫，1Hz 主循环读取缓存。`diskutil list`、`smartctl`、`system_profiler` 单次超时分别为 10s、5s、15s，SMART 超时跳过该盘的剩余桥接探测；退出码 4（prefail 语义）忽略只认 JSON（P17）；按候选路径找二进制不靠 PATH，且**每轮 scan 重查**（启动后装 smartmontools 无需重启）；裸探测识别不出设备类型 → `-d sat/usbjmicron/sntasmedia/usbcypress/usbprolific` 桥接链兜底（外置 USB 盘）；无 smartctl → system_profiler SPNVMeDataType 静态档（只含内置盘） |
+| 进程 Top 表 | `proc_listpids` + `proc_pid_rusage(v6)` | 否 | 2s 节流 + top 12；rusage_info_v6 结构体大小必须按内核 464B 对齐（曾写穿栈） |
+| CPU/GPU/ANE 功耗、簇频率、GPU 利用率、节流 | powermetrics | **是** | 特权助手（cpu_power,gpu_power,ane_power）或免密 sudo（cpu_power,gpu_power，**无 ANE**）；见 §4.1 |
+| 板级整机功率 | SMC `PSTR` → `PDTR` → `PD0R`（取第一个 > 0.05 W 的） | 否 | 用户态直读；助手广播作后备；都没有 → 前端回落 SoC 合计。M5 Ultra Studio 的前两个键恒 0，所以有第三个 |
+| 风扇转速 | SMC `FNum` + `F{i}Ac` | 否 | 用户态直读（80B ABI）；助手广播后备；见风扇降级链。无风扇机型没有 `FNum` 键（结果码 0x84），与读失败区分 |
+| GPU 温度 | HID gpu 传感器 > SMC `Tg*` > HID tdev | 否 | 三级优先级；`Tg*` 按前缀枚举（各代键名不同）；诊断写明实际来源 |
+| ANE 利用率 | — | — | 无路径，恒 None |
+| 设备静态信息 | sysctl + IORegistry + statfs + CGDisplay + `fdesetup` + `tmutil` + SPUSB | 否 | tmutil 需 Full Disk Access（P18），失败 → None |
+| 自身 CPU/RSS | `proc_pid_rusage` | 否 | About 诊断卡（P9） |
 
-**私有 API 稳定性**：IOReport / AppleSMC 是 "私有但多年未变" 的 API，Stats 四年、macmon 持续在用，风险可控。缓解措施：每个指标独立采集器，任一失败只让对应卡片显示 "—"，绝不拖垮整个 snapshot；SoC key 表做成数据文件（toml）而非硬编码，新 SoC 只加表不改代码。
+### 4.1 特权助手：root LaunchDaemon + unix socket
 
-### 特权助手：root LaunchDaemon + unix socket（补22，2026-12-29）
+macOS 27 实测：IOReport 值 API 已死；PMGR user client 需 root；powermetrics 普通用户跑不了。iStat Menus 7 的 root daemon 架构被验证有效，Vitals 采用同款：
 
-macOS 27 实测：IOReport 值 API 已死、Generation-4 AppleSMCClient 对用户进程 `IOServiceOpen` 直接拒绝（0xE00002C2）——深度指标（功耗/频率/GPU 利用率/ANE/风扇 rpm）在用户态拿不到。iStat Menus 7 的做法（本机已验证）：**root LaunchDaemon**（`com.bjango.istatmenus.daemon`）在 root 上下文读 SMC + 跑 powermetrics，无权限菜单栏 App 连它。Vitals 采用同款架构。
+- **`vitals-helper`**（同包第二个 bin，随 App bundle Resources 分发）：
+  - spawn `powermetrics --samplers cpu_power,gpu_power,ane_power -i 1000 -n 999999999`，stdout 逐行广播 `{"pm":"…"}`（进程死了 5s 重启）；
+  - 每 1s 读 SMC 板级功率广播 `{"type":"pwr","board_w":w}`；每 1s 读风扇（先 `FNum`：键不存在或 0 → 广播 `{"fans":[]}` = fanless；>0 → `F0Ac..F(min(FNum,8)-1)`，与主进程同一份 `read_fans`）广播 `{"type":"fans","fans":[…]}`；
+  - SMC 连接**每线程长期持有一条**（每 tick 重开会在十几分钟内泄漏内核 SMC client 饱和后全 hang，补27c）；
+  - socket `/var/run/vitals-helper.sock`（0666），多客户端广播，newline-delimited JSON；**阻塞写**（nonblocking 下客户端内核缓冲一满 WouldBlock → 客户端被静默踢掉 = 功耗冻住盲窗的根因，补26）；
+  - 攻击面：只 spawn powermetrics、只读 SMC key、只绑固定 socket，不开 shell。
+- **安装**（About 一键）：osascript `with administrator privileges` 弹一次密码 → 二进制拷 `/Library/PrivilegedHelperTools/vitals-helper`（root:wheel 755）+ 写 `/Library/LaunchDaemons/com.vitals.helper.plist`（RunAtLoad+KeepAlive，plist 走 base64 过 osascript）+ `launchctl bootstrap` + kickstart。升级 Vitals 后需"重新安装"换新二进制。
+- **App 侧消费**（`collectors/power.rs` PowerManager）：socket 存在 → 连接并读；**连接存活 ≥10s 才算成功**（短命/EOF 立刻判失败落子进程兜底；读 watchdog 10s 静默判死）；失败 → `sudo -n powermetrics` 子进程；每 60s 或 poke（装好 sudoers/助手）重试。断连时清掉助手给的风扇/board_w，不抱旧值当实时。
+- **powermetrics 行解析**（`parse_line`，有单测）：大小写不敏感（实测 macOS 27 输出 "CPU Power: 3233 mW" 大写 P）；功率单位按行内 mW/W/uW 认；簇频率按簇名首字母归类（P0/P1 取大、**每采样块重置**，跨块取 max 会让频率只升不降）；"GPU HW active residency" → GPU 利用率；"CPU Speed Limit" → throttled（块头重置）。
 
-**补23 突破（SMC 真实风扇 rpm 已通）**：root 上下文 `IOServiceOpen(AppleSMC, mach_task_self(), 0)` 其实**成功**——之前 0xE00002C2 不是 open 被拒，而是 Stats 的 84 字节 `SMCKeyData_t` 布局与 macOS 27 真实客户端 ABI 不符。真实布局是 **80 字节 Message**（`key@0, version[6]@4, limits[4]@12, info{size@28,type@32,attrs@36}, result@40, status@41, command@42, index@44, bytes[32]@48`；Stats 多一个 `padding:UInt16` 导致 command/result/bytes 全错位）。读法：selector 2（SMC_METHOD），**两遍**——pass0 `command=9 GET_KEY_INFO` 取 `info.size/type` 回填请求，pass1 `command=5 READ_BYTES` 取 `bytes`；校验 `kr==0 && len==80 && result==0`。解码 `flt `(4B float LE)/`ui8 `/`fpe2`(=(256·b0+b1)/4)。原型 `server/proto/fanrpm.c`（用户提供的 ABI，本机实测 M3 Max `FNum=2 F0Ac≈1356 F1Ac≈1480 RPM`）。
+### 4.2 SMC：80 字节 Message ABI
 
-- **`vitals-helper`**（独立 bin，随 App bundle Resources 分发）：root LaunchDaemon（`com.vitals.helper`，RunAtLoad + KeepAlive）。
-  - spawn `powermetrics --samplers cpu_power,gpu_power,ane_power -i 1000` 流式读 stdout，逐行广播 `{"pm":"…"}`；
-  - 每 1s 读 SMC 板级功率 `PSTR`，广播 `{"type":"pwr","board_w":w}`（补27）；
-  - 每 1s（补27d，原为 5s）读 SMC 风扇：open `AppleSMC` + 80 字节 Message 两遍读（GET_KEY_INFO→READ_BYTES，selector 2）取 `FNum`/`F0Ac..FnAc`；通 → 广播 `{"type":"fans","fans":[{name,rpm,inferred:false}]}`（补23 已实测通，真实 rpm）；
-  - socket `/var/run/vitals-helper.sock`（0666，多客户端广播，newline-delimited JSON）。
-- **App 侧**：power 采集器优先连 socket（`{"pm"}` 喂现有 parse_line；`{"fans"}` 覆盖温度推断为真实 rpm）；socket 不在 → 回落 `sudo -n powermetrics` 子进程（现状）。
-- **安装**：About「采集器诊断」一键安装 → osascript 管理员弹窗一次：二进制拷 `/Library/PrivilegedHelperTools/vitals-helper` + 写 `/Library/LaunchDaemons/com.vitals.helper.plist` + `launchctl bootstrap`。装完零弹窗、零 sudoers 依赖。
-- **攻击面**：daemon 只 spawn powermetrics、只读 SMC key、只绑固定 socket；不开 shell、不任意 exec。
-- **不变的事实**：内存带宽 macOS 27 无 sampler、IOReport 值 API 死路——helper 也拿不到，诚实降级不变（P14）。
+macOS 27 真实客户端 ABI（Stats 的 84 字节 `SMCKeyData_t` 多一个 padding 导致 command/result/bytes 全错位 → 0xE00002C2）：
+
+```
+key@0(LE u32)、version[6]@4、limits[4]@12、info{size@28,type@32,attr@36}、
+result@40、status@41、command@42、index@44、bytes[32]@48
+```
+
+selector 恒 2。读一个 key 两遍：`command=9 GET_KEY_INFO` 取 info.size/type 回填 → `command=5 READ_BYTES` 取 bytes；校验 `kr==0 && len==80 && result==0`。枚举：`#KEY` 取总数，`command=8 READ_INDEX` 取第 i 个 key 名。解码 `flt `(4B float LE)/`ui8 `/`fpe2`(=(256·b0+b1)/4)。公开佐证：symaira-cockpit #185（M4/macOS 27）、onepluspad-2pro libSMC（P3 补25）。key info 缓存后每次读只需一次 struct call。
+
+### 4.3 风扇降级链
+
+1. 用户态 SMC `FNum`+`F{i}Ac`（真实，`inferred:false`）→ 2. 助手广播（同上，root 冗余）→ 3. SMC 明确没有 `FNum` 键，或 `FNum=0`（Some(空)）= fanless，任何机型藏卡 → 4. 都没有：按 CPU 温度推断两条风扇（40°C 起转，55–75→3800，75–95→5200，>95 封顶 5800；压力 fair/serious/critical +700/+2000/+3500，上限 6000，`inferred:true`）→ 5. SMC 整个读不到时，设备树产品名含 `MacBook Air` / `MacBook Neo` 或命中无风扇机型名单（`FANLESS_MODELS`）当 fanless。0 rpm 是真实读数（idle 停转），不是缺数据。
 
 ---
+
+### 4.4 机型适配（M1 – M6）
+
+只在一台 M5 Max Mac Studio（Mac17,14，macOS 27.2）上实机验证过；其余机型照公开的实机数据适配并写成测试用例。原则是读系统报告的，不按机型查表。
+
+| 芯片 | 核心（sysctl 名） | CPU 序号排列 | 依据 | 状态 |
+|---|---|---|---|---|
+| M1 / M2 / M3 / M4（基础款、Pro、Max） | Performance + Efficiency | E 在前、P 在后 | iSMC 实机数据、公开 powermetrics 原文 | 按公开资料适配，未实机验证 |
+| M1 Ultra / M2 Ultra | Performance + Efficiency | 每个 die 各一段 E：M1 Ultra 是 CPU 0–1、10–11 为 E | iSMC 实机数据（M1 Ultra）；M2 / M3 Ultra 的具体序号没找到公开资料 | 同上；设备树读得到就按设备树 |
+| M5（基础款） | Super + Efficiency（macOS 26.3.1 之前叫 Performance） | E 在前 | 公开 sysctl / powermetrics 原文 | 按公开资料适配，未实机验证 |
+| M5 Pro / M5 Max | Super + Performance，**没有 E 核** | Performance 在前、Super 在后 | **本机实测（Mac17,14，M5 Max，macOS 27.2）**；M5 Pro 有公开 powermetrics 原文 | ✅ M5 Max 已验证 |
+| M5 Ultra | Super ×12 + Performance ×24 | 未知 | 只有 Apple 新闻稿；SMC `PSTR`/`PDTR` 恒 0 有公开 dump | 未验证；板级功率走 `PD0R` |
+| M6 | **三级**：Super ×2 + Performance ×4 + Efficiency ×6 | E 0–5、S 6–7、P 8–11（不按性能排） | Stats issue 里贴的 ioreg、iSMC 实机数据；powermetrics 文本没有公开样本 | 按公开资料适配，未实机验证 |
+
+各层怎么做到不依赖机型：
+
+- **核心拓扑**（`cpu.rs`）：`core_types_from_dt` 把设备树每个 CPU 的 `cluster-type` 配到 sysctl 的 perflevel，按 `logical-cpu-id` 切成连续段。同一级可以有多段（Ultra），段的顺序可以不按性能（M6）。`CoreType` 列表就是这些段；`level_util` 按级别跨段求均值。
+- **簇频率**（`power.rs`）：解析簇头时记下当前簇，后面的 `CPU n frequency` 行归它，得到 CPU 序号 → 簇。`level_freq` 取某一级所含 CPU 所在各簇的最大频率。没有 `CPU n` 行时才回落到簇名首字母 = 标签。
+- **三级核心**：`CpuMetrics.l2_residency` / `freq_l2_mhz`，历史列 `cpu_l2_res` / `cpu_freq_l2`（启动时缺列自动补），两级机型上为空。
+- **前端**（`cores.ts`）：一种核心一个分组，分组记的是 CPU 序号列表（`indices`）而不是起止位置；逐核标签在类型内跨段连续编号。
+- **排查工具**：`vitalsd --probe` 打印以上每一步的输入和结论。
+
+已知缺口见 README "机型适配"。
 
 ## 5. 服务与网络暴露
 
-- **端口/绑定**：默认 `8787`（可配）。App 模式默认 bind `127.0.0.1`；用户打开 "暴露到 LAN" 开关后改 bind `0.0.0.0` 并重启 listener。
-- **鉴权**：首次启动生成 token，存 Keychain；LAN 访问需 `?token=` 或 `Authorization: Bearer`（WS 同）。可在设置里关闭（纯信任局域网场景）。
-- **mDNS/Bonjour**：开启 LAN 暴露时广播 `_vitals._tcp`（mdns-sd crate），About 页显示发现名；局域网内其他设备/工具可自动发现。
-- **HTTPS**：v1 纯 HTTP（与 Strata 暴露 OpenAI base URL 同姿势）；二期可内嵌自签证书。
-- **开机自启**：App 内开关写 `~/Library/LaunchAgents/dev.vitals.server.plist`（KeepAlive）；headless 模式复用同一 plist 机制，`vitalsd --install-service` 一条命令搞定。
+### 5.1 端口 / 绑定 / LAN
 
-### API 草图
+- 默认 8787，config 可改。
+- 默认绑 127.0.0.1；`--lan`（仅本次进程，`AppState.lan_override`）或 `POST /config {"lan_enabled":true}`（持久化）→ 绑 0.0.0.0 + 注册 mDNS。listener 生命周期任务每秒检查 (lan, port) 变化重绑；bind 失败睡 1s 重试。
+- **LAN 开关在 About 页**（"服务与访问"卡，`POST /config {"lan_enabled"}`）。补28 用户要删的是托盘菜单里的两项，About 里的被一并误删，第二十九轮恢复；托盘菜单仍只有 打开 / 退出。自启没有界面开关（Tauri command `toggle_lan`/`install_autostart` 还在，前端不调）。
+- **关闭必须真的关**：重绑只停掉 accept，已建立的连接各有自己的任务，会继续活着。所以 `require_auth` 对非 loopback 请求先问 `AppState::remote_allowed()`（`lan_effective() || --bind`），否 → 403；`handle_ws` 对远程流逐帧再问一次，否 → 关闭。
+- **开关的三种状态**：关；开（持久化）；开但 `lan_persisted=false`（本次进程带 `--lan`）→ 开关置灰并说明。页面不是从 loopback 打开时，关闭前 `confirm`（关掉等于把自己踢下线）。
+- mDNS：`_vitals._tcp`，instance "vitals"，target **固定 `vitals.local.`**（机器 hostname 千奇百怪，About 对外承诺的就是这个名）；跟踪 (lan, port) 变化重注册。
+
+### 5.2 鉴权
+
+- 首次启动生成 12 字节 hex token，**明文存 config.json（0600），不进 Keychain**（v0.4 设计的 Keychain 镜像从未实现）。token 置空 = 关鉴权。
+- 统一中间件 `require_auth`：`/api/v1/*` + `/metrics`，loopback 豁免；远程需 token（`?token=` / `Authorization: Bearer` / `X-Vitals-Token`）。例外：`POST /api/v1/annotations` 中间件放行，handler 自查 body `token`。
+- 前端 token：URL `?token=` 优先 → localStorage；所有请求自动带上。
+- 明文 HTTP，LAN 暴露只适合可信网络。
+
+### 5.3 API
 
 ```jsonc
-// GET /api/v1/snapshot
+// GET /api/v1/snapshot —— 全量 + history{window_s:300, step_s:1, series}
+//   series = DEFAULT_SERIES（ring.rs）+ 逐盘 disk.<bsd>.read_mbs/write_mbs
 {
-  "ts": "2026-12-28T01:03:59Z",
-  "device": {
-    "model": "Mac15,7", "chip": "Apple M3 Pro", "cores": {"p": 6, "e": 6},
-    "ram_gb": 36, "os": "macOS 26.2", "uptime_s": 86400
-  },
-  "cpu":  {"util": 0.42, "per_core": [0.31, 0.55, "..."], "p_residency": 0.61,
-           "e_residency": 0.23, "package_w": 8.4, "temp_c": 54.2},
-  "gpu":  {"util": 0.62, "power_w": 4.1, "temp_c": 48.0},
-  "ane":  {"util": 0.0, "power_w": 0.3},
-  "mem":  {"used_gb": 18.2, "total_gb": 36, "pressure": "normal", "swap_gb": 0.0},
-  "disk": {"read_mbs": 1.2, "write_mbs": 0.3},
-  "net":  {"en0": {"rx_mbs": 0.4, "tx_mbs": 0.1}},
-  "battery": {"pct": 0.82, "charging": false, "cycle_count": 143},
-  "fans": [{"name": "Right", "rpm": 1200}],
-  "history": { "window_s": 300, "step_s": 1, "series": { "cpu.util": [0.4, "..."] } }
+  "ts": "...", "ts_ms": 0,
+  "device": { "model": "Mac15,9", "chip": "Apple M3 Max", "cores": {"p":12,"e":4},
+              "core_types": [{"label":"E","name":"Efficiency","count":4,"level":1}, …],
+              "ram_gb": 64, "os": "macOS 27.3.1", "uptime_s": 0,
+              "serial": "...", "computer_name": "...", "os_build": "...",
+              "storage_total_gb": 0, "storage_free_gb": 0,
+              "display_w": 0, "display_h": 0, "refresh_hz": 120,
+              "filevault": "Off", "tm_latest": null, "usb_devices": [] },
+  "cpu":  { "util": 0.42, "per_core": [0.31, …], "p_residency": 0.61, "e_residency": 0.23,
+            "package_w": 8.4, "board_w": 16.2, "temp_c": 54.2, "load": [3.4,3.5,3.3],
+            "freq_p_mhz": 3997, "freq_e_mhz": 2525, "throttled": false,
+            "proc_count": 412, "thread_count": 1800 },
+  "gpu":  { "util": 12.8, "power_w": 1.4, "temp_c": 48.0 },
+  "ane":  { "util": null, "power_w": 0.07 },
+  "mem":  { "used_gb": 18.2, "total_gb": 64, "pressure": "normal", "swap_gb": 0,
+            "compressed_gb": 0, "wired_gb": 0, "app_gb": 0, "cache_gb": 0, "purgeable_gb": 0,
+            "pagein_ps": 0, "pageout_ps": 0, "bw_read_gbs": null, "bw_write_gbs": null },
+  "disk": { "read_mbs": 1.2, "write_mbs": 0.3,
+            "devices": [{"name":"disk0","display_name":"Macintosh HD","read_mbs":0,"write_mbs":0,
+                         "size_gb":1000,"free_gb":500,"external":false}] },
+  "net":  { "en0": {"rx_mbs":0.4,"tx_mbs":0.1,"rx_err_ps":0,"tx_err_ps":0,"rx_drop_ps":0,"tx_drop_ps":0} },
+  "battery": {"pct":0.82,"charging":false,"cycle_count":null,"temperature_c":null,"present":true,
+              "health_pct":91,"rate_w":12.3,"time_min":180},
+  "fans": [{"name":"Fan 0","rpm":1356,"inferred":false}],
+  "temps":[{"name":"PMU tdie1","temp_c":54.2,"group":"cpu"}],
+  "selfmon": {"cpu_pct":1.2,"rss_mb":80},
+  "collectors": [{"name":"cpu","status":"ok","detail":"…"}],
+  "thermal": "nominal",
+  "ssds": [{"bsd":"disk0","model":"APPLE SSD AP1024Z","serial":"…","fw":"…","temp_c":31,
+            "pct_used":2,"available_spare":100,"poh":1147,"tb_read":73.7,"tb_written":57.9,
+            "media_errors":0,"critical_warning":0,"overall":"PASSED","life_pct":98}],
+  "processes": [{"pid":1,"name":"…","cpu_pct":12.3,"mem_mb":500,"disk_read_mbs":0,"disk_write_mbs":0}],
+  "wifi": {"ssid":"","rssi":-43,"tx_rate_mbps":720,"channel":48},
+  "tcp_established": 40,
+  "history": { "window_s": 300, "step_s": 1, "series": { "cpu.util": [0.4, …] } }
 }
+
+// WS /api/v1/stream —— 每帧 = Frame（Snapshot 去 device/collectors/tcp/history）
+
+// GET /api/v1/history?series=cpu.util,cpu.core.0,temp.PMU tdie1,disk.disk0.read_mbs&from&to&step=auto
+//   档位：范围≤24h 且窗口末端在 24h 内 → 1s；否则 90d 内 → 1m；否则 5m。
+//   step=auto → ~600 点/序列，不低于档位粒度。返回 {step_s, series:{name:[[ts,v],…]}}
+
+// GET /api/v1/annotations?from&to   → [{id,ts,text,tags,region_from,region_to,kind}]
+// POST /api/v1/annotations {ts,text,tags,region_from,region_to,token?}  → kind 恒 "manual"
+//   旧库 kind='alert' 行不再返回。
+
+// GET /api/v1/config → {port, lan_enabled(生效值), lan_persisted, token, powermetrics_enabled,
+//                       autostart(信息), lan_url, mdns_name, running, started_ms, build,
+//                       hidden_cards, card_order, card_sizes, custom_series,
+//                       toolbar_time_controls, tray_readout, log_retention_days, cpu_display_mode}
+// POST /api/v1/config 同上子集 patch；autostart 另触发 LaunchAgent install/uninstall
+
+// GET /api/v1/export?series&from&to&format=csv|json&filename
+// GET /api/v1/collectors · GET /api/v1/device
+// POST /api/v1/power/sudo {enable} · POST /api/v1/helper/install · GET /api/v1/helper/status
+// POST /api/v1/client-log（text/plain JSON）
+// GET /metrics（Prometheus 0.0.4 文本）
+// GET /api/v1/smart/{bsd} → 单盘设备报告缓存，未采集到时为 null
 ```
 
-```jsonc
-// WS /api/v1/stream — 每帧
-{ "ts": "...", "cpu": {...}, "gpu": {...}, "mem": {...}, "disk": {...}, "net": {...} }
 
-// GET /api/v1/history?series=cpu.util,cpu.temp_c&from=...&to=...&step=auto
-{ "step_s": 60,
-  "series": { "cpu.util": [[1766880000, 0.42], ["..."]],
-              "cpu.temp_c": [[1766880000, 54.2], ["..."]] } }
-// step=auto：目标每序列 ~600 点（Grafana max-data-points 思路），按范围自动选 1s/1min/5min 档
+### 5.4 注释与事件（告警已删）
 
-// GET /api/v1/annotations?from=&to=  ·  POST /api/v1/annotations {ts, text, tags[], region?: {from,to}}
-```
+v0.4 设计的七项阈值状态机（CPU 温度/内存压力/功耗/SSD 温度/SSD 健康/电池健康/CPU 节流）+ 原生通知 + webhook/Bark/ntfy + 静默窗口，在 round 2 squash（681a6db）中整体删除。现存的事件面：
 
-### About 页的 "Connect" 卡（对应 Strata 截图右下一卡）
+- **手动注释**：展开视图 Cmd+click 加点、Cmd+drag 加区域；`POST /annotations`。
+- **系统注释**：启动时 uptime < 1h → 写一条 `kind=service` 重启注释（仅一次，无持久化启停事件）。
+- **事件页已删**（用户反馈 2026-12-29：注释时间线没用）：顶栏按钮、Events 视图、About 入口全部移除；注释只以图上垂直线 / 区域阴影呈现。
+- 图上垂直线/区域阴影渲染保留（数据源只剩上面两类）。
 
-```
-┌─ 服务与访问 ─────────────────────────────┐
-│ 状态            ● 运行中   [停止]        │
-│ 开机自启        [开关]                   │
-│ 暴露到局域网    [开关]   端口 [8787]     │
-│                                         │
-│ LAN 地址   http://10.0.0.72:8787  [复制] │
-│ Token      9f3a…c1e8              [复制] │
-│ mDNS       vitals.local                 │
-└─────────────────────────────────────────┘
-```
+没有 LAN 开关切换注释（v0.4 设计里有，从未实现对应代码路径）。
+
+### 5.5 存储
+
+- `vitals.db`：`samples_1s/1m/5m` 三张同构宽表（ts 主键，~47 列 + per_core/temps/disks JSON blob）；`annotations`。旧库走幂等 ALTER 迁移。
+- `insert_sample`：按 SMC 编号存储风扇转速（fan_rpm、fan1_rpm 到 fan7_rpm），各档独立求均值。序列 fan.0.rpm 至 fan.7.rpm，fan.rpm 兼容第 0 路，旧库新增列为 NULL；ssd_temp/pct_used = 全盘 max；net rx/tx = 接口和；disk d0/d1 列 = 前两盘（逐盘全量在 disks blob）。
+- `compact(retention_days)`：>24h 的 1s 折进 1m（AVG）；>retention 的 1m 折进 5m；三张表超 retention 全删。每小时一次（tick 循环内 spawn_blocking）+ `--compact` 手动。
 
 ---
 
-## 6. 前端与视觉（Strata 复刻）
+## 6. 前端（Strata 复刻）
 
-### Monitor 页布局
+### Monitor 页
+
+统一 4 列网格；界面默认英语。macOS 的 Language / 语言菜单修改配置 language（en 或 zh），切换时通知 WebView 刷新文案。默认卡序 `cpu / mem / gpu / power / temp / fan / disk(→逐盘展开) / net / battery / proc`，默认大小 cpu/mem/gpu=大（2 列），其余小。电池/风扇条件显示。自定义序列卡追加在末尾。
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│ Vitals   [Live ●]   5m 15m 1h 6h [24h] 7d 30d  自定义    ⚙  │
+│ Vitals.   [5m] 15m 1h 6h 24h 7d 30d 自定义    ⚙   │
 ├──────────────────────────────┬──────────────────────────────┤
-│ ◔ CPU                        │ ▤ 统一内存                    │
-│    42 %                      │    18.2 / 36 GB              │
-│    P 集群 61% · E 集群 23%    │    压力 normal · swap 0      │
-│    package 8.4 W · 54 °C      │                              │
-│    ~~~~~~~~~~~~~~~ sparkline ~│    ~~~~~~~~~~~~~~~ sparkline ~│
+│ ◔ CPU                        │ ▤ 统一内存   18.2 / 64 GB     │
+│  42 %  P 61% E 23%  8.4 W 54 °C │  [App|Wired|压缩|缓存 分解条]  │
+│  load 2.5 · P 3.60 GHz        │  压力 normal · swap 0        │
 ├──────────────┬───────────────┼──────────────┬───────────────┤
-│ GPU   62 %   │ 温度  54 °C    │ 功耗  12.5 W  │ ANE   0 %     │
-│ ~~~~ green ~ │ ~~~~ amber ~~ │ ~~~~ green ~~ │ ~~~~ green ~~ │
+│ GPU   12.8 % │ 功耗  16.2 W   │ 温度  54 °C  │ 风扇  1356 rpm│
 ├──────────────┼───────────────┼──────────────┼───────────────┤
-│ 磁盘  1.2 MB/s│ 网络  ↑0.4 ↓0.1│ 电池  82 %   │ 风扇  1200 rpm│
-│ ~~~~ blue ~~ │ ~~~~ blue ~~  │ ~~~~ green ~~ │ ~~~~ green ~~ │
+│ Macintosh HD │ 网络 ↑0.4 MB/s│ 电池  82 %    │ 进程  412 个  │
+│ 500 GB 可用   │ Wi-Fi -43 dBm │ 充电中 12 W   │ Top: …       │
 └──────────────┴───────────────┴──────────────┴───────────────┘
 ```
 
-### CPU 卡显示模式（补17，2026-12-29 用户指定）
+- **卡片交互**：⋯ 菜单隐藏（CPU 卡另含四显示模式）；整卡拖拽排序（指针事件自实现——WKWebView HTML5 DnD 的 drop 根本不触发；FLIP 换位动画带门控，否则 1Hz 刷新会误判位移）；右下角手柄拖大/小/特大三档（跟手缩放 + 落档占位指导，档位持久化 `card_sizes`）。
+- **大数字取值链**：最新 WS 帧（≤3s）→ snapshot（REST 轮询）→ 默认值。
+- **GPU 卡**：大数字 = 利用率（powermetrics GPU HW active residency，需特权助手/免密 sudo）；利用率图固定 0–100%，每 20% 一条网格线。无利用率时回退到功耗或温度，使用对应单位。展开视图分开显示利用率、功耗和温度，GPU 利用率已是百分数。
+- **CPU 和 GPU 卡**均在主行末尾用 12px 次要文字显示功耗和温度，缺测项省略。CPU 卡在总利用率旁以次要文字显示各集群利用率，按 perflevel 排列。小卡空间不足时只留 S、P、E 等类型字母。
+- **功耗卡**主值为整机板级功率（SMC PSTR），缺失时显示 SoC 合计并调整主线标签。CPU、GPU、ANE 在主值旁使用集群样式的次要文字。
+- **温度卡**CPU 与 GPU 读数以中点分隔。前风道（TaFL、TaFR）和后风道（TaRL、TaRR）的有效读数均值用 12px 次要文字同行显示，此时标题统一标注 °C。副行保留异常热状态和可用的电池温度。风道键按 [iSMC 映射](https://github.com/dkorunic/iSMC/blob/master/smc/sensors.go#L102-L105) 白名单读取，悬停显示各测点。
+- **风扇卡**各路转速以中点分隔。实时、历史、展开、导出均按物理编号区分，奇数编号用虚线，以便重合时辨识。
+- **sparkline**：手写 SVG，≤300 点；默认 5m，主界面预设每 3 秒从 `/api/v1/history` 取当前窗口，自定义区间固定。速率动态单位（KB/s→MB/s→GB/s）。非负量（功耗/转速/速率/进程数）纵轴**从 0 起**（sparkline `yFloor=0` 固定轴下限；展开视图对应 block `zeroBase`）；CPU / GPU 利用率固定 0–100%；电池固定 0–100%；温度/内存按数据自动。
+- **逐盘卡**展开后按 BSD 名请求该盘的完整 SMART 缓存。报告使用 Arc 共享，跳过 WS 和快照序列化。按盘名（不按序号）join SMART 与 IO；新插盘接在最后磁盘卡后；失败着色只看盘自己报告的（SMART FAILED / critical_warning / media_errors / 寿命 ≤5%）。
 
-CPU 卡除现有的总利用率外，新增两种显示模式；`config.cpu_display_mode` 持久化，CPU 卡 ⋯ 菜单切换：
+### CPU 卡显示模式（`cpu_display_mode`）
 
-| 模式 | 图形 | Y 轴（固定） | 颜色 |
-|------|------|--------------|------|
-| `total`（默认） | 单线总利用率面积图 | 0–100% | 绿 |
-| `type` 分核心类型 | **两张独立图上下排**（不重合到一张）：P 图 = P 类型核心平均利用率，E 图 = E 类型平均利用率 | 各图 0–100% | 每类型一色：P 绿 `#10b981`、E 蓝 `#3b82f6`、S 琥珀 `#d97706`（带 S 核芯片自动多一张） |
-| `core-type` 逐核心·分类型 | **两张独立图上下排**：P 图内全部 P 核线重合、E 图内全部 E 核线重合（同类型内重合显示） | 各图 0–100% | P 绿系、E 蓝系（同类型内按核序号递减亮度区分） |
-| `core-all` 逐核心·全部 | **每核一张细图上下排**（本机 16 行 = 4E + 12P），互不重叠，每行 = 单核利用率 | 每行 0–100% | 同上色系 |
-
-（补18/18b：多图一律上下排；逐核心·全部行细图不标纵坐标列（轴恒 0–100）。旧值 `core` 按 `core-all` 处理。菜单四项：总利用率 / 分核心类型（双图 P/E）/ 逐核心·分类型（双图）/ 逐核心·全部（16 行）。）
-
-（补20：分核心类型 / 逐核心·分类型 **强制 CPU 卡特大档**（双图需要高度，不受用户档位影响）；逐核心·全部卡高保持档位定高、**16 行细图为卡内可滚动 list**（放不下一档卡高时滚动而非撑高网格行）。）
-
-- **四模式 Y 轴一律固定 0–100%**（Sparkline 新增 `yDomain`；纵坐标标签显 100/0），不随数据自动缩放——模式切换时纵轴不跳。双图模式两张图各自固定 0–100%。
-- 大数字恒为总利用率，不随模式变。
-- 数据源：live 模式用 WS 帧的 `cpu.per_core`（E 核在前：`per_core[0..e-1]` = E，其余 = P，e/p 数量取 `device.cores`）；历史模式用 `cpu.core.<i>` 序列（服务端从 per_core JSON blob 解析，ring/历史两路已支持），`type` 模式在客户端按类型对逐核序列求平均。
-- hover tooltip：type 模式列 P/E 各值；core 模式列各核值（带类型核号标签 E0…/P0…）。
-
-### 卡片规格（对齐 dataviz 规范）
-
-- **形态**：每卡 = stat tile + 单序列 sparkline（面积图，线 2px，填充 12% 不透明度）。大数字 40–48px / weight 700，单位小号灰字，副行承载 min/max/avg 或说明文字——逐字对应 Strata 的 `255.5 t/s` + `min 37.8 · max 287.7` 句式。
-- **图例**：单序列无图例，身份由卡片标题承担（符合 "one series → no legend" 规则）。
-- **颜色按语义（status/role），已用验证器对深色卡面 `#16181b` 跑过全部六项检查**（lightness band 0.48–0.7、chroma、CVD 相邻对 ΔE≥10.7、对比度≥3:1 全过）：
-  - 绿 `#10b981` — 利用率/功耗类（CPU、GPU、内存、电池、风扇）
-  - 琥珀 `#d97706` — 温度类
-  - 蓝 `#3b82f6` — IO 类（磁盘、网络）
-  - 阈值告警时该卡数字转红 `#ef4444` + 图标，不仅靠颜色（dataviz 状态色规则）。
-- **表面**：页面底 `#0c0d0f`，卡片 `#16181b`，圆角 16px，1px 边框 `#232529`；文字主 `#e8eaed` / 次 `#9aa0a6`。
-- **交互**：sparkline hover 出 crosshair + tooltip（时间 + 数值）——Strata 截图看不出 hover，但按 dataviz 默认补上；卡片点击可展开 1h/24h 历史范围图（uPlot）。
-- **主题**：默认 dark，跟随系统（对应 Strata About 页的 Appearance 切换）。
-- **图表实现**：sparkline 手写 SVG（单序列面积、≤300 点、零依赖、~3KB）；1h/24h 范围图上 uPlot。
-- **技术栈**：React 19 + Vite + TypeScript；状态用 zustand（WS 帧 → ring buffer → 渲染），无重框架。
-
-### 历史数据查看（参考 Grafana / Beszel 等 O11Y 前端）
-
-调研来源：Grafana time series panel 文档（tooltip 模式、legend 计算值、阈值线、zoom/pan 交互）、Grafana annotations 文档（垂直线+图标、区域阴影、点击添加、HTTP API）、Grafana dashboards 总览（模板变量、library panels、行/标签页）、Beszel 官网（每系统历史页、告警 UI）。
-
-**功能取舍矩阵**
-
-| Grafana 能力 | Vitals | 落地形式 |
-|--------------|--------|----------|
-| 全局时间选择器，全面板同步 | ✅ | 顶栏：`Live ●` + 预设 5m/15m/1h/6h/24h/7d/30d + 自定义绝对范围；离开 Live 后**所有卡片**切换为所选窗口的范围图 |
-| zoom 交互：拖拽选区放大 / 双击对称缩小 / 拖 x 轴平移，且回写 dashboard 时间范围 | ✅ | uPlot 原生手势；任一图上的 zoom 同步回顶栏时间范围（Grafana 同款联动） |
-| tooltip 模式（single / all / hidden）+ legend 值 | ✅ | 共享 crosshair：cursor 处所有序列取值（"All" 模式，hover 序列加粗）；展开视图 legend 以 min/max/mean 收尾（Grafana legend calculations） |
-| 阈值线 + 越限着色 | ✅ | 每指标默认阈值（温度 95 °C、pressure warn/critical、功耗上限）+ 用户自定义；虚线 + 越限区状态色填充 |
-| annotations：垂直线+图标、区域阴影、面板点击添加、HTTP API | ✅ | 自动注释：告警触发/恢复（M5 的 alert state history）、服务启停、LAN 开关切换、重启；手动：Cmd+click 加点对点、Cmd+drag 加区域（如标记一次编译会话）；`POST /api/v1/annotations` |
-| heatmap 面板 | ✅ | **逐核 CPU 利用率 24h/7d 热力图**——硬件监控的招牌历史视图，一眼看出核间负载分布与降频时段；单色相 sequential 渐变（绿 ramp 浅→深，按 dataviz 规范实现时验证） |
-| state timeline 面板 | ✅ | 内存压力 / thermalState / 电池充放电状态做彩色带时间线 |
-| 模板变量 + repeat rows | ✅（M6） | hub 页 host 下拉 = 模板变量；卡片网格按 host repeat |
-| 多 y 轴（dual scale） | ⚠️ 改造 | 按 dataviz 铁律**不做双轴**：展开视图里不同量纲的多指标叠加用**共享 x 轴的 stacked small multiples**（如温度+功耗上下两图），而非 Grafana 的 dual y-axis |
-| panel expand / view panel | ✅ | 点卡片 → 展开路由/模态，全宽图表 + 上述全部交互 |
-| live tail / 自动刷新 | ✅ | WS 流即 Live 态；进入历史范围自动暂停推送，一键回 Live |
-| table 面板（top processes） | ◐ stretch | 需新增 processes 采集器（libproc / `proc_pid_rusage`，top10 CPU/内存），放 M4 stretch |
-| 拖拽 dashboard 编辑器 / library panels / 150 数据源插件 / query builder / org+RBAC | ❌ | 单用户硬件监控：固定布局 + 每卡 hide/show 即可，不做 Grafana 全壳 |
-
-**与实时态的关系**：顶栏时间范围是唯一的全局状态（zustand 单 store）。`Live` = WS 推流 + 5min ring buffer sparkline；任何历史范围 = `/api/v1/history` 拉数 + uPlot 范围图。两者切换不丢状态：回 Live 即恢复推流。
-
-### About 页布局（对应截图二）
-
-| 卡片 | 内容 |
-|------|------|
-| **This Mac** | 芯片型号、P/E 核数、统一内存、macOS 版本、机型标识（`Mac15,7`）——对应 Strata 的 "This PC" 卡 |
-| **服务与访问** | 上文第 5 节的卡：状态/启停/自启/LAN 地址/token/mDNS，全部可复制 |
-| **采集器诊断** | 各 collector 状态（ok / degraded / missing）、IOReport 通道缺失列表、Vitals 版本号——把第 4 节的降级策略可见化 |
-
----
-
-## 7. 技术栈选型对比
-
-| 选项 | 包体/内存 | AS 指标访问 | 前端复用 | 结论 |
-|------|-----------|-------------|----------|------|
-| **Tauri 2 + React** | ~15MB bundle / ~80MB RAM | Rust FFI 直连 IOReport/SMC ✓ | LAN 与 App 同一 bundle ✓ | **推荐** |
-| Electron | ~200MB bundle / ~250MB RAM | 需 sidecar Rust 进程，多一层 IPC | ✓ 但浪费 | 否 |
-| SwiftUI + Swifter/Hummingbird | 最原生 | Swift 直连 ✓ | LAN 前端得是 Web 再嵌 WKWebView，双份维护 | 否（除非只要 App 不要 LAN） |
-| Python + pywebview + psutil | 轻 | psutil 拿不到 AS 功耗/ANE/温度，IOReport 要自写 pyobjc FFI，性能一般 | ✓ | 否 |
-
-**Rust 侧 crate**：`axum` `tokio` `serde` `sysinfo`(兜底) `mdns-sd`，IOReport/AppleSMC/host_statistics64 走自写 FFI（cty + bindgen 生成头文件绑定，参考 macmon 与 Stats 的 SMC 目录）。
-**Tauri 侧**：`tauri` 2.x（tray、LaunchAgent 用 `tauri-plugin-autostart` 或自写 plist）。
-
----
-
-## 8. 里程碑（v1 = M1–M6，全范围）
-
-| 阶段 | 内容 | 产出 |
+| 模式 | 图形 | Y 轴 |
 |------|------|------|
-| **M1** | Rust 采集核心：CPU/内存/磁盘/网络/电池 + axum + snapshot/stream API + 手写 SVG sparkline 复刻 Strata Monitor 页 | `cargo run` 即得完整 web 面板（127.0.0.1） |
-| **M2** | IOReport 全通道（功耗/GPU/ANE/P-E residency）+ AppleSMC 温度/风扇 + memory pressure；About 页三卡 | 指标深度对齐 Stats |
-| **M3** | Tauri 托盘 App + LAN 暴露开关 + token + mDNS + LaunchAgent 开机自启 | 可分发的 `.app`（本地构建） |
-| **M4** | 历史查看全套：分级保留 + compaction（1s×24h/1min×90d/5min×1y）+ `/api/v1/history` + 全局时间栏（Live/预设/自定义、zoom 回写联动）+ 卡片展开图（uPlot：拖拽 zoom/双击缩小/平移、共享 crosshair tooltip、legend min/max/mean、阈值线）+ 逐核热力图 + 压力/热状态 timeline；stretch：processes 采集 + top 表 | Grafana 级历史体验 |
-| **M5** | 阈值告警（温度/功耗/内存压力）→ macOS 原生通知 + 告警状态写入 annotations（垂直线/图标）+ `/metrics` Prometheus 端点 | 告警 + 注释打通 |
-| **M6** | 多 Mac：`vitalsd --serve` headless agent 上报 hub + host 模板变量下拉 + 按 host repeat 卡片网格（Grafana template variables / repeat rows 同款）；hub 模式同二进制 `vitalsd --hub` | 多机监控形态 |
+| `total`（默认） | 单线总利用率 | 固定 0–100% |
+| `type` | 每核心类型一张均值图（上下排） | 各图 0–100% |
+| `core-type` | 每类型一张逐核重合图 | 各图 0–100% |
+| `core-all` | 每核一张细图（卡内滚动 list） | 每行 0–100% |
 
-M4–M6 依赖 M1–M3 的采集与 API 定型，严格串行收益低——M4/M5 可在 M2 后并行启动。
+`type`/`core-type` 强制 CPU 卡特大档。核心分组来自服务端 `device.core_types`（不写死 P/E）。历史模式逐核走 `cpu.core.<i>` blob 序列。
+
+### 展开视图（uPlot）
+
+拖拽 zoom（`hooks.setScale` 回写顶栏时间范围，全卡片跟随）、双击重置全范围、共享 crosshair（All 模式）、legend min/max/mean、annotations 垂直线+区域阴影、Cmd+click 加点 / Cmd+drag 加区域、对比上一周期（虚线叠绘）、导出 CSV/JSON。每卡内容块：CPU +负载/频率、内存 +分解/换页、温度 +热状态、GPU +利用率、磁盘 +逐盘、电池 +健康/速率、进程 Top 表、SSD 逐盘 SMART 表、网络逐接口表。CPU 展开 = 逐核热力图（240 列，长区间每列聚合变粗，视觉密度问题非数据问题）。
+
+### About 页（四卡）
+
+本机配置 / 服务与访问（保留时长、时间控件开关、托盘读数开关、端口、LAN 地址、token、mDNS）/ 采集器诊断（collector 行 + power 授权按钮 + 助手状态/安装 + 自身占用 + 版本）/ 自定义序列卡（28 个可选序列 chip）。
+
+### 手机 / 平板（经局域网访问）
+
+同一个 bundle，纯 CSS 断点，无单独的移动端代码路径。
+
+- **网格**：>900px 四列；561–900px 两列（手机横屏、平板）；≤560px 单列，三档大小等宽，特大档仍两倍高。
+- **顶栏**（≤640px）：品牌 + 设置按钮在首行，时间预设独占第二行、单行横向滑动。
+- **展开视图**（≤640px 宽或 ≤480px 高）：占满整屏，关闭行 `position: sticky` 钉顶。uPlot x 轴按标签宽度给最小刻度间距；宽度 <520px 时标签改 24 小时制、整分省秒（"10:01:00 PM" 放不下）。
+- **触屏**（`hover: none` / `pointer: coarse`）：卡片 ⋯ 菜单常显；缩放手柄和"拖拽 zoom / Cmd+点击"提示收起；点按目标加大；输入框字号 16px（iOS 聚焦不放大整页）。拖拽排序与大小调整基于鼠标事件，触屏上不触发——布局在 Mac 上调，手机沿用同一份 config。
+- **About**：网格列用 `minmax(0, 1fr)`（`1fr` 的下限是内容最小宽度，会把卡片撑出视口）；诊断区 ≤640px 单列。
+- **复制按钮**：LAN 上是明文 HTTP，不是安全上下文，`navigator.clipboard` 不存在 → 退回选中输入框 + `execCommand('copy')`；都失败就不显示"已复制"。
+- **安全区**：`viewport-fit=cover` + `env(safe-area-inset-*)`，顶栏 / 主区 / 展开视图让开刘海和底部横条。
+
+### 视觉规范
+
+- 颜色按语义：绿 `#10b981` 利用率/功耗/内存/电池/风扇，琥珀 `#d97706` 温度，蓝 `#3b82f6` IO；crit 红 `#ef4444` + 图标（不仅靠颜色）。
+- 页面底 `#0c0d0f`，卡片 `#16181b`，圆角 16px；主题默认 dark。
+- 技术栈：React 19 + Vite + TS + zustand（单 store，时间范围是唯一全局状态）+ uPlot；无重框架。
 
 ---
 
-## 9. 风险
+## 7. 技术栈
 
-| 风险 | 等级 | 缓解 |
+| 层 | 选型 | 备注 |
+|----|------|------|
+| 服务 | Rust + tokio + axum 0.8（ws）+ rusqlite（bundled, WAL） | tower-http cors 在依赖里但路由未用 |
+| FFI | 手写（libc/cty 级 extern），无 bindgen/sysinfo | mach/iokit/cf/dispatch/objc |
+| 内嵌资源 | rust-embed（web/dist） | |
+| mDNS | mdns-sd | |
+| App | Tauri 2（macos-private-api、tray-icon、image-png）+ 补丁版 tray-icon（third_party/） | |
+| 前端 | React 19 + Vite 6 + TS 5.7 + zustand 5 + uPlot 1.6 | Playwright 仅 dev 测试 |
+| HTTP 客户端 | 无（托盘读数全手写裸 TCP） | 刻意不引 reqwest |
+
+依赖树刻意小：server 14 个直接依赖，无重量级 HTTP/TLS 栈。
+
+---
+
+## 8. 风险与已知缺口
+
+| 风险/缺口 | 等级 | 现状 |
 |------|------|------|
-| IOReport/AppleSMC 私有 API 随 macOS 大版本变动 | 中 | Stats/macmon 已验证多年；每指标独立降级（卡片显示 "—"）；key 表数据化；powermetrics 兜底 |
-| 新 SoC 代际 SMC key 未知 | 中 | key 表 toml 化，贡献/抓取自动枚举 SMC key 生成候选表 |
-| LAN 暴露安全 | 低 | 默认 token + 默认仅 127.0.0.1，暴露是显式开关；mDNS 仅暴露时广播 |
-| Tauri 托盘在 macOS 26 的系统设置限制 | 低 | Stats 同样遇到（需在系统设置允许菜单栏项），文档说明即可 |
-| 未签名 .app 触发 Gatekeeper 拦截 | 低 | 本地构建即定案：右键打开或 `xattr -d com.apple.quarantine`，README 写明 |
-| 监控自身占用 | 低 | 1Hz tick + 纯差分采集，目标 <2% 单核；M1 起就带占用自监控卡 |
+| powermetrics 输出格式随 macOS 变 | 中 | 解析大小写不敏感、单位按行内认、缺字段→null；有单测 |
+| SMC 私有 ABI 随大版本变 | 中 | 80B ABI 在 M3 Max/macOS 27 实测；symaira 在 M4 佐证；`--probe`/`--probe-hid` 排查工具 |
+| 核心索引序假设（E-first）只在 M3 Max 验证 | 中 | 其他机型若反转改 `LOWEST_FIRST` 常量 |
+| smartctl 是可选外部依赖 | 低 | 候选路径查找 + system_profiler 降级档 |
+| 明文 HTTP + token 可嗅探 | 低 | 默认 loopback；LAN 是显式行为 |
+| 未签名 .app | 低 | 本地构建定案，右键打开 |
+| tmutil 需 Full Disk Access | 低 | About TM 行 "—"（P18） |
+| Wi-Fi SSID 需定位权限 | 低 | 空串降级（P19） |
+| 监控自身占用 | 低 | 自监控可见（About），1Hz 纯差分 |
 
 ---
 
-## 10. 待你决定的开放问题
+## 9. 里程碑（全部完成，2026-12-29）
 
-1. ~~**名字**~~ ✅ 已定：**Vitals**（App `Vitals.app`、二进制 `vitalsd`、mDNS `_vitals._tcp`、LaunchAgent `dev.vitals.server.plist`）。
-2. ~~**Intel Mac**~~ ✅ 已定：v1 完全不管 Intel，二期补齐。
-3. ~~**M4**~~ ✅ 已定：历史持久化 + 告警 + `/metrics` + 多 Mac 聚合**全部进 v1**（M4–M6）。
-4. ~~**分发**~~ ✅ 已定：仅本地构建（`cargo tauri build` 出自用 .app，不签名不公证；Gatekeeper 右键打开即可）。
-5. ~~**前端**~~ ✅ 已定：**React**（19 + Vite + TS + zustand；sparkline 手写 SVG，范围图 uPlot）。
-
----
-
-*五个开放问题已全部定稿（见第 10 节）。批准即从 M1 开工。*
+M1 采集核心+API+Monitor 页 → M2 深度指标（IOReport 死路后的 powermetrics/SMC/HID 路线）→ M3 Tauri App+LAN+token+mDNS+LaunchAgent → M4 历史全套（三档保留/时间栏/展开图/热力图/注释/导出）→ M5 告警（**已整体删除**，只剩注释+`/metrics`）。R2（FEATURE-ROADMAP）三批完成，实际状态见该文件。

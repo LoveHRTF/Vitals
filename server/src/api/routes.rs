@@ -1,7 +1,6 @@
 //! 路由：/api/v1/* + WS /api/v1/stream + /metrics + SPA。
 //! 鉴权：loopback 豁免；远程需 token（?token= / Authorization: Bearer / X-Vitals-Token）。
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::extract::{Query, State, WebSocketUpgrade};
@@ -12,8 +11,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use tokio::sync::broadcast;
 
-use crate::api::{assets, build_spa_response, AppState};
-use crate::config::Config;
+use crate::api::{build_spa_response, AppState};
 use crate::types::Annotation;
 
 pub fn router(state: Arc<AppState>) -> Router {
@@ -26,7 +24,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v1/config", get(get_config).post(post_config))
         .route("/api/v1/collectors", get(collectors))
         .route("/api/v1/stream", get(ws_stream))
-        .route("/api/v1/hub/{*path}", get(hub_proxy))
+        .route("/api/v1/smart/{bsd}", get(smart_report))
         .route("/api/v1/power/sudo", post(power_sudo))
         .route("/api/v1/helper/install", post(helper_install))
         .route("/api/v1/helper/status", get(helper_status))
@@ -56,6 +54,9 @@ async fn require_auth(
 ) -> Response {
     if addr.ip().is_loopback() {
         return next.run(req).await;
+    }
+    if !state.remote_allowed() {
+        return (StatusCode::FORBIDDEN, "local network access is off").into_response();
     }
     if req.method() == axum::http::Method::POST && req.uri().path() == "/api/v1/annotations" {
         return next.run(req).await;
@@ -141,12 +142,27 @@ async fn snapshot(
         .collect();
     let mut names: Vec<&str> = crate::store::DEFAULT_SERIES.to_vec();
     names.extend(disk_names.iter().map(|s| s.as_str()));
+    let fan_names: Vec<_> = snap.fans.iter().filter_map(|fan| fan.index())
+        .map(|i| format!("fan.{i}.rpm")).collect();
+    names.extend(fan_names.iter().map(String::as_str));
     snap.history = Some(crate::types::HistoryBlock {
         window_s: 300,
         step_s: 1,
         series: state.ring.series(300, &names),
     });
     Json(snap).into_response()
+}
+
+// Only return cached reports. A request never starts a new device scan.
+async fn smart_report(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Path(bsd): axum::extract::Path<String>,
+) -> Response {
+    let report = state.last_snapshot.lock().unwrap().ssds.iter()
+        .find(|disk| disk.bsd == bsd).and_then(|disk| disk.report.clone());
+    let mut response = Json(report.as_deref()).into_response();
+    response.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    response
 }
 
 async fn device(State(state): State<Arc<AppState>>) -> Json<crate::types::DeviceInfo> {
@@ -328,6 +344,7 @@ struct ConfigPatch {
     card_order: Option<Vec<String>>,
     card_sizes: Option<std::collections::HashMap<String, u8>>,
     custom_series: Option<Vec<String>>,
+    language: Option<crate::config::Language>,
     toolbar_time_controls: Option<bool>,
     tray_readout: Option<bool>,
     log_retention_days: Option<u32>,
@@ -360,6 +377,7 @@ fn config_response(state: &Arc<AppState>) -> axum::response::Response {
         "card_order": cfg.card_order,
         "card_sizes": cfg.card_sizes,
         "custom_series": cfg.custom_series,
+        "language": cfg.language,
         "toolbar_time_controls": cfg.toolbar_time_controls,
         "tray_readout": cfg.tray_readout,
         "log_retention_days": cfg.log_retention_days,
@@ -425,6 +443,7 @@ async fn post_config(
         if let Some(cs) = patch.custom_series {
             cfg.custom_series = cs;
         }
+        if let Some(lang) = patch.language { cfg.language = lang; }
         if let Some(tt) = patch.toolbar_time_controls {
             cfg.toolbar_time_controls = tt;
         }
@@ -462,12 +481,13 @@ async fn ws_stream(
     if !addr.ip().is_loopback() && !token_ok(&state, &headers, q.token.as_deref()) {
         return (StatusCode::UNAUTHORIZED, "token required").into_response();
     }
-    ws.on_upgrade(move |socket| handle_ws(socket, state))
+    let remote = !addr.ip().is_loopback();
+    ws.on_upgrade(move |socket| handle_ws(socket, state, remote))
 }
 
-async fn handle_ws(mut socket: axum::extract::ws::WebSocket, state: Arc<AppState>) {
+async fn handle_ws(mut socket: axum::extract::ws::WebSocket, state: Arc<AppState>, remote: bool) {
     use axum::extract::ws::Message;
-    use futures::{SinkExt, StreamExt};
+    use futures::StreamExt;
     let mut rx = state.tx.subscribe();
     // 首帧：当前快照
     if let Ok(f) = rx.recv().await {
@@ -480,6 +500,8 @@ async fn handle_ws(mut socket: axum::extract::ws::WebSocket, state: Arc<AppState
             r = rx.recv() => {
                 match r {
                     Ok(f) => {
+                        // LAN 关掉后，远程客户端已升级的流到此为止
+                        if remote && !state.remote_allowed() { break; }
                         let txt = serde_json::to_string(&f).unwrap_or_default();
                         if socket.send(Message::Text(txt.into())).await.is_err() { break; }
                     }
@@ -547,6 +569,9 @@ async fn metrics(State(state): State<Arc<AppState>>) -> Response {
 async fn spa(uri: axum::http::Uri, State(state): State<Arc<AppState>>) -> Response {
     let path = uri.path().trim_start_matches('/');
     let path = if path.is_empty() { "index.html" } else { path };
+    if path.starts_with("api/") {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     // SPA fallback：非资产路径回 index.html
     let resp = build_spa_response(path);
     if resp.status() == StatusCode::NOT_FOUND && !path.contains('.') {
@@ -555,90 +580,6 @@ async fn spa(uri: axum::http::Uri, State(state): State<Arc<AppState>>) -> Respon
     let _ = state;
     resp
 }
-// ---- hub 代理（serve 模式 /api/v1/hub/* → hub_url，默认 127.0.0.1:8788；DESIGN M6）----
-
-async fn hub_proxy(
-    State(state): State<Arc<AppState>>,
-    axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
-    headers: HeaderMap,
-    Query(q): Query<HashMap<String, String>>,
-    uri: axum::http::Uri,
-) -> Response {
-    if !addr.ip().is_loopback() && !token_ok(&state, &headers, q.get("token").map(|s| s.as_str())) {
-        return (StatusCode::UNAUTHORIZED, "token required").into_response();
-    }
-    let base = state
-        .hub_url
-        .lock()
-        .unwrap()
-        .clone()
-        .unwrap_or_else(|| "http://127.0.0.1:8788".to_string());
-    let path = uri.path().trim_start_matches('/');
-    let query: Vec<String> = q
-        .iter()
-        .filter(|(k, _)| k.as_str() != "token")
-        .map(|(k, v)| format!("{}={}", k, v))
-        .collect();
-    let query = query.join("&");
-    let token = state.config.read().unwrap().token.clone();
-    match hub_fetch(&base, path, &query, &token).await {
-        Ok((status, ctype, body)) => {
-            let mut res = Response::new(axum::body::Body::from(body));
-            *res.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
-            if let Some(ct) = ctype {
-                if let Ok(hv) = ct.parse() {
-                    res.headers_mut().insert(axum::http::header::CONTENT_TYPE, hv);
-                }
-            }
-            res.into_response()
-        }
-        Err(e) => (StatusCode::BAD_GATEWAY, format!("hub unreachable: {}", e)).into_response(),
-    }
-}
-
-/// 裸 TCP GET（hub 响应 Connection: close，读到 EOF 即完整）
-async fn hub_fetch(base: &str, path: &str, query: &str, token: &str) -> anyhow::Result<(u16, Option<String>, String)> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let rest = base.trim_start_matches("http://").trim_end_matches('/');
-    let (host, port) = match rest.rsplit_once(':') {
-        Some((h, p)) => (h.to_string(), p.parse::<u16>().unwrap_or(8788)),
-        None => (rest.to_string(), 8788),
-    };
-    let url = format!(
-        "/{}{}",
-        path,
-        if query.is_empty() { String::new() } else { format!("?{}", query) }
-    );
-    let mut stream = tokio::net::TcpStream::connect((host.as_str(), port)).await?;
-    let req = format!(
-        "GET {} HTTP/1.1\r\nHost: {}:{}\r\nAuthorization: Bearer {}\r\nAccept: */*\r\nConnection: close\r\n\r\n",
-        url, host, port, token
-    );
-    stream.write_all(req.as_bytes()).await?;
-    stream.flush().await?;
-    let mut buf = Vec::new();
-    stream.read_to_end(&mut buf).await?;
-    let hdr_end = buf
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .map(|p| p + 4)
-        .unwrap_or(buf.len());
-    let head = String::from_utf8_lossy(&buf[..hdr_end]).to_string();
-    let body = String::from_utf8_lossy(&buf[hdr_end..]).to_string();
-    let status = head
-        .lines()
-        .next()
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|s| s.parse::<u16>().ok())
-        .unwrap_or(502);
-    let ctype = head
-        .lines()
-        .find(|l| l.to_ascii_lowercase().starts_with("content-type:"))
-        .map(|l| l[13..].trim().to_string());
-    Ok((status, ctype, body))
-}
-
-
 // ---- powermetrics sudo 授权（osascript 管理员弹窗 → sudoers.d 免密）----
 
 /// 特权助手状态（补22）：plist 装了没 / socket 活着没

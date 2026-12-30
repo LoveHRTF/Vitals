@@ -7,11 +7,21 @@ use crate::types::BattMetrics;
 pub struct BattCollector {
     /// 健康 %（system_profiler 慢数据，300s 异步刷新缓存）
     health: std::sync::Arc<std::sync::Mutex<(std::time::Instant, Option<f64>)>>,
+    /// 上次采样时系统里一个电源条目都没有（台式机）——与 API 调用失败区分开
+    absent: std::sync::atomic::AtomicBool,
 }
 
 impl BattCollector {
     pub fn new() -> Self {
-        Self { health: std::sync::Arc::new(std::sync::Mutex::new((std::time::Instant::now() - std::time::Duration::from_secs(3600), None))) }
+        Self {
+            health: std::sync::Arc::new(std::sync::Mutex::new((std::time::Instant::now() - std::time::Duration::from_secs(3600), None))),
+            absent: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    /// 没有任何电源条目（没电池的机型）
+    pub fn absent(&self) -> bool {
+        self.absent.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// 缓存读；过期 → 异步刷新（不阻塞 tick），本轮先返回旧值/None
@@ -48,6 +58,7 @@ impl BattCollector {
             }
             let n = CFArrayGetCount(list);
             if trace { eprintln!("[batt] n={}", n); }
+            self.absent.store(n == 0, std::sync::atomic::Ordering::Relaxed);
             if n == 0 {
                 CFRelease(list);
                 CFRelease(blob);

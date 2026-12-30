@@ -1,9 +1,10 @@
-//! 每块 SSD 温度+健康（FEATURE-ROADMAP R2.2 专节）。零 sudo：`smartctl -j -a diskN`。
+//! 每块 SSD 温度+健康（FEATURE-ROADMAP R2.2 专节）。零 sudo：`smartctl -j -x diskN`。
 //! 60s 慢 tick（SMART/盘温不需 1Hz）。无 smartctl → 降级 system_profiler（model/serial/容量/Verified，无数字）。
 //! 可选依赖模式同 powermetrics：没装就诊断卡提示安装。
 
 use std::time::{Duration, Instant};
 
+use super::command::run;
 use crate::types::SsdInfo;
 
 const RESCAN: Duration = Duration::from_secs(60);
@@ -11,8 +12,7 @@ const RESCAN: Duration = Duration::from_secs(60);
 pub struct SsdCollector {
     cached: Vec<SsdInfo>,
     last: Option<Instant>,
-    /// smartctl 绝对路径；None = 没装
-    smartctl: Option<String>,
+    worker: Option<std::thread::JoinHandle<(Vec<SsdInfo>, String)>>,
     detail: String,
 }
 
@@ -28,66 +28,71 @@ pub fn find_smartctl() -> Option<String> {
         "/opt/local/sbin/smartctl",
         "/opt/local/bin/smartctl",
     ];
-    if let Some(p) = CANDIDATES.iter().find(|p| std::path::Path::new(p).exists()) {
+    use std::os::unix::fs::PermissionsExt;
+    let executable = |path: &std::path::Path| {
+        path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    if let Some(p) = CANDIDATES.iter().find(|p| executable(std::path::Path::new(p))) {
         return Some(p.to_string());
     }
     // 兜底：PATH 里有就用（终端启动时）
-    let out = std::process::Command::new("/usr/bin/which").arg("smartctl").output().ok()?;
-    let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if out.status.success() && !p.is_empty() { Some(p) } else { None }
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|dir| dir.join("smartctl"))
+        .find(|path| path.is_absolute() && executable(path))
+        .map(|path| path.to_string_lossy().into_owned())
 }
 
 impl SsdCollector {
     pub fn new() -> Self {
-        let smartctl = find_smartctl();
-        let detail = match &smartctl {
-            Some(p) => format!("smartctl at {}", p),
-            None => "smartctl not installed — brew install smartmontools".into(),
-        };
-        Self { cached: Vec::new(), last: None, smartctl, detail }
+        Self { cached: Vec::new(), last: None, worker: None, detail: "SSD scan in progress".into() }
     }
 
     pub fn detail(&self) -> &str {
         &self.detail
     }
 
+    // 1Hz 采集只读缓存。每次扫描完成后等 60 秒，不并发启动第二轮。
     pub fn sample(&mut self) -> Vec<SsdInfo> {
-        let need = match self.last {
-            None => true,
-            Some(t) => t.elapsed() >= RESCAN,
-        };
-        if need {
-            self.cached = self.scan();
-            self.last = Some(Instant::now());
+        if let Some(worker) = &self.worker {
+            if worker.is_finished() {
+                let result = self.worker.take().unwrap().join();
+                (self.cached, self.detail) = result.unwrap_or_else(|_| (vec![], "SSD scan failed".into()));
+                self.last = Some(Instant::now());
+            }
+        } else if self.last.is_none_or(|t| t.elapsed() >= RESCAN) {
+            match std::thread::Builder::new().name("ssd-scan".into()).spawn(Self::scan) {
+                Ok(worker) => self.worker = Some(worker),
+                Err(err) => {
+                    self.detail = err.to_string();
+                    self.last = Some(Instant::now());
+                }
+            }
         }
         self.cached.clone()
     }
 
-    fn scan(&self) -> Vec<SsdInfo> {
-        let Some(smartctl) = &self.smartctl else {
-            return self.scan_system_profiler();
+    fn scan() -> (Vec<SsdInfo>, String) {
+        let Some(smartctl) = find_smartctl() else {
+            let devices = Self::scan_system_profiler();
+            let detail = format!("{} disks (system_profiler 60s); smartctl not installed — brew install smartmontools", devices.len());
+            return (devices, detail);
+        };
+        let Some(disks) = physical_disks() else {
+            return (vec![], "diskutil list failed or timed out".into());
         };
         let mut out = Vec::new();
-        for bsd in physical_disks() {
-            let Ok(output) = std::process::Command::new(smartctl).args(["-j", "-a", &bsd]).output() else {
-                continue;
-            };
-            // smartctl 退出码非 0 也常带有效 JSON（NVMe prefail/阈值告警 → exit 4）；只认 stdout
-            let Ok(v) = serde_json::from_slice::<serde_json::Value>(&output.stdout) else {
-                continue;
-            };
-            if let Some(info) = parse_smartctl(bsd.trim_start_matches("/dev/"), &v) {
+        for bsd in disks {
+            if let Some(info) = query_disk(&smartctl, &bsd) {
                 out.push(info);
             }
         }
-        out
+        let detail = format!("{} disks (smartctl 60s)", out.len());
+        (out, detail)
     }
 
     /// 降级档：system_profiler SPNVMeDataType（model/serial/容量/BSD/Verified，无数字温度/健康）
-    fn scan_system_profiler(&self) -> Vec<SsdInfo> {
-        let Ok(output) = std::process::Command::new("/usr/sbin/system_profiler")
-            .args(["SPNVMeDataType", "-json"])
-            .output()
+    fn scan_system_profiler() -> Vec<SsdInfo> {
+        let Ok(output) = run("/usr/sbin/system_profiler", &["SPNVMeDataType", "-json"], Duration::from_secs(15))
         else {
             return Vec::new();
         };
@@ -102,10 +107,11 @@ impl SsdCollector {
                 let model = d.get("_name").and_then(|x| x.as_str()).unwrap_or("NVMe").to_string();
                 let serial = d.get("serial-number").and_then(|x| x.as_str()).unwrap_or("").to_string();
                 let fw = d.get("firmware-version").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                let BSD = d.get("bsd-name").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let bsd = d.get("bsd-name").and_then(|x| x.as_str()).unwrap_or("").to_string();
                 let smart = d.get("smart-status").and_then(|x| x.as_str()).unwrap_or("");
                 out.push(SsdInfo {
-                    bsd: BSD.trim_start_matches("/dev/").to_string(),
+                    report: Some(std::sync::Arc::new(d.clone())),
+                    bsd: bsd.trim_start_matches("/dev/").to_string(),
                     model,
                     serial,
                     fw,
@@ -126,11 +132,45 @@ impl SsdCollector {
     }
 }
 
+/// USB/NVMe 桥接兜底类型链：裸探测（`smartctl -j -x diskN`）识别不出设备类型、
+/// 或拿不到任何 SMART 数据时依次显式指定。sat = USB-SATA/ATAPI 桥（最常见的外置
+/// SSD 盒）；其余是各家 NVMe-in-USB 桥（JMicron/祥硕/创惟/瑞昱）。本机 4 块 USB 盘
+/// 裸探测全通（Apple 的 USB 桥透传完整），但换个盒子不保证——兜底链零成本兜住。
+const BRIDGE_TYPES: [&str; 5] = ["sat", "usbjmicron", "sntasmedia", "usbcypress", "usbprolific"];
+
+fn query_disk(smartctl: &str, bsd: &str) -> Option<SsdInfo> {
+    query_disk_with(bsd, |bsd, extra| {
+        let mut args = vec!["-j", "-x"];
+        args.extend_from_slice(extra);
+        args.push(bsd);
+        // 超时或启动失败就跳过这块盘，避免桥接链重复等待。非零退出仍可能有 SMART 数据。
+        let out = run(smartctl, &args, Duration::from_secs(5))
+            .inspect_err(|err| tracing::warn!("smartctl {bsd}: {err}"))?;
+        Ok(serde_json::from_slice(&out.stdout).ok())
+    })
+}
+
+fn query_disk_with(
+    bsd: &str,
+    run: impl Fn(&str, &[&str]) -> std::io::Result<Option<serde_json::Value>>,
+) -> Option<SsdInfo> {
+    let name = bsd.trim_start_matches("/dev/");
+    for bridge in std::iter::once(None).chain(BRIDGE_TYPES.into_iter().map(Some)) {
+        let args = bridge.map(|kind| ["-d", kind]);
+        let json = run(bsd, args.as_ref().map_or(&[], |a| &a[..])).ok()?;
+        if let Some(info) = json.and_then(|v| parse_smartctl(name, &v)) {
+            return Some(info);
+        }
+    }
+    None
+}
+
 /// 物理盘枚举：diskutil list 里 `(internal/external, physical)` 的 /dev/diskN（排除 sN 分区）
-fn physical_disks() -> Vec<String> {
-    let Ok(output) = std::process::Command::new("/usr/sbin/diskutil").arg("list").output() else {
-        return Vec::new();
-    };
+fn physical_disks() -> Option<Vec<String>> {
+    let output = run("/usr/sbin/diskutil", &["list"], Duration::from_secs(10)).ok()?;
+    if !output.status.success() {
+        return None;
+    }
     let text = String::from_utf8_lossy(&output.stdout).into_owned();
     let mut disks = Vec::new();
     for line in text.lines() {
@@ -148,10 +188,10 @@ fn physical_disks() -> Vec<String> {
         }
     }
     disks.dedup();
-    disks
+    Some(disks)
 }
 
-/// smartctl -j -a 的 JSON → SsdInfo。NVMe 读 nvme_smart_health_information_log；
+/// smartctl -j -x 的 JSON → SsdInfo。NVMe 读 nvme_smart_health_information_log；
 /// SATA 读 ata_smart_attributes（温度/通电时间在顶层通用字段）。
 /// 盘没给出任何 SMART 数据（典型：USB 硬盘盒，macOS 不转发 SMART 命令）→ None，
 /// 不再塞一条全空且标着 FAILED 的记录。
@@ -199,6 +239,7 @@ pub fn parse_smartctl(bsd: &str, v: &serde_json::Value) -> Option<SsdInfo> {
         return None;
     }
     Some(SsdInfo {
+        report: Some(std::sync::Arc::new(v.clone())),
         bsd: bsd.to_string(),
         model,
         serial,
@@ -218,7 +259,7 @@ pub fn parse_smartctl(bsd: &str, v: &serde_json::Value) -> Option<SsdInfo> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_smartctl;
+    use super::{parse_smartctl, query_disk_with, Duration, Instant, SsdCollector};
     use serde_json::json;
 
     #[test]
@@ -233,6 +274,9 @@ mod tests {
         });
         let s = parse_smartctl("disk6", &v).unwrap();
         assert_eq!(s.bsd, "disk6");
+        assert_eq!(s.report.as_deref(), Some(&v));
+        let summary = serde_json::to_value(&s).unwrap();
+        assert!(summary.get("report").is_none());
         assert_eq!(s.temp_c, Some(41.0));
         assert_eq!(s.life_pct, Some(97.0));
         assert_eq!(s.pct_used, Some(3.0));
@@ -271,5 +315,96 @@ mod tests {
         // 只有型号、没有 SMART 结论和数据：同样不算
         let v = json!({ "model_name": "Some Bridge", "smartctl": { "exit_status": 4 } });
         assert!(parse_smartctl("disk4", &v).is_none());
+    }
+
+    #[test]
+    fn bridge_fallback_when_bare_probe_fails() {
+        // 裸探测识别不出设备类型（USB 桥不透传的典型输出）→ -d sat 兜底成功
+        let bare = json!({ "smartctl": { "exit_status": 2, "messages": [{ "string": "Unable to detect device type" }] } });
+        let sat = json!({
+            "model_name": "Samsung SSD 860 EVO 1TB",
+            "smart_status": { "passed": true },
+            "temperature": { "current": 33 },
+            "ata_smart_attributes": { "table": [ { "id": 194, "value": 90, "raw": { "value": 33 } } ] }
+        });
+        let calls = std::cell::RefCell::new(Vec::new());
+        let s = query_disk_with("/dev/disk5", |bsd, extra| {
+            calls.borrow_mut().push((bsd.to_string(), extra.join(" ")));
+            Ok(if extra.is_empty() { Some(bare.clone()) }
+            else if extra == ["-d", "sat"] { Some(sat.clone()) }
+            else { None })
+        }).unwrap();
+        assert_eq!(s.bsd, "disk5");
+        assert_eq!(s.temp_c, Some(33.0));
+        assert_eq!(s.overall, "PASSED");
+        let calls = calls.borrow();
+        assert_eq!(calls[0], ("/dev/disk5".to_string(), "".to_string())); // 先裸探测
+        assert_eq!(calls[1], ("/dev/disk5".to_string(), "-d sat".to_string())); // 第一个兜底类型就中
+    }
+
+    #[test]
+    fn bare_probe_success_skips_bridge_chain() {
+        // 裸探测直接成功（本机 USB NVMe 透传完整的情形）→ 不再多试桥接类型
+        let nvme = json!({
+            "model_name": "Samsung SSD 970 PRO 512GB",
+            "smart_status": { "passed": true },
+            "nvme_smart_health_information_log": { "temperature": 41, "percentage_used": 1, "power_on_hours": 7230 }
+        });
+        let calls = std::cell::RefCell::new(0);
+        let s = query_disk_with("/dev/disk4", |_, _| {
+            *calls.borrow_mut() += 1;
+            Ok(Some(nvme.clone()))
+        }).unwrap();
+        assert_eq!(s.temp_c, Some(41.0));
+        assert_eq!(s.life_pct, Some(99.0));
+        assert_eq!(*calls.borrow(), 1);
+    }
+
+    #[test]
+    fn all_probes_fail_gives_none() {
+        // 真·无 SMART 的盘子：裸探测 + 5 个桥接类型全空 → None（不塞全空记录）
+        let calls = std::cell::RefCell::new(0);
+        let s = query_disk_with("/dev/disk9", |_, _| {
+            *calls.borrow_mut() += 1;
+            Ok(Some(json!({ "smartctl": { "exit_status": 2 } })))
+        });
+        assert!(s.is_none());
+        assert_eq!(*calls.borrow(), 6); // 1 裸 + 5 桥接类型
+    }
+
+    #[test]
+    fn timeout_skips_remaining_bridge_probes() {
+        let calls = std::cell::Cell::new(0);
+        let info = query_disk_with("/dev/disk1", |_, _| {
+            calls.set(calls.get() + 1);
+            Err(std::io::ErrorKind::TimedOut.into())
+        });
+        assert!(info.is_none());
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn sample_uses_cache_while_worker_runs_then_refreshes() {
+        let mut collector = SsdCollector::new();
+        let data = json!({ "temperature": { "current": 35 }, "smart_status": { "passed": true } });
+        collector.cached.push(parse_smartctl("disk0", &data).unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        collector.worker = Some(std::thread::spawn(move || {
+            rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            (vec![], "done".into())
+        }));
+        let id = collector.worker.as_ref().unwrap().thread().id();
+        assert_eq!(collector.sample()[0].bsd, "disk0");
+        assert_eq!(collector.worker.as_ref().unwrap().thread().id(), id);
+        tx.send(()).unwrap();
+        let start = Instant::now();
+        while collector.worker.is_some() {
+            assert!(start.elapsed() < Duration::from_secs(2));
+            collector.sample();
+            std::thread::yield_now();
+        }
+        assert!(collector.sample().is_empty());
+        assert_eq!(collector.detail(), "done");
+        assert!(collector.worker.is_none());
     }
 }

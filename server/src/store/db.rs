@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Mutex;
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 
 use crate::types::{Annotation, Frame};
 
@@ -76,14 +76,6 @@ CREATE TABLE IF NOT EXISTS annotations (
   kind TEXT NOT NULL DEFAULT 'manual'
 );
 CREATE INDEX IF NOT EXISTS idx_annotations_ts ON annotations(ts);
-CREATE TABLE IF NOT EXISTS hub_hosts (
-  host_id TEXT PRIMARY KEY,
-  name TEXT, last_seen INTEGER, device TEXT
-);
-CREATE TABLE IF NOT EXISTS hub_samples (
-  host_id TEXT, ts INTEGER, data BLOB,
-  PRIMARY KEY (host_id, ts)
-);
 ";
 
 /// R2 新增列 → 已存在的旧库走 ALTER（CREATE TABLE IF NOT EXISTS 不会补列）。
@@ -166,13 +158,19 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE samples_5m ADD COLUMN disk_d1_w_mbs REAL",
 ];
 
+// Fan 0 复用原列，老数据仍可查。其余风扇只从实际采集之时开始记录。
+const FAN_COLS: [&str; 8] = ["fan_rpm", "fan1_rpm", "fan2_rpm", "fan3_rpm", "fan4_rpm", "fan5_rpm", "fan6_rpm", "fan7_rpm"];
+
+// 第三级核心（perflevel2，M6 的 Efficiency）。两级机型上恒为 NULL。
+const LEVEL2_COLS: [&str; 2] = ["cpu_l2_res", "cpu_freq_l2"];
+
 const SAMPLE_COLS: &[&str] = &[
     "cpu_util", "cpu_p_res", "cpu_e_res", "cpu_temp", "package_w",
     "gpu_util", "gpu_power", "gpu_temp",
     "ane_util", "ane_power",
     "mem_used_gb", "mem_pressure", "swap_gb", "compressed_gb",
     "disk_r_mbs", "disk_w_mbs", "net_rx_mbs", "net_tx_mbs",
-    "batt_pct", "batt_charging", "fan_rpm",
+    "batt_pct", "batt_charging",
     "self_cpu", "self_rss",
     "cpu_load1", "cpu_load5", "cpu_load15",
     "cpu_freq_p", "cpu_freq_e", "cpu_throttled",
@@ -181,7 +179,7 @@ const SAMPLE_COLS: &[&str] = &[
     "mem_pagein_ps", "mem_pageout_ps",
     "thermal", "ssd_temp_c", "ssd_pct_used",
     "batt_health_pct", "batt_rate_w",
-    "mem_wired_gb", "disk_d0_r_mbs", "disk_d0_w_mbs", "disk_d1_r_mbs", "disk_d1_w_mbs",
+    "board_w", "mem_wired_gb", "disk_d0_r_mbs", "disk_d0_w_mbs", "disk_d1_r_mbs", "disk_d1_w_mbs",
 ];
 
 /// series 名 → 列名
@@ -217,6 +215,8 @@ fn col_for(series: &str) -> Option<&'static str> {
         "cpu.load15" => "cpu_load15",
         "cpu.freq_p_mhz" => "cpu_freq_p",
         "cpu.freq_e_mhz" => "cpu_freq_e",
+        "cpu.l2_residency" => "cpu_l2_res",
+        "cpu.freq_l2_mhz" => "cpu_freq_l2",
         "cpu.throttled" => "cpu_throttled",
         "cpu.proc_count" => "proc_count",
         "cpu.thread_count" => "thread_count",
@@ -235,7 +235,7 @@ fn col_for(series: &str) -> Option<&'static str> {
         "disk.d0_write_mbs" => "disk_d0_w_mbs",
         "disk.d1_read_mbs" => "disk_d1_r_mbs",
         "disk.d1_write_mbs" => "disk_d1_w_mbs",
-        _ => return None,
+        _ => FAN_COLS[crate::store::ring::fan_index(series)?],
     })
 }
 
@@ -251,6 +251,14 @@ impl Db {
         // 旧库补列（新库列已存在 → duplicate column 错误忽略）
         for m in MIGRATIONS {
             let _ = conn.execute(m, []);
+        }
+        for table in ["samples_1s", "samples_1m", "samples_5m"] {
+            let columns = conn.prepare(&format!("SELECT * FROM {table} LIMIT 0"))?;
+            for col in FAN_COLS[1..].iter().chain(&LEVEL2_COLS) {
+                if columns.column_index(col).is_err() {
+                    conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {col} REAL"), [])?;
+                }
+            }
         }
         Ok(Self { conn: Mutex::new(conn) })
     }
@@ -269,7 +277,12 @@ impl Db {
             _ => 0,
         };
         let charging = f.battery.as_ref().map(|b| b.charging as i32).unwrap_or(-1);
-        let fan_rpm = f.fans.first().map(|x| x.rpm as f64);
+        let mut rpm = [None; FAN_COLS.len()];
+        for fan in &f.fans {
+            if let Some(i) = fan.index() {
+                rpm[i] = Some(fan.rpm);
+            }
+        }
         let thermal = match f.thermal.as_str() {
             "fair" => 1,
             "serious" => 2,
@@ -289,10 +302,11 @@ impl Db {
              proc_count, thread_count, mem_app_gb, mem_cache_gb, mem_purgeable_gb,
              mem_pagein_ps, mem_pageout_ps, thermal, ssd_temp_c, ssd_pct_used,
              batt_health_pct, batt_rate_w, mem_wired_gb,
-             disk_d0_r_mbs, disk_d0_w_mbs, disk_d1_r_mbs, disk_d1_w_mbs, board_w, per_core, temps, disks)
+             disk_d0_r_mbs, disk_d0_w_mbs, disk_d1_r_mbs, disk_d1_w_mbs, board_w, per_core, temps, disks,
+             fan1_rpm, fan2_rpm, fan3_rpm, fan4_rpm, fan5_rpm, fan6_rpm, fan7_rpm, cpu_l2_res, cpu_freq_l2)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24,
                      ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45,
-                     ?46, ?47, ?48, ?49, ?50, ?51)",
+                     ?46, ?47, ?48, ?49, ?50, ?51, ?52, ?53, ?54, ?55, ?56, ?57, ?58, ?59, ?60)",
             params![
                 ts_s,
                 f.cpu.util, f.cpu.p_residency, f.cpu.e_residency,
@@ -305,7 +319,7 @@ impl Db {
                 f.net.values().map(|i| i.tx_mbs).sum::<f64>(),
                 f.battery.as_ref().and_then(|b| b.pct).unwrap_or(nan),
                 charging,
-                fan_rpm.unwrap_or(nan),
+                rpm[0],
                 f.selfmon.cpu_pct, f.selfmon.rss_mb,
                 f.cpu.load[0], f.cpu.load[1], f.cpu.load[2],
                 f.cpu.freq_p_mhz.unwrap_or(nan), f.cpu.freq_e_mhz.unwrap_or(nan), f.cpu.throttled as i32,
@@ -322,6 +336,8 @@ impl Db {
                 f.disk.devices.get(1).map(|d| d.write_mbs).unwrap_or(nan),
                 f.cpu.board_w.unwrap_or(nan),
                 per_core, temps, disks,
+                rpm[1], rpm[2], rpm[3], rpm[4], rpm[5], rpm[6], rpm[7],
+                f.cpu.l2_residency, f.cpu.freq_l2_mhz,
             ],
         )?;
         Ok(())
@@ -330,7 +346,7 @@ impl Db {
     /// 范围查询。step=auto → 目标 ~600 点/序列，按范围选档（1s/1min/5min）。
     /// 返回 series → [(ts, value)]。
     pub fn query_history(&self, series: &[String], from: i64, to: i64, step_req: Option<u32>) -> anyhow::Result<(u32, BTreeMap<String, Vec<(i64, f64)>>)> {
-        let range = (to - from).max(1);
+        let range = to.saturating_sub(from).max(1);
         // 档位选择：既看范围长度也看窗口新旧——
         // 旧 bug：只按 range 选档，查"一天前的 6h 窗"会打只有最近 24h 的 1s 档 → 空。
         let now = chrono::Utc::now().timestamp();
@@ -397,40 +413,37 @@ impl Db {
             ))?;
             let mut rows = stmt.query(params![from, to])?;
             // blob 列可能是 NULL（加列前的旧行）——必须按 Option 读，否则一行 NULL 就让整个查询报错
-            let mut all: Vec<(i64, String, String, String)> = Vec::new();
+            // 首个时间戳没有前驱。边读边降采样，避免保留整个查询窗口的 JSON。
+            let mut sampled = Vec::new();
+            let mut last = None;
             while let Some(row) = rows.next()? {
                 let ts: i64 = row.get(0)?;
+                if last.is_some_and(|prev| ts.saturating_sub(prev) < step) {
+                    continue;
+                }
                 let pc: Option<String> = row.get(1)?;
                 let tp: Option<String> = row.get(2)?;
                 let dk: Option<String> = row.get(3)?;
-                all.push((ts, pc.unwrap_or_default(), tp.unwrap_or_default(), dk.unwrap_or_default()));
-            }
-            // 降采样到 step
-            let mut sampled: Vec<&(i64, String, String, String)> = Vec::new();
-            let mut last = i64::MIN;
-            for row in &all {
-                if row.0 - last >= step || sampled.is_empty() {
-                    sampled.push(row);
-                    last = row.0;
-                }
+                sampled.push((ts, pc.unwrap_or_default(), tp.unwrap_or_default(), dk.unwrap_or_default()));
+                last = Some(ts);
             }
             for s in &blob_series {
                 let mut vals = Vec::new();
                 if let Some(idx) = s.strip_prefix("cpu.core.") {
                     if let Ok(i) = idx.parse::<usize>() {
-                        for (ts, pc, _, _) in sampled.iter().copied() {
+                        for (ts, pc, _, _) in &sampled {
                             let arr: Vec<f64> = serde_json::from_str(pc).unwrap_or_default();
                             vals.push((*ts, arr.get(i).copied().unwrap_or(f64::NAN)));
                         }
                     }
                 } else if let Some((bsd, field)) = crate::store::ring::disk_series(s) {
                     let idx = if field == "read_mbs" { 0 } else { 1 };
-                    for (ts, _, _, dk) in sampled.iter().copied() {
+                    for (ts, _, _, dk) in &sampled {
                         let map: BTreeMap<String, [f64; 2]> = serde_json::from_str(dk).unwrap_or_default();
                         vals.push((*ts, map.get(bsd).map(|v| v[idx]).unwrap_or(f64::NAN)));
                     }
                 } else if let Some(tname) = s.strip_prefix("temp.") {
-                    for (ts, _, tp, _) in sampled.iter().copied() {
+                    for (ts, _, tp, _) in &sampled {
                         let arr: Vec<serde_json::Value> = serde_json::from_str(tp).unwrap_or_default();
                         let v = arr.iter().find(|v| v["name"].as_str() == Some(tname)).and_then(|v| v["temp_c"].as_f64()).unwrap_or(f64::NAN);
                         vals.push((*ts, v));
@@ -451,19 +464,20 @@ impl Db {
         let cut_1s = now - 86400;
         let cut_all = now - retention_days.max(1) * 86400;
 
+        let cols = [SAMPLE_COLS, &FAN_COLS, &LEVEL2_COLS].concat();
+        let names = cols.join(", ");
+        let averages = cols.iter().map(|c| format!("AVG({c})")).collect::<Vec<_>>().join(", ");
         // 1s → 1m
         conn.execute(&format!(
             "INSERT OR REPLACE INTO samples_1m (ts, {}, per_core, temps, disks) SELECT ts/60*60, {}, per_core, temps, disks FROM samples_1s WHERE ts < ?1 GROUP BY ts/60*60",
-            SAMPLE_COLS.join(", "),
-            SAMPLE_COLS.iter().map(|c| format!("AVG({})", c)).collect::<Vec<_>>().join(", ")
+            names, averages
         ), params![cut_1s])?;
         conn.execute("DELETE FROM samples_1s WHERE ts < ?1", params![cut_1s])?;
 
         // 1m → 5m（保留期内也降采样，省空间）
         conn.execute(&format!(
             "INSERT OR REPLACE INTO samples_5m (ts, {}, per_core, temps, disks) SELECT ts/300*300, {}, per_core, temps, disks FROM samples_1m WHERE ts < ?1 GROUP BY ts/300*300",
-            SAMPLE_COLS.join(", "),
-            SAMPLE_COLS.iter().map(|c| format!("AVG({})", c)).collect::<Vec<_>>().join(", ")
+            names, averages
         ), params![cut_all])?;
         conn.execute("DELETE FROM samples_1m WHERE ts < ?1", params![cut_all])?;
 
@@ -501,44 +515,58 @@ impl Db {
         Ok(rows.filter_map(|r| r.ok()).collect())
     }
 
-    // ---- hub (M6) ----
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    pub fn hub_upsert_host(&self, host_id: &str, name: &str, device_json: &str) -> anyhow::Result<()> {
-        let conn = self.conn.lock().unwrap();
+    #[test]
+    fn fan_history_keeps_channels_separate_and_preserves_legacy_data() {
+        use crate::types::FanMetrics;
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let t = chrono::Utc::now().timestamp() / 60 * 60 - 120;
+        let names = ["fan.rpm".into(), "fan.0.rpm".into(), "fan.1.rpm".into()];
+        db.conn.lock().unwrap().execute("INSERT INTO samples_1s(ts,fan_rpm) VALUES (?1,990)", [t]).unwrap();
+        let mut f = Frame::default();
+        f.fans.push(FanMetrics { name: "Fan 1".into(), rpm: 0, inferred: false });
+        db.insert_sample(t + 1, &f).unwrap();
+        f.fans[0].rpm = 1240;
+        f.fans.push(FanMetrics { name: "Fan 0".into(), rpm: 1120, inferred: false });
+        db.insert_sample(t + 2, &f).unwrap();
+        let (_, data) = db.query_history(&names, t, t + 2, Some(1)).unwrap();
+        for key in ["fan.rpm", "fan.0.rpm"] {
+            assert_eq!(data[key][0].1, 990.0);
+            assert!(data[key][1].1.is_nan());
+            assert_eq!(data[key][2].1, 1120.0);
+        }
+        assert!(data["fan.1.rpm"][0].1.is_nan());
+        assert_eq!(data["fan.1.rpm"][1].1, 0.0);
+        assert_eq!(data["fan.1.rpm"][2].1, 1240.0);
+        let old = t - 2 * 86400;
+        db.insert_sample(old, &f).unwrap();
+        f.fans[0].rpm = 1400;
+        db.insert_sample(old + 1, &f).unwrap();
+        db.compact(7).unwrap();
+        let (_, history) = db.query_history(&names, old, old + 60, None).unwrap();
+        assert_eq!(history["fan.1.rpm"], [(old, 1320.0)]);
+        assert_eq!(history["fan.0.rpm"], [(old, 1120.0)]);
+        assert_eq!(crate::store::ring::extract_series(&[f], "fan.1.rpm"), [1400.0]);
+    }
+
+    #[test]
+    fn history_keeps_first_blob_sample_and_respects_step() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
         let now = chrono::Utc::now().timestamp();
-        conn.execute(
-            "INSERT INTO hub_hosts (host_id, name, last_seen, device) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(host_id) DO UPDATE SET name=?2, last_seen=?3, device=?4",
-            params![host_id, name, now, device_json],
-        )?;
-        Ok(())
-    }
-
-    pub fn hub_insert_sample(&self, host_id: &str, ts: i64, data: &[u8]) -> anyhow::Result<()> {
-        let conn = self.conn.lock().unwrap();
-        conn.execute("INSERT OR REPLACE INTO hub_samples (host_id, ts, data) VALUES (?1, ?2, ?3)", params![host_id, ts, data.to_vec()])?;
-        Ok(())
-    }
-
-    pub fn hub_list_hosts(&self) -> anyhow::Result<Vec<(String, String, i64, String)>> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT host_id, name, last_seen, device FROM hub_hosts ORDER BY name")?;
-        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?;
-        Ok(rows.filter_map(|r| r.ok()).collect())
-    }
-
-    pub fn hub_latest(&self, host_id: &str) -> anyhow::Result<Option<(i64, String)>> {
-        let conn = self.conn.lock().unwrap();
-        let r: Option<(i64, Vec<u8>)> = conn
-            .query_row("SELECT ts, data FROM hub_samples WHERE host_id = ?1 ORDER BY ts DESC LIMIT 1", params![host_id], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?)))
-            .ok();
-        Ok(r.map(|(ts, data)| (ts, String::from_utf8_lossy(&data).into_owned())))
-    }
-
-    pub fn hub_range(&self, host_id: &str, from: i64, to: i64, step: i64) -> anyhow::Result<Vec<(i64, String)>> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT ts/(?4)*?4 AS b, data FROM hub_samples WHERE host_id=?1 AND ts>=?2 AND ts<=?3 GROUP BY b ORDER BY b")?;
-        let rows = stmt.query_map(params![host_id, from, to, step], |row| Ok((row.get::<_, i64>(0)?, String::from_utf8_lossy(&row.get::<_, Vec<u8>>(1)?).into_owned())))?;
-        Ok(rows.filter_map(|r| r.ok()).collect())
+        let mut frame = Frame::default();
+        frame.cpu.per_core = vec![0.25];
+        for t in now - 2..=now {
+            db.insert_sample(t, &frame).unwrap();
+        }
+        let series = ["cpu.core.0".into(), "disk.disk0.read_mbs".into(), "temp.cpu".into()];
+        let (_, data) = db.query_history(&series, now - 2, now, Some(2)).unwrap();
+        assert_eq!(data["cpu.core.0"], [(now - 2, 0.25), (now, 0.25)]);
+        assert_eq!(data["disk.disk0.read_mbs"].len(), 2);
+        assert_eq!(data["temp.cpu"].len(), 2);
+        db.insert_sample(now + 1, &frame).unwrap();
     }
 }

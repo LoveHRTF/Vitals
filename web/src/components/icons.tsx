@@ -39,9 +39,3 @@ export const IconFan = ({ size = 18, color = "currentColor" }: P) => (
 export const IconGear = ({ size = 18, color = "currentColor" }: P) => (
   <svg {...base(size, color)}><circle cx="12" cy="12" r="3" /><path d="M12 2v2.5M12 19.5V22M22 12h-2.5M4.5 12H2M19.07 4.93l-1.77 1.77M6.7 17.3l-1.77 1.77M19.07 19.07l-1.77-1.77M6.7 6.7 4.93 4.93" /></svg>
 )
-export const IconHub = ({ size = 18, color = "currentColor" }: P) => (
-  <svg {...base(size, color)}><rect x="3" y="4" width="7" height="7" rx="1.5" /><rect x="14" y="4" width="7" height="7" rx="1.5" /><rect x="8.5" y="14" width="7" height="7" rx="1.5" /><path d="M6.5 11v3h11v-3M12 14v-3" /></svg>
-)
-export const IconEvents = ({ size = 18, color = "currentColor" }: P) => (
-  <svg {...base(size, color)}><path d="M8 6h13M8 12h13M8 18h13" /><circle cx="3.5" cy="6" r="1" fill={color} /><circle cx="3.5" cy="12" r="1" fill={color} /><circle cx="3.5" cy="18" r="1" fill={color} /></svg>
-)

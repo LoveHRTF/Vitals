@@ -31,7 +31,7 @@ pub fn key_str(k: &[u8; 4]) -> String {
 /// 一条 AppleSMC 连接。**长期持有复用**：每次读都重新 IOServiceOpen 而不 close 会在十几分钟内
 /// 泄漏上千条连接，内核 SMC client 饱和后所有调用 hang（补27c 教训）。Drop 时 close。
 pub struct Smc {
-    conn: io_connect_t,
+    conn: IoConnect,
     /// key → (size, type)；key info 不变，缓存后每次读只需一次 struct call
     info: HashMap<u32, (u32, u32)>,
 }
@@ -51,7 +51,7 @@ impl Smc {
         let mut found = None;
         for &svc in &svcs {
             if found.is_none() {
-                let mut c: io_connect_t = 0;
+                let mut c: IoConnect = 0;
                 if unsafe { IOServiceOpen(svc, task, 0, &mut c) } == 0 && c != 0 {
                     found = Some(c);
                 }
@@ -62,16 +62,34 @@ impl Smc {
     }
 
     fn call(&self, req: &[u8; 80]) -> Option<[u8; 80]> {
+        self.call_raw(req).ok()
+    }
+
+    /// Err(code)：SMC 自己回的结果码（`RESULT_KEY_NOT_FOUND` = key 不存在）；调用本身失败 → Err(0xFF)
+    fn call_raw(&self, req: &[u8; 80]) -> Result<[u8; 80], u8> {
         let mut reply = [0u8; 80];
         let mut len = 80usize;
         let kr = unsafe {
             IOConnectCallStructMethod(self.conn, SEL, req.as_ptr().cast(), 80, reply.as_mut_ptr().cast(), &mut len)
         };
-        // reply.result@40 != 0：key 不存在（0x84）等
-        if kr != 0 || len != 80 || reply[40] != 0 {
-            return None;
+        if kr != 0 || len != 80 {
+            return Err(0xFF);
         }
-        Some(reply)
+        if reply[40] != 0 {
+            return Err(reply[40]);
+        }
+        Ok(reply)
+    }
+
+    /// SMC 明确回答"没有这个 key"（区别于读失败 / 连接坏了）。
+    pub fn key_absent(&mut self, key: &[u8; 4]) -> bool {
+        if self.info.contains_key(&fourcc(key)) {
+            return false;
+        }
+        let mut req = [0u8; 80];
+        req[0..4].copy_from_slice(&fourcc(key).to_le_bytes());
+        req[42] = CMD_GET_KEY_INFO;
+        self.call_raw(&req) == Err(RESULT_KEY_NOT_FOUND)
     }
 
     fn key_info(&mut self, key: &[u8; 4]) -> Option<(u32, u32)> {
@@ -150,13 +168,32 @@ pub fn decode(dtype: u32, bytes: &[u8]) -> Option<f64> {
     }
 }
 
-/// 整机功率候选键：PSTR（系统总功率）优先；没有再试 PDTR（DC 输入）。
-const POWER_KEYS: [&[u8; 4]; 2] = [b"PSTR", b"PDTR"];
+/// kSMCKeyNotFound
+const RESULT_KEY_NOT_FOUND: u8 = 0x84;
 
-/// GPU 温度键：`Tg` 前缀（M1/M2/M4 代际的 GPU 簇温度键均为 Tg**；M3 的 GPU 键是 Tf1x/Tf2x，
-/// 与 CPU 的 Tf0x/Tf4x 同前缀无法按名区分，M3 走 HID tdev）。
+/// 整机功率候选键，按顺序取第一个有读数的：PSTR（系统总功率）→ PDTR（DC 输入合计）→ PD0R（DC 输入第 0 路）。
+/// PD0R 是给 Mac Studio (M5 Ultra) 准备的：公开 dump 里它的 PSTR / PDTR 恒为 0.0，只有 PD0R 在动
+/// （metaspartan/mactop #96）。本机（M5 Max Studio）三个键都有读数，PD0R 与 PDTR 相等。
+const POWER_KEYS: [&[u8; 4]; 3] = [b"PSTR", b"PDTR", b"PD0R"];
+
+/// 低于这个值当作"这个键没在报数"：笔记本用电池时 PDTR 读 ~0.0001，Ultra Studio 的 PSTR 读 0.0。
+const MIN_BOARD_W: f64 = 0.05;
+
+fn pick_board_power(mut read: impl FnMut(&[u8; 4]) -> Option<f64>) -> Option<f64> {
+    POWER_KEYS.iter().find_map(|k| read(k).filter(|w| w.is_finite() && *w > MIN_BOARD_W && *w < 2000.0))
+}
+
+/// GPU 温度键：`Tg` 前缀。各代具体键名都不一样（M1 `Tg05/Tg0D…`、M2 `Tg0f/Tg0j`、M4 `Tg0G/Tg1U…`、
+/// M5 `Tg0U/Tg1Y…`、M6 `Tg1e/Tg0d…`），同一代里基础款和 Pro/Max 也不同，所以按前缀枚举、不维护键表。
+/// M3 Max 上 Stats 另外把 Tf1x/Tf2x 当 GPU，但它们与 CPU 的 Tf0x/Tf4x 同前缀、按名分不开，不收。
 fn is_gpu_temp_key(k: &[u8; 4]) -> bool {
     k[0] == b'T' && k[1] == b'g'
+}
+
+// Apple Silicon 风道位置键。Ta00 等同前缀键含义不同，不能按前缀推断。
+// https://github.com/dkorunic/iSMC/blob/master/smc/sensors.go#L102-L105
+fn is_airflow_key(k: &[u8; 4]) -> bool {
+    matches!(k, b"TaFL" | b"TaFR" | b"TaRL" | b"TaRR")
 }
 
 fn plausible_temp(v: f64) -> bool {
@@ -171,6 +208,7 @@ pub struct SmcSample {
     pub board_w: Option<f64>,
     /// GPU 温度传感器（键名, °C）
     pub gpu_temps: Vec<(String, f64)>,
+    pub airflow_temps: Vec<(String, f64)>,
 }
 
 pub struct SmcCollector {
@@ -178,21 +216,21 @@ pub struct SmcCollector {
     pub available: bool,
     pub detail: String,
     pub key_count: usize,
-    gpu_keys: Vec<[u8; 4]>,
+    temp_keys: Vec<[u8; 4]>,
 }
 
 impl SmcCollector {
     pub fn new() -> Self {
         let Some(mut smc) = Smc::open() else {
-            return Self { smc: None, available: false, detail: "AppleSMC open failed".into(), key_count: 0, gpu_keys: Vec::new() };
+            return Self { smc: None, available: false, detail: "AppleSMC open failed".into(), key_count: 0, temp_keys: Vec::new() };
         };
         let keys = smc.all_keys();
         if keys.is_empty() {
-            return Self { smc: None, available: false, detail: "AppleSMC opened but #KEY unreadable".into(), key_count: 0, gpu_keys: Vec::new() };
+            return Self { smc: None, available: false, detail: "AppleSMC opened but #KEY unreadable".into(), key_count: 0, temp_keys: Vec::new() };
         }
-        let gpu_keys: Vec<[u8; 4]> = keys.iter().filter(|k| is_gpu_temp_key(k)).copied().collect();
-        let detail = format!("{} keys, {} GPU temp keys (Tg*)", keys.len(), gpu_keys.len());
-        Self { smc: Some(smc), available: true, detail, key_count: keys.len(), gpu_keys }
+        let temp_keys: Vec<[u8; 4]> = keys.iter().filter(|k| is_gpu_temp_key(k) || is_airflow_key(k)).copied().collect();
+        let detail = format!("{} keys, {} GPU/airflow temp keys", keys.len(), temp_keys.len());
+        Self { smc: Some(smc), available: true, detail, key_count: keys.len(), temp_keys }
     }
 
     pub fn sample(&mut self) -> SmcSample {
@@ -200,10 +238,11 @@ impl SmcCollector {
         let mut out = SmcSample::default();
         out.fans = read_fans(smc);
         out.board_w = read_board_power(smc);
-        for k in &self.gpu_keys {
+        for k in &self.temp_keys {
             if let Some(v) = smc.read_f64(k) {
                 if plausible_temp(v) {
-                    out.gpu_temps.push((format!("SMC {}", key_str(k)), v));
+                    let group = if is_airflow_key(k) { &mut out.airflow_temps } else { &mut out.gpu_temps };
+                    group.push((format!("SMC {}", key_str(k)), v));
                 }
             }
         }
@@ -211,9 +250,14 @@ impl SmcCollector {
     }
 }
 
-/// 风扇：FNum 是风扇数的权威键（0 = 无风扇机型）。0 rpm 是真实读数（零转速模式），不过滤。
+/// 风扇：FNum 是风扇数的权威键。0 rpm 是真实读数（零转速模式），不过滤。
+/// 无风扇机型（MacBook Air、MacBook Neo）上 **FNum 这个键根本不存在**（iSMC 的 M3 Air / M5 Air /
+/// Neo dump），所以"SMC 明确说没有 FNum"和"FNum = 0"都算无风扇 → Some(空)；读失败才是 None。
 pub fn read_fans(smc: &mut Smc) -> Option<Vec<FanMetrics>> {
-    let n = smc.read_f64(b"FNum")? as u32;
+    let Some(n) = smc.read_f64(b"FNum") else {
+        return if smc.key_absent(b"FNum") { Some(Vec::new()) } else { None };
+    };
+    let n = n as u32;
     let mut fans = Vec::new();
     for i in 0..n.min(8) {
         let key = [b'F', b'0' + i as u8, b'A', b'c'];
@@ -231,7 +275,7 @@ pub fn read_fans(smc: &mut Smc) -> Option<Vec<FanMetrics>> {
 }
 
 pub fn read_board_power(smc: &mut Smc) -> Option<f64> {
-    POWER_KEYS.iter().find_map(|k| smc.read_f64(k).filter(|w| w.is_finite() && *w > 0.0 && *w < 2000.0))
+    pick_board_power(|k| smc.read_f64(k))
 }
 
 /// 诊断输出（`vitalsd --probe-smc` / `vitals-helper --probe`）：换新机型排查时把这段贴回来。
@@ -242,7 +286,9 @@ pub fn probe_report() -> String {
     };
     let keys = smc.all_keys();
     out.push_str(&format!("#KEY = {}\n", keys.len()));
+    out.push_str(&format!("FNum = {:?}{}\n", smc.read_f64(b"FNum"), if smc.key_absent(b"FNum") { " (key absent → fanless)" } else { "" }));
     out.push_str(&format!("fans: {:?}\n", read_fans(&mut smc)));
+    out.push_str(&format!("board power used = {:?}\n", read_board_power(&mut smc)));
     for k in POWER_KEYS {
         out.push_str(&format!("{} = {:?}\n", key_str(k), smc.read_f64(k)));
     }
@@ -273,6 +319,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn board_power_falls_through_dead_keys() {
+        let pick = |vals: &[(&[u8; 4], f64)]| pick_board_power(|k| vals.iter().find(|(n, _)| *n == k).map(|(_, v)| *v));
+        // 常见情况（本机 M5 Max Studio）：PSTR 有读数
+        assert_eq!(pick(&[(b"PSTR", 84.3), (b"PDTR", 79.5), (b"PD0R", 79.5)]), Some(84.3));
+        // 笔记本用电池：PDTR ≈ 0，PSTR 照常
+        assert_eq!(pick(&[(b"PSTR", 11.2), (b"PDTR", 0.0001), (b"PD0R", 0.0)]), Some(11.2));
+        // Mac Studio (M5 Ultra) 公开 dump：PSTR = PDTR = 0.0，只有 PD0R 在动
+        assert_eq!(pick(&[(b"PSTR", 0.0), (b"PDTR", 0.0), (b"PD0R", 27.4)]), Some(27.4));
+        // PSTR 不存在、用电池：不要把 0.0001 W 当整机功率报出去
+        assert_eq!(pick(&[(b"PDTR", 0.0001), (b"PD0R", 0.0)]), None);
+        assert_eq!(pick(&[]), None);
+    }
+
+    #[test]
+    fn missing_key_is_told_apart_from_a_failed_read() {
+        // 真机上才有 SMC；虚拟机 / CI 跳过
+        let Some(mut smc) = Smc::open() else { return };
+        if smc.key_count() == 0 {
+            return;
+        }
+        assert!(!smc.key_absent(b"#KEY"));
+        assert!(smc.key_absent(b"Zz9q"), "a key that cannot exist must report kSMCKeyNotFound");
+        // 风扇结论必须是确定的：有风扇 → 非空；没有 FNum → Some(空)
+        let fans = read_fans(&mut smc);
+        if smc.key_absent(b"FNum") {
+            assert_eq!(fans.map(|f| f.len()), Some(0));
+        }
+    }
+
+    #[test]
     fn decodes_smc_types() {
         assert_eq!(decode(fourcc(b"flt "), &1356.0f32.to_le_bytes()), Some(1356.0));
         assert_eq!(decode(fourcc(b"ui8 "), &[2]), Some(2.0));
@@ -280,6 +356,16 @@ mod tests {
         assert_eq!(decode(fourcc(b"fpe2"), &[0x15, 0x30]), Some(1356.0));
         assert_eq!(decode(fourcc(b"sp78"), &[0x2d, 0x80]), Some(45.5));
         assert_eq!(decode(fourcc(b"ch8*"), &[1, 2, 3, 4]), None);
+    }
+
+    #[test]
+    fn airflow_keys_are_distinct_from_die_and_gpu() {
+        for k in [b"TaFL", b"TaFR", b"TaRL", b"TaRR"] {
+            assert!(is_airflow_key(k));
+            assert!(!is_gpu_temp_key(k));
+        }
+        assert!(!is_airflow_key(b"Ta00"));
+        assert!(!is_airflow_key(b"Tg08"));
     }
 
     #[test]

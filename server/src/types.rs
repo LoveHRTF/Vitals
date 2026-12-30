@@ -6,6 +6,9 @@ use std::collections::BTreeMap;
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct DeviceInfo {
     pub model: String,
+    /// 产品名（设备树 /product 的 product-name，如 "MacBook Air (13-inch, M2, 2022)"）；读不到为空
+    #[serde(default)]
+    pub product_name: String,
     pub chip: String,
     pub cores: Cores,
     /// 核心类型（按 CPU 索引顺序）；旧快照缺省为空 → 前端回落 cores.p/e
@@ -85,6 +88,12 @@ pub struct CpuMetrics {
     pub freq_p_mhz: Option<f64>,
     #[serde(default)]
     pub freq_e_mhz: Option<f64>,
+    /// 第三级核心（perflevel2）的利用率 / 簇频率。只有三级机型有值：M6 是 Super + Performance +
+    /// Efficiency，这里是 Efficiency。两级机型为 None。
+    #[serde(default)]
+    pub l2_residency: Option<f64>,
+    #[serde(default)]
+    pub freq_l2_mhz: Option<f64>,
     /// powermetrics "CPU Speed Limit" 标志 → 降频中
     #[serde(default)]
     pub throttled: bool,
@@ -200,6 +209,9 @@ pub struct BattMetrics {
 /// 每块 SSD 温度与健康（smartctl -j nvme_smart_health_information_log，60s 慢 tick）
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct SsdInfo {
+    /// Kept out of the per-second snapshot and WebSocket payloads.
+    #[serde(skip)]
+    pub report: Option<std::sync::Arc<serde_json::Value>>,
     pub bsd: String,
     pub model: String,
     pub serial: String,
@@ -248,7 +260,14 @@ pub struct FanMetrics {
     pub inferred: bool,
 }
 
-/// HID AppleVendor 温度传感器原始读数
+impl FanMetrics {
+    // SMC 可能漏读某个 F{i}Ac。用硬件编号关联历史，避免后续风扇前移串线。
+    pub fn index(&self) -> Option<usize> {
+        self.name.strip_prefix("Fan ")?.parse::<usize>().ok().filter(|i| *i < 8)
+    }
+}
+
+/// HID / SMC 温度传感器原始读数
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct TempSensor {
     pub name: String,

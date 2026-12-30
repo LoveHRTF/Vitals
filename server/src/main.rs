@@ -1,8 +1,6 @@
 //! vitalsd CLI。模式：
 //!   vitalsd                        内嵌服务（127.0.0.1:8787）
-//!   vitalsd --serve [--port P] [--lan] [--bind ADDR] [--token T] [--hub-url URL]
-//!   vitalsd --hub [--port P]       多 Mac 聚合 hub
-//!   vitalsd --agent <url> [--agent-token T] [--host-id ID]
+//!   vitalsd --serve [--port P] [--lan] [--bind ADDR] [--token T]
 //!   vitalsd --install-service [--lan] / --uninstall-service
 //!   vitalsd --token                打印当前 token
 
@@ -20,21 +18,12 @@ fn main() -> anyhow::Result<()> {
     let mut lan = false;
     let mut bind: Option<String> = None;
     let mut token: Option<String> = None;
-    let mut agent_url: Option<String> = None;
-    let mut host_id: Option<String> = None;
-    let mut hub_url: Option<String> = None;
     let mut seed_days: i64 = 30;
 
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--serve" => mode = "serve",
-            "--hub" => mode = "hub",
-            "--agent" => {
-                mode = "agent";
-                agent_url = args.get(i + 1).cloned();
-                i += 1;
-            }
             "--install-service" => mode = "install",
             "--uninstall-service" => mode = "uninstall",
             "--token" => mode = "print-token",
@@ -49,18 +38,6 @@ fn main() -> anyhow::Result<()> {
             }
             "--token-value" => {
                 token = args.get(i + 1).cloned();
-                i += 1;
-            }
-            "--agent-token" => {
-                token = args.get(i + 1).cloned();
-                i += 1;
-            }
-            "--host-id" => {
-                host_id = args.get(i + 1).cloned();
-                i += 1;
-            }
-            "--hub-url" => {
-                hub_url = args.get(i + 1).cloned();
                 i += 1;
             }
             "--compact" => mode = "compact",
@@ -89,14 +66,8 @@ fn main() -> anyhow::Result<()> {
                 lan,
                 bind,
                 token,
-                hub_url,
             };
             vitalsd::run_serve(opts)
-        }
-        "hub" => vitalsd::run_hub(if port == 0 { 8788 } else { port }),
-        "agent" => {
-            let url = agent_url.ok_or_else(|| anyhow::anyhow!("--agent needs a url"))?;
-            vitalsd::run_agent(url, token, host_id, port)
         }
         "install" => {
             vitalsd::service::install(lan)?;
@@ -128,11 +99,43 @@ fn main() -> anyhow::Result<()> {
         }
         "probe" => {
             // 新机型排查用：核心拓扑 + HID 温度传感器分组 + SMC 键。不需要 root。
-            println!("model: {}", vitalsd::ffi::mach::sysctl_str("hw.model").unwrap_or_default());
-            println!("chip: {}", vitalsd::ffi::mach::sysctl_str("machdep.cpu.brand_string").unwrap_or_default());
-            println!("\n=== core types (CPU index order) ===");
-            for t in vitalsd::collectors::cpu::core_types() {
-                println!("  {} ({}) ×{}  perflevel{}", t.label, t.name, t.count, t.level);
+            // 在没验证过的机型上跑一遍，把整段输出贴回来即可判断哪条路径没走通。
+            use vitalsd::collectors::cpu;
+            use vitalsd::ffi::mach::{sysctl_str, sysctl_u64};
+            println!("vitalsd {} (build {})", env!("CARGO_PKG_VERSION"), vitalsd::BUILD_ID);
+            println!("model: {}", sysctl_str("hw.model").unwrap_or_default());
+            println!("product: {}", vitalsd::collectors::device::product_name());
+            println!("chip: {}", sysctl_str("machdep.cpu.brand_string").unwrap_or_default());
+            println!("macOS: {}", sysctl_str("kern.osproductversion").unwrap_or_default());
+            println!("\n=== sysctl perf levels ===");
+            for i in 0..sysctl_u64("hw.nperflevels").unwrap_or(0) {
+                println!("  perflevel{}: {:?} ×{}", i,
+                    sysctl_str(&format!("hw.perflevel{}.name", i)).unwrap_or_default(),
+                    sysctl_u64(&format!("hw.perflevel{}.logicalcpu", i)).unwrap_or(0));
+            }
+            println!("\n=== device tree /cpus (logical-cpu-id: cluster-type) ===");
+            let dt = cpu::dt_cpus();
+            if dt.is_empty() {
+                println!("  (none readable)");
+            } else {
+                println!("  {}", dt.iter().map(|c| format!("{}:{}", c.index, c.cluster_type)).collect::<Vec<_>>().join(" "));
+            }
+            let (types, source) = cpu::topology();
+            println!("\n=== core types (CPU index order, from {}) ===", source);
+            let mut start = 0;
+            for t in &types {
+                println!("  cpu{}-{}: {} ({}) ×{}  perflevel{}", start, start + t.count - 1, t.label, t.name, t.count, t.level);
+                start += t.count;
+            }
+            if source != cpu::TOPOLOGY_DT {
+                println!("  !! device tree topology unavailable or inconsistent with sysctl — order above is a guess");
+            }
+            println!("\n=== battery ===");
+            let batt = vitalsd::collectors::BattCollector::new();
+            match batt.sample() {
+                Some(b) => println!("  present={} pct={:?} rate_w={:?}", b.present, b.pct, b.rate_w),
+                None if batt.absent() => println!("  no power sources (desktop)"),
+                None => println!("  !! IOPSCopyPowerSourcesInfo failed"),
             }
             println!("\n=== HID temperature sensors ===");
             let mut tc = vitalsd::collectors::TempCollector::new();

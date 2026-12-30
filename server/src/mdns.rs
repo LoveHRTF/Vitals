@@ -31,19 +31,6 @@ pub fn register(port: u16) -> anyhow::Result<MdnsHandle> {
     Ok(MdnsHandle { daemon, instance })
 }
 
-fn hostname_lower() -> String {
-    std::process::Command::new("hostname")
-        .output()
-        .ok()
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .map(|s| {
-            let s = s.trim().to_lowercase();
-            s.strip_suffix(".local").unwrap_or(&s).replace(' ', "-")
-        })
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "vitals-mac".into())
-}
-
 fn local_ip() -> Option<[u8; 4]> {
     // UDP connect 到公网地址取本地出口 IP（不发包）
     let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;

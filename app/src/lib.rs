@@ -4,7 +4,7 @@
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager};
 
@@ -21,6 +21,9 @@ fn server_port() -> u16 {
 fn http(method: &str, path: &str, body: Option<&str>) -> Result<String, String> {
     let port = server_port();
     let mut stream = std::net::TcpStream::connect(format!("127.0.0.1:{}", port)).map_err(|e| e.to_string())?;
+    let timeout = Some(std::time::Duration::from_secs(3));
+    stream.set_read_timeout(timeout).map_err(|e| e.to_string())?;
+    stream.set_write_timeout(timeout).map_err(|e| e.to_string())?;
     let mut req = format!("{} {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n", method, path, port);
     match body {
         Some(b) => {
@@ -96,7 +99,7 @@ pub fn run() {
             let port = server_port();
             std::thread::spawn(move || {
                 loop {
-                    let opts = vitalsd::ServeOpts { port, lan: false, bind: None, token: None, hub_url: None };
+                    let opts = vitalsd::ServeOpts { port, lan: false, bind: None, token: None };
                     match vitalsd::run_serve(opts) {
                         Ok(()) => break, // ctrl_c 正常退出 → 整个 app 也在退
                         Err(e) => {
@@ -133,12 +136,41 @@ pub fn run() {
                 let _ = w.navigate(url);
             }
 
-            // 托盘
-            let open_item = MenuItem::with_id(app, "open", "打开 Vitals", true, None::<&str>)?;
+            let zh = vitalsd::Config::load().language == vitalsd::config::Language::Zh;
+            let open_item = MenuItem::with_id(app, "open", if zh { "打开 Vitals" } else { "Open Vitals" }, true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
-            let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-            // 补28：LAN / 开机自启 开关从托盘菜单移除（用户反馈：顶部 toolbar 不该有这两项）
+            let quit_item = MenuItem::with_id(app, "quit", if zh { "退出" } else { "Quit Vitals" }, true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open_item, &sep, &quit_item])?;
+
+            // Keep the native Edit, Window and Help menus and their system shortcuts.
+            let english = CheckMenuItem::with_id(app, "lang-en", "English", true, !zh, None::<&str>)?;
+            let chinese = CheckMenuItem::with_id(app, "lang-zh", "简体中文", true, zh, None::<&str>)?;
+            let language = Submenu::with_items(app, "Language / 语言", true, &[&english, &chinese])?;
+            let main_menu = Menu::default(app.handle())?;
+            main_menu.insert(&language, 1)?;
+            app.set_menu(main_menu)?;
+            app.on_menu_event(move |app, event| {
+                let code = match event.id.as_ref() {
+                    "lang-en" => "en",
+                    "lang-zh" => "zh",
+                    _ => return,
+                };
+                let updated = set_config(serde_json::json!({ "language": code }));
+                let zh = match updated {
+                    Ok(cfg) => cfg["language"] == "zh",
+                    Err(err) => {
+                        eprintln!("Could not change language: {err}");
+                        vitalsd::Config::load().language == vitalsd::config::Language::Zh
+                    }
+                };
+                let _ = english.set_checked(!zh);
+                let _ = chinese.set_checked(zh);
+                let _ = open_item.set_text(if zh { "打开 Vitals" } else { "Open Vitals" });
+                let _ = quit_item.set_text(if zh { "退出" } else { "Quit Vitals" });
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.eval("window.dispatchEvent(new Event('vitals-language'))");
+                }
+            });
 
             let tray_icon = tauri::image::Image::from_bytes(TRAY_ICON_PNG)?;
             let tray = TrayIconBuilder::with_id("vitals-tray")

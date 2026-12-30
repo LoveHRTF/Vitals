@@ -1,5 +1,6 @@
-// 逐核 CPU 利用率热力图（DESIGN §6：单色相 sequential 渐变，绿 ramp 浅→深）
-// canvas 渲染：行 = 核（按服务端 core_types 的顺序与标签），列 = 时间桶。
+import { tr } from '../i18n'
+// {tr('CPU utilization by core', '逐核 CPU 利用率热力图')}（DESIGN §6：单色相 sequential 渐变，绿 ramp 浅→深）
+// canvas 渲染：{tr('Rows: cores', '行 = 核')} (按服务端 core_types 的顺序与标签），列 = 时间桶。
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { coreGroups, coreLabel } from '../cores'
@@ -116,15 +117,15 @@ export function Heatmap({ from, to }: { from: number; to: number }) {
   return (
     <div className="heatmap-wrap" style={{ marginTop: 16 }}>
       <div className="section-title" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-        逐核 CPU 利用率热力图
+        {tr('CPU utilization by core', '逐核 CPU 利用率热力图')}
         <button className="icon-btn" style={{ width: 'auto', padding: '2px 8px', fontSize: 11 }}
           onClick={() => setRangeLabel((l) => (l === '24h' ? '7d' : '24h'))}>
-          {rangeLabel === '24h' ? '切 7d' : '切 24h'}
+          {rangeLabel === '24h' ? tr('Show 7d', '切 7d') : tr('Show 24h', '切 24h')}
         </button>
         {hoverInfo && <span style={{ color: 'var(--text2)', fontWeight: 400 }}>{hoverInfo}</span>}
       </div>
       <canvas ref={canvasRef} onMouseMove={onMove} onMouseLeave={() => setHoverInfo(null)} />
-      <div className="hint">行 = 核（{groups.map((g) => `${g.label}×${g.count}`).join(' · ')}）· 列 = 时间桶 · 绿越深利用率越高</div>
+      <div className="hint">{tr('Rows: cores', '行 = 核')} ({groups.map((g) => `${g.label}×${g.count}`).join(' · ')}) · {tr('Columns: time intervals · Darker green means higher utilization', '列 = 时间桶 · 绿越深利用率越高')}</div>
     </div>
   )
 }

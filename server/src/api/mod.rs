@@ -26,17 +26,23 @@ pub struct AppState {
     pub mdns: Mutex<Option<crate::mdns::MdnsHandle>>,
     pub device: crate::types::DeviceInfo,
     pub last_snapshot: Mutex<Snapshot>,
-    /// serve 模式下 /api/v1/hub/* 的代理目标（None → http://127.0.0.1:8788）
-    pub hub_url: Mutex<Option<String>>,
     /// 本次启动带了 --lan：只对本进程生效，不写回 config.json。
     /// 以前 --lan 会持久化 lan_enabled=true，而界面已无关闭开关 → 用过一次就永久暴露。
     pub lan_override: bool,
+    /// 启动时给了 --bind：监听地址由用户指定，远程请求是否可达不归 LAN 开关管。
+    pub bind_override: bool,
 }
 
 impl AppState {
     /// 实际是否暴露到 LAN：持久化配置（POST /api/v1/config 设的）或本次启动的 --lan
     pub fn lan_effective(&self) -> bool {
         self.lan_override || self.config.read().unwrap().lan_enabled
+    }
+
+    /// 非 loopback 请求是否应被受理。关掉 LAN 后 listener 重新绑定到 127.0.0.1，但已建立的
+    /// keep-alive 连接和 WebSocket 仍然活着，所以每个请求、每一帧都要再问一次。
+    pub fn remote_allowed(&self) -> bool {
+        self.bind_override || self.lan_effective()
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -77,8 +83,8 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
         mdns: Mutex::new(None),
         device: device.clone(),
         last_snapshot: Mutex::new(Snapshot::default()),
-        hub_url: Mutex::new(opts.hub_url.clone()),
         lan_override: opts.lan,
+        bind_override: opts.bind.is_some(),
     });
 
     // 重启自动注释（ROADMAP 功能 #10）：uptime < 1h → 写一条 kind=service 注释
@@ -173,7 +179,6 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
                     last = Some(cur);
                     let mut h = st.mdns.lock().unwrap();
                     *h = if lan {
-                        let port = st.config.read().unwrap().port;
                         match crate::mdns::register(port) {
                             Ok(handle) => {
                                 tracing::info!("mDNS registered _vitals._tcp port {}", port);
@@ -248,7 +253,6 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// hub 模式下复用的状态（见 hub.rs）——这里只放 serve 用到的公共件
 pub fn build_spa_response(path: &str) -> axum::response::Response {
     use axum::http::{header, StatusCode};
     let asset = assets::get(path);

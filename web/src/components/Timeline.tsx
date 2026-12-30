@@ -1,3 +1,4 @@
+import { tr } from '../i18n'
 // state timeline（DESIGN §6）：内存压力 / 电池充放电 彩色带。
 import { useEffect, useRef } from 'react'
 import { api } from '../api'
@@ -75,7 +76,7 @@ export function Timeline({ kind, from, to }: { kind: 'pressure' | 'battery'; fro
         }
         ctx.fillStyle = isDark ? '#9aa0a6' : '#5f6368'
         ctx.font = '10px -apple-system, sans-serif'
-        ctx.fillText('充电(蓝)/放电(绿) · 下线 = 电量%', 4, cssH - 4)
+        ctx.fillText(tr('Charging (blue) / discharging (green) · Lower line shows charge %', '充电(蓝)/放电(绿) · 下线 = 电量%'), 4, cssH - 4)
       }
     }).catch(() => {})
     return () => { cancelled = true }
@@ -83,7 +84,7 @@ export function Timeline({ kind, from, to }: { kind: 'pressure' | 'battery'; fro
 
   return (
     <div className="timeline-wrap" style={{ marginTop: 16 }}>
-      <div className="section-title">{kind === 'pressure' ? '内存压力时间线' : '电池充放电时间线'}</div>
+      <div className="section-title">{kind === 'pressure' ? tr('Memory pressure over time', '内存压力时间线') : tr('Charging history', '电池充放电时间线')}</div>
       <canvas ref={cvRef} />
     </div>
   )

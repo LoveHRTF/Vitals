@@ -24,6 +24,13 @@ pub struct PowerState {
     pub cluster_freq: std::collections::BTreeMap<char, f64>,
     /// 当前采样块内已见过的簇（同类型多簇取大用；新块开始时清空）
     block_seen: std::collections::BTreeSet<char>,
+    /// 各簇 HW active frequency（MHz），键 = 簇全名（"E" / "P0" / "P1" / "S"…）
+    pub clusters: std::collections::BTreeMap<String, f64>,
+    /// CPU 序号 → 所在簇全名：powermetrics 在每个簇头后面列出该簇的 "CPU n frequency" 行。
+    /// 有了它，簇频率就能按 CPU 序号对到核心类型上，不依赖簇名字母与 sysctl 名字碰巧相同。
+    pub cpu_cluster: std::collections::BTreeMap<u32, String>,
+    /// 正在解析的簇（"CPU n" 行归它）
+    cur_cluster: Option<String>,
     /// GPU HW active residency %（= GPU 利用率，macOS 27 唯一路径）
     pub gpu_util: Option<f64>,
     /// CPU Speed Limit 出现 → 正在降频
@@ -220,7 +227,6 @@ pub fn revoke_sudoers() -> anyhow::Result<String> {
 
 /// 连 root 特权助手 socket（补22）：收 {"pm": line} 喂 parse_line，{"fans": [...]} 存真实风扇。
 async fn run_helper(state: &Arc<Mutex<PowerState>>) -> anyhow::Result<()> {
-    use tokio::io::AsyncReadExt;
     let stream = tokio::net::UnixStream::connect(HELPER_SOCK).await?;
     let (rd, mut wr) = stream.into_split();
     let mut lines = BufReader::new(rd).lines();
@@ -344,11 +350,44 @@ fn watts_after_colon(s: &str) -> Option<f64> {
     })
 }
 
-/// "E-Cluster HW active frequency: …" / "P0-Cluster …" / "S-Cluster …" → 簇类型字母
-fn cluster_letter(line: &str) -> Option<char> {
+/// "E-Cluster HW active frequency: …" / "P0-Cluster …" / "S-Cluster …" → 簇全名（"E" / "P0" / "S"）
+fn cluster_name(line: &str) -> Option<String> {
     let lower = line.to_ascii_lowercase();
     let idx = lower.find("-cluster hw active frequency:")?;
-    line[..idx].trim().chars().find(|c| c.is_ascii_alphabetic()).map(|c| c.to_ascii_uppercase())
+    let name = line[..idx].trim();
+    if name.is_empty() { None } else { Some(name.to_ascii_uppercase()) }
+}
+
+/// "CPU 12 frequency: 4607 MHz" → 12
+fn cpu_index(lower: &str) -> Option<u32> {
+    let rest = lower.trim_start().strip_prefix("cpu ")?;
+    let (num, tail) = rest.split_once(' ')?;
+    if !tail.starts_with("frequency:") {
+        return None;
+    }
+    num.parse().ok()
+}
+
+/// 某一级核心（perflevel）的簇频率：取该级所含 CPU 所在各簇的最大值。
+/// powermetrics 没给 "CPU n" 行时回落到按簇名首字母 = 核心类型标签匹配。
+pub fn level_freq(types: &[crate::types::CoreType], ps: &PowerState, level: u32) -> Option<f64> {
+    if !ps.cpu_cluster.is_empty() {
+        let mut best: Option<f64> = None;
+        let mut start = 0u32;
+        for t in types {
+            if t.level == level {
+                for (_, cluster) in ps.cpu_cluster.range(start..start + t.count) {
+                    if let Some(f) = ps.clusters.get(cluster) {
+                        best = Some(best.map_or(*f, |b| b.max(*f)));
+                    }
+                }
+            }
+            start += t.count;
+        }
+        return best;
+    }
+    let label = types.iter().find(|t| t.level == level)?.label.chars().next()?;
+    ps.cluster_freq.get(&label).copied()
 }
 
 /// 解析一行 powermetrics 输出，就地更新 state。返回是否有有效字段被写入。
@@ -359,6 +398,13 @@ fn parse_line(s: &mut PowerState, line: &str) -> bool {
     if lower.contains("sampled system activity") {
         s.throttled = false;
         s.block_seen.clear();
+        s.cur_cluster = None;
+        return false;
+    }
+    if let Some(cpu) = cpu_index(&lower) {
+        if let Some(c) = s.cur_cluster.clone() {
+            s.cpu_cluster.insert(cpu, c);
+        }
         return false;
     }
     if lower.contains("cpu power:") {
@@ -385,8 +431,11 @@ fn parse_line(s: &mut PowerState, line: &str) -> bool {
     if lower.contains("combined power") {
         return false; // 不用聚合值，自己加
     }
-    if let Some(letter) = cluster_letter(line) {
+    if let Some(name) = cluster_name(line) {
+        let Some(letter) = name.chars().find(|c| c.is_ascii_alphabetic()) else { return false };
+        s.cur_cluster = Some(name.clone());
         if let Some(v) = num_after_colon(line) {
+            s.clusters.insert(name, v);
             // 同一采样块内同类型多簇（P0/P1）取大；新块的第一条直接覆盖（旧代码跨块取 max，频率只升不降）
             let cur = if s.block_seen.contains(&letter) { s.cluster_freq.get(&letter).copied() } else { None };
             s.cluster_freq.insert(letter, cur.map_or(v, |old| old.max(v)));
@@ -440,6 +489,118 @@ mod tests {
         // 新块里频率下降要能跟着降（旧代码跨块取 max，只升不降）
         assert!(parse_line(&mut s, "P0-Cluster HW active frequency: 1200 MHz"));
         assert_eq!(s.cluster_freq.get(&'P'), Some(&1200.0));
+    }
+
+    fn feed(text: &str) -> PowerState {
+        let mut s = PowerState::default();
+        for line in text.lines() {
+            parse_line(&mut s, line);
+        }
+        s
+    }
+    fn types(spec: &[(&str, u32, u32)]) -> Vec<crate::types::CoreType> {
+        spec.iter().map(|(l, n, lv)| crate::types::CoreType { label: l.to_string(), name: l.to_string(), count: *n, level: *lv }).collect()
+    }
+
+    #[test]
+    fn real_m5_max_sample_block() {
+        // 本机实采（Mac17,14，macOS 27.2，特权助手转发的 powermetrics 原文）
+        let s = feed(include_str!("fixtures/powermetrics_m5_max_macos27.txt"));
+        assert_eq!(s.cpu_w, Some(17.177));
+        assert_eq!(s.gpu_w, Some(64.409)); // GPU 段里的那一行在后，以它为准
+        assert_eq!(s.ane_w, Some(0.0));
+        assert_eq!(s.gpu_util, Some(99.12));
+        assert!(!s.throttled);
+        assert_eq!(s.clusters.get("P0"), Some(&2033.0));
+        assert_eq!(s.clusters.get("P1"), Some(&1708.0));
+        assert_eq!(s.clusters.get("S"), Some(&4290.0));
+        // CPU 0–5 → P0，6–11 → P1，12–17 → S
+        assert_eq!(s.cpu_cluster.len(), 18);
+        assert_eq!(s.cpu_cluster[&0], "P0");
+        assert_eq!(s.cpu_cluster[&11], "P1");
+        assert_eq!(s.cpu_cluster[&12], "S");
+        // 拓扑：序号 0–11 是 Performance（perflevel1），12–17 是 Super（perflevel0）
+        let t = types(&[("P", 12, 1), ("S", 6, 0)]);
+        assert_eq!(level_freq(&t, &s, 0), Some(4290.0));
+        assert_eq!(level_freq(&t, &s, 1), Some(2033.0)); // P0 / P1 取大
+        assert_eq!(level_freq(&t, &s, 2), None);
+    }
+
+    #[test]
+    fn line_shapes_across_chips_and_macos_versions() {
+        // 行的形状照公开贴出的 powermetrics 原文写（数值是编的）。
+        // M1 / macOS 12：多出 "X-Cluster Power"、"DRAM Power"、"Package Power"，没有 "Combined Power"，
+        // idle 行在 active 行前面。
+        let s = feed("*** Sampled system activity (Fri Nov 10 12:37:08 2023 +0100) (104.51ms elapsed) ***\n\
+            **** Processor usage ****\n\
+            E-Cluster Power: 105 mW\nE-Cluster HW active frequency: 1483 MHz\n\
+            E-Cluster HW active residency:  48.84% (600 MHz:   0% 972 MHz:  40%)\nE-Cluster idle residency:  51.16%\n\
+            E-Cluster instructions retired: 8.64749e+07\n\
+            CPU 0 frequency: 1392 MHz\nCPU 0 idle residency:  79.26%\nCPU 0 active residency:  20.74% (600 MHz:   0%)\n\
+            CPU 1 frequency: 1503 MHz\nCPU 2 frequency: 1305 MHz\nCPU 3 frequency: 1490 MHz\n\
+            P-Cluster Power: 842 mW\nP-Cluster HW active frequency: 2247 MHz\n\
+            CPU 4 frequency: 2636 MHz\nCPU 5 frequency: 2734 MHz\nCPU 6 frequency: 2507 MHz\nCPU 7 frequency: 2618 MHz\n\
+            ANE Power: 0 mW\nDRAM Power: 220 mW\nCPU Power: 947 mW\nGPU Power: 153 mW\nPackage Power: 1473 mW\n");
+        assert_eq!((s.cpu_w, s.gpu_w, s.ane_w), (Some(0.947), Some(0.153), Some(0.0)));
+        let m1 = types(&[("E", 4, 1), ("P", 4, 0)]);
+        assert_eq!((level_freq(&m1, &s, 0), level_freq(&m1, &s, 1)), (Some(2247.0), Some(1483.0)));
+
+        // M3 Max / M2 Pro：多出 "Online" 和 "down residency" 行；Pro/Max 是 E + P0 + P1 三个簇
+        let s = feed("E-Cluster Online: 100%\nE-Cluster HW active frequency: 1100 MHz\nE-Cluster down residency:   0.00%\n\
+            CPU 0 frequency: 1090 MHz\nCPU 0 down residency:   0.00%\nCPU 1 frequency: 1090 MHz\nCPU 2 frequency: 1090 MHz\nCPU 3 frequency: 1090 MHz\n\
+            P0-Cluster Online: 100%\nP0-Cluster HW active frequency: 3000 MHz\nCPU 4 frequency: 3000 MHz\nCPU 5 frequency: 3000 MHz\n\
+            P1-Cluster HW active frequency: 3600 MHz\nCPU 6 frequency: 3600 MHz\nCPU 7 frequency: 3600 MHz\n");
+        assert_eq!((level_freq(&m1, &s, 0), level_freq(&m1, &s, 1)), (Some(3600.0), Some(1100.0)));
+
+        // M1 / M2 Ultra：E0, P0, P1, E1, P2, P3 六个簇，E 核分在 CPU 0–1 和 10–11
+        let s = feed("E0-Cluster HW active frequency: 1000 MHz\nCPU 0 frequency: 1000 MHz\nCPU 1 frequency: 1000 MHz\n\
+            P0-Cluster HW active frequency: 2000 MHz\nCPU 2 frequency: 1 MHz\nCPU 3 frequency: 1 MHz\nCPU 4 frequency: 1 MHz\nCPU 5 frequency: 1 MHz\n\
+            P1-Cluster HW active frequency: 2100 MHz\nCPU 6 frequency: 1 MHz\nCPU 7 frequency: 1 MHz\nCPU 8 frequency: 1 MHz\nCPU 9 frequency: 1 MHz\n\
+            E1-Cluster HW active frequency: 1300 MHz\nCPU 10 frequency: 1300 MHz\nCPU 11 frequency: 1300 MHz\n\
+            P2-Cluster HW active frequency: 3100 MHz\nCPU 12 frequency: 1 MHz\nCPU 13 frequency: 1 MHz\nCPU 14 frequency: 1 MHz\nCPU 15 frequency: 1 MHz\n\
+            P3-Cluster HW active frequency: 2900 MHz\nCPU 16 frequency: 1 MHz\nCPU 17 frequency: 1 MHz\nCPU 18 frequency: 1 MHz\nCPU 19 frequency: 1 MHz\n");
+        let ultra = types(&[("E", 2, 1), ("P", 8, 0), ("E", 2, 1), ("P", 8, 0)]);
+        assert_eq!(s.clusters.len(), 6);
+        assert_eq!((level_freq(&ultra, &s, 0), level_freq(&ultra, &s, 1)), (Some(3100.0), Some(1300.0)));
+
+        // 基础款 M5：macOS 26.0/26.1 的簇名是 E + P，26.4 起是 E + S；sysctl 那边的名字是 Super。
+        // 两种簇名都要对到 S 这一级 —— 靠 "CPU n" 行，不靠首字母。
+        let m5 = types(&[("E", 6, 1), ("S", 4, 0)]);
+        for fast in ["P", "S"] {
+            let s = feed(&format!("E-Cluster HW active frequency: 1200 MHz\nCPU 0 frequency: 1 MHz\nCPU 5 frequency: 1 MHz\n\
+                {fast}-Cluster HW active frequency: 4100 MHz\nCPU 6 frequency: 1 MHz\nCPU 9 frequency: 1 MHz\n"));
+            assert_eq!((level_freq(&m5, &s, 0), level_freq(&m5, &s, 1)), (Some(4100.0), Some(1200.0)), "{fast}-Cluster");
+        }
+        // M5 Pro / Max 刚上市时的簇名据报是 M0 / M1 + P（"P" 是 Super 核！）
+        let m5max = types(&[("P", 12, 1), ("S", 6, 0)]);
+        let s = feed("M0-Cluster HW active frequency: 2000 MHz\nCPU 0 frequency: 1 MHz\nM1-Cluster HW active frequency: 1700 MHz\nCPU 6 frequency: 1 MHz\n\
+            P-Cluster HW active frequency: 4300 MHz\nCPU 12 frequency: 1 MHz\n");
+        assert_eq!((level_freq(&m5max, &s, 0), level_freq(&m5max, &s, 1)), (Some(4300.0), Some(2000.0)));
+
+        // M6 三级：E 0–5、S 6–7、P 8–11（文本输出没有公开样本，簇名是按前几代的规律假设的）
+        let m6 = types(&[("E", 6, 2), ("S", 2, 0), ("P", 4, 1)]);
+        let s = feed("E-Cluster HW active frequency: 1500 MHz\nCPU 0 frequency: 1 MHz\n\
+            S-Cluster HW active frequency: 4200 MHz\nCPU 6 frequency: 1 MHz\nP-Cluster HW active frequency: 3100 MHz\nCPU 8 frequency: 1 MHz\n");
+        assert_eq!((level_freq(&m6, &s, 0), level_freq(&m6, &s, 1), level_freq(&m6, &s, 2)), (Some(4200.0), Some(3100.0), Some(1500.0)));
+    }
+
+    #[test]
+    fn cluster_frequency_follows_cpu_indices_not_names() {
+        // 簇名与核心类型标签对不上也没关系：按 "CPU n" 行归属
+        let s = feed("X0-Cluster HW active frequency: 1000 MHz\nCPU 0 frequency: 990 MHz\nCPU 1 frequency: 990 MHz\n\
+                      Y-Cluster HW active frequency: 3000 MHz\nCPU 2 frequency: 2990 MHz\nCPU 3 frequency: 2990 MHz\n");
+        let t = types(&[("E", 2, 1), ("P", 2, 0)]);
+        assert_eq!(level_freq(&t, &s, 0), Some(3000.0));
+        assert_eq!(level_freq(&t, &s, 1), Some(1000.0));
+        // 没有 "CPU n" 行：回落到簇名首字母 = 标签
+        let s = feed("E-Cluster HW active frequency: 1100 MHz\nP-Cluster HW active frequency: 3200 MHz\n");
+        assert!(s.cpu_cluster.is_empty());
+        assert_eq!(level_freq(&t, &s, 0), Some(3200.0));
+        assert_eq!(level_freq(&t, &s, 1), Some(1100.0));
+        // "CPU n active residency" 之类的行不算
+        assert_eq!(cpu_index("cpu 3 active residency:  12.00%"), None);
+        assert_eq!(cpu_index("cpu power: 3233 mw"), None);
+        assert_eq!(cpu_index("cpu 17 frequency: 4607 mhz"), Some(17));
     }
 
     #[test]

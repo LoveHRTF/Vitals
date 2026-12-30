@@ -4,8 +4,18 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    #[default]
+    En,
+    Zh,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Config {
+    #[serde(default)]
+    pub language: Language,
     pub port: u16,
     pub lan_enabled: bool,
     pub token: String,
@@ -25,7 +35,7 @@ pub struct Config {
     /// 自定义序列卡（R2.3 元功能：series picker，值如 "cpu.load1"）
     #[serde(default)]
     pub custom_series: Vec<String>,
-    /// 顶栏时间控件（Live 徽章 + 预设 + 自定义区间）默认开（用户反馈 2026-12-29：
+    /// 顶栏时间控件（预设 + 自定义区间）默认开（用户反馈 2026-12-29：
     /// "选择时间段的没让我默认关掉"）；设置里可关。
     #[serde(default = "default_true")]
     pub toolbar_time_controls: bool,
@@ -60,6 +70,7 @@ impl Default for Config {
             card_order: Vec::new(),
             card_sizes: std::collections::HashMap::new(),
             custom_series: Vec::new(),
+            language: Language::En,
             toolbar_time_controls: true,
             tray_readout: false,
             log_retention_days: default_retention_days(),

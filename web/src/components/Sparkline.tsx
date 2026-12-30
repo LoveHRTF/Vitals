@@ -4,7 +4,7 @@
 import { useMemo, useRef, useState } from 'react'
 
 export interface SparkPoint { t: number; v: number }
-export interface SparkSeries { points: SparkPoint[]; color: string; label?: string }
+export interface SparkSeries { points: SparkPoint[]; color: string; label?: string; dash?: number[] }
 
 interface Props {
   points: SparkPoint[]
@@ -16,7 +16,8 @@ interface Props {
   xDomain?: [number, number]
   /** 固定纵轴（CPU 卡模式 0–100%）；缺省按数据自动缩放 */
   yDomain?: [number, number]
-  /** 纵轴下限（rpm/速率类非负量；防 idle 全 0 时自动轴出负刻度） */
+  /** 纵轴下限**固定**为该值（用户反馈 2026-12-29：功耗/rpm/速率/进程数等非负量从 0 起轴；
+   *  旧语义只防负刻度——idle 数据 min 0.3W 时轴仍从 0.3 开始） */
   yFloor?: number
   /** 多序列（补17）：提供时按线渲染（无面积填充），单序列走 points/color */
   multi?: SparkSeries[]
@@ -40,8 +41,8 @@ export function Sparkline({ points, color, height = 44, formatValue, formatTime,
     }
     if (!isFinite(mn)) { mn = 0; mx = 0 }
     if (yDomain) { mn = yDomain[0]; mx = yDomain[1] }
-    // 用户反馈 2026-12-29：纵轴下限钳制（风扇 rpm/硬盘速率 idle 全 0 → 自动轴 ±0.5 出负数刻度）
-    if (yFloor != null) { mn = Math.max(mn, yFloor); if (mx < mn) mx = mn }
+    // 用户反馈 2026-12-29：yFloor = 轴下限固定值（非负量从 0 起轴，不再随数据 min 上移）
+    if (yFloor != null) { mn = yFloor; if (mx < mn) mx = mn }
     if (mx - mn < 1e-9) {
       if (yFloor != null) { mx = mn > 0 ? mn * 1.25 : 1 } // 全 0 数据：轴 0..1，不冒负数
       else { mn -= 0.5; mx += 0.5 }
@@ -140,10 +141,29 @@ export function Sparkline({ points, color, height = 44, formatValue, formatTime,
           )}
           <div ref={plotRef} className="spark-plot" onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
             <svg viewBox={`0 0 ${W} ${height}`} preserveAspectRatio="none">
+              {/* 固定上限的图（yDomain：CPU/GPU 0–100 / 内存 0–总内存 / 电池 0–100）：
+                  上下限实线 + 每 20% 虚线，secondary 色（用户反馈 2026-12-29） */}
+              {yDomain && (
+                <g>
+                  {[0, 0.2, 0.4, 0.6, 0.8, 1].map((f) => {
+                    const y = height - 3 - f * (height - 6)
+                    const edge = f === 0 || f === 1
+                    return (
+                      <line
+                        key={f} x1={0} x2={W} y1={y} y2={y}
+                        stroke="var(--text2)" strokeWidth={1}
+                        opacity={edge ? 0.45 : 0.22}
+                        strokeDasharray={edge ? undefined : '3 3'}
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    )
+                  })}
+                </g>
+              )}
               {paths.map((p, i) => (
                 <g key={i}>
                   {p.filled && <path d={p.area} fill={p.color} opacity={0.12} />}
-                  <path d={p.d} fill="none" stroke={p.color} strokeWidth={multi ? 1.5 : 2} vectorEffect="non-scaling-stroke" />
+                  <path d={p.d} fill="none" stroke={p.color} strokeDasharray={series[i].dash?.join(" ")} strokeWidth={multi ? 1.5 : 2} vectorEffect="non-scaling-stroke" />
                 </g>
               ))}
               {hover && (

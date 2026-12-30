@@ -1,9 +1,8 @@
+import { tr } from './i18n'
 import React, { useEffect } from 'react'
 import { api } from './api'
 import { About } from './components/About'
-import { Events } from './components/Events'
 import { ExpandedView } from './components/ExpandedChart'
-import { HubView } from './components/HubView'
 import { Monitor } from './components/Monitor'
 import { TopBar } from './components/TopBar'
 import { useStore } from './store'
@@ -26,9 +25,9 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { 
     if (this.state.error) {
       return (
         <div className="error-screen">
-          <h2>界面出了点问题</h2>
+          <h2>{tr('Something went wrong', '界面出了点问题')}</h2>
           <p className="error-msg">{String(this.state.error.message ?? this.state.error)}</p>
-          <button onClick={() => window.location.reload()}>重新加载</button>
+          <button onClick={() => window.location.reload()}>{tr('Reload', '重新加载')}</button>
         </div>
       )
     }
@@ -37,7 +36,10 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { 
 }
 
 export default function App() {
-  const { view, setSnapshot, setConfig } = useStore()
+  const { view, setSnapshot, setConfig, config } = useStore()
+
+  const language = config?.language ?? 'en'
+  useEffect(() => { document.documentElement.lang = language === 'zh' ? 'zh-CN' : 'en' }, [language])
 
   // JS 错误遥测（白屏排查）+ WS 断连 watchdog
   useEffect(() => {
@@ -80,15 +82,14 @@ export default function App() {
   // 首屏：snapshot + config；WS 启动
   useEffect(() => {
     api.snapshot().then(setSnapshot).catch(() => {})
-    api.config().then(setConfig).catch(() => {})
+    const refreshConfig = () => api.config().then(setConfig).catch(() => {})
+    refreshConfig()
+    window.addEventListener('vitals-language', refreshConfig)
     startWs()
-    // snapshot 1s 轮询（所有模式）：WS 帧是 live 主路径，但 snapshot 还喂 memTotal/pressure/
-    // battery/fan 这些不走 lv 的字段；且 hist 模式下 WS 帧停更时它也是兜底。之前只在 live 轮询
-    // → 切到 hist 后 snapshot 冻住。
     const iv = setInterval(() => {
       api.snapshot().then(setSnapshot).catch(() => {})
     }, 1000)
-    return () => { clearInterval(iv); stopWs() }
+    return () => { clearInterval(iv); stopWs(); window.removeEventListener('vitals-language', refreshConfig) }
   }, [setSnapshot, setConfig])
 
   return (
@@ -98,8 +99,6 @@ export default function App() {
       <div className="main">
         {view === 'monitor' && <Monitor />}
         {view === 'about' && <About />}
-        {view === 'hub' && <HubView />}
-        {view === 'events' && <Events />}
       </div>
       <ExpandedView />
     </div>

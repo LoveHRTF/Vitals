@@ -95,7 +95,7 @@ impl WifiCollector {
             // transmitRate -> double：arm64 浮点返回在 d0，isize 读法会拿垃圾 → 同符号 transmute 成 f64 返回
             if trace { eprintln!("[wifi] txrate…"); }
             let txrate: f64 = {
-                let addr = objc_msgSend as usize;
+                let addr = objc_msgSend as *const ();
                 let f: extern "C" fn(*mut c_void, *mut c_void, ...) -> f64 = std::mem::transmute(addr);
                 f(first, sel_registerName(b"transmitRate\0".as_ptr() as *const c_char))
             };

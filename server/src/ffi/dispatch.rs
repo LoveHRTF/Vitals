@@ -4,31 +4,29 @@
 use libc::{c_char, c_void};
 use std::sync::Arc;
 
-use super::mach::kern_return_t;
-
-pub type dispatch_object_t = *mut c_void;
-pub type dispatch_queue_t = *mut c_void;
-pub type dispatch_source_t = *mut c_void;
+pub type DispatchObject = *mut c_void;
+pub type DispatchQueue = *mut c_void;
+pub type DispatchSource = *mut c_void;
 
 extern "C" {
-    pub fn dispatch_queue_create(label: *const c_char, attr: *const c_void) -> dispatch_queue_t;
+    pub fn dispatch_queue_create(label: *const c_char, attr: *const c_void) -> DispatchQueue;
     pub fn dispatch_source_create(
         type_: *const c_void,
         handle: u64,
         mask: u64,
-        queue: dispatch_queue_t,
-    ) -> dispatch_source_t;
+        queue: DispatchQueue,
+    ) -> DispatchSource;
     pub fn dispatch_source_set_event_handler_f(
-        source: dispatch_source_t,
-        queue: dispatch_queue_t,
-        handler: extern "C" fn(dispatch_source_t, *mut c_void),
+        source: DispatchSource,
+        queue: DispatchQueue,
+        handler: extern "C" fn(DispatchSource, *mut c_void),
         context: *mut c_void,
     );
-    pub fn dispatch_source_get_data(source: dispatch_source_t) -> u64;
-    pub fn dispatch_source_get_mask(source: dispatch_source_t) -> u64;
-    pub fn dispatch_resume(source: dispatch_source_t);
-    pub fn dispatch_source_cancel(source: dispatch_source_t);
-    pub fn dispatch_release(obj: dispatch_object_t);
+    pub fn dispatch_source_get_data(source: DispatchSource) -> u64;
+    pub fn dispatch_source_get_mask(source: DispatchSource) -> u64;
+    pub fn dispatch_resume(source: DispatchSource);
+    pub fn dispatch_source_cancel(source: DispatchSource);
+    pub fn dispatch_release(obj: DispatchObject);
 
     // &_dispatch_source_type_memorypressure —— 宏展开取地址
     static _dispatch_source_type_memorypressure: [u8; 64];
@@ -39,8 +37,8 @@ pub const DISPATCH_MEMORYPRESSURE_WARN: u64 = 0x02;
 pub const DISPATCH_MEMORYPRESSURE_CRITICAL: u64 = 0x04;
 
 pub struct MemoryPressureSource {
-    source: dispatch_source_t,
-    queue: dispatch_queue_t,
+    source: DispatchSource,
+    queue: DispatchQueue,
     /// 最近一次 handler 报告的等级位掩码；0 = 尚未收到事件
     pub level: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
@@ -85,7 +83,7 @@ impl Drop for MemoryPressureSource {
     }
 }
 
-extern "C" fn mempressure_handler(source: dispatch_source_t, ctx: *mut c_void) {
+extern "C" fn mempressure_handler(source: DispatchSource, ctx: *mut c_void) {
     if ctx.is_null() {
         return;
     }

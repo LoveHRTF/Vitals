@@ -2,15 +2,15 @@
 
 use libc::{c_char, c_int, c_void, size_t};
 
-pub type kern_return_t = c_int;
-pub type mach_port_t = u32;
-pub type natural_t = u32;
-pub type integer_t = c_int;
-pub type host_flavor_t = integer_t;
-pub type mach_msg_type_number_t = natural_t;
+pub type KernReturn = c_int;
+pub type MachPort = u32;
+pub type Natural = u32;
+pub type Integer = c_int;
+pub type HostFlavor = Integer;
+pub type MachMsgTypeNumber = Natural;
 
-pub const HOST_CPU_LOAD_INFO: host_flavor_t = 3;
-pub const HOST_VM_INFO64: host_flavor_t = 4;
+pub const HOST_CPU_LOAD_INFO: HostFlavor = 3;
+pub const HOST_VM_INFO64: HostFlavor = 4;
 
 pub const CPU_STATE_USER: usize = 0;
 pub const CPU_STATE_SYSTEM: usize = 1;
@@ -18,7 +18,7 @@ pub const CPU_STATE_IDLE: usize = 2;
 pub const CPU_STATE_NICE: usize = 3;
 pub const CPU_STATE_MAX: usize = 4;
 
-pub const PROCESSOR_CPU_LOAD_INFO: natural_t = 2;
+pub const PROCESSOR_CPU_LOAD_INFO: Natural = 2;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -116,27 +116,27 @@ pub struct RusageInfoV6 {
 const _: () = assert!(std::mem::size_of::<RusageInfoV6>() == 464);
 
 extern "C" {
-    pub fn mach_task_self() -> mach_port_t;
+    pub fn mach_task_self() -> MachPort;
     /// host_statistics64 / host_processor_info 要的是 host port（不是 task port！传错 → KERN_INVALID_ARGUMENT）
-    pub fn mach_host_self() -> mach_port_t;
+    pub fn mach_host_self() -> MachPort;
     pub fn host_statistics64(
-        host: mach_port_t,
-        flavor: host_flavor_t,
+        host: MachPort,
+        flavor: HostFlavor,
         host_info: *mut c_void,
-        count: *mut mach_msg_type_number_t,
-    ) -> kern_return_t;
+        count: *mut MachMsgTypeNumber,
+    ) -> KernReturn;
     pub fn host_processor_info(
-        host: mach_port_t,
-        flavor: natural_t,
-        cpu_count: *mut natural_t,
-        info: *mut *mut u32, // processor_info_array_t = natural_t*
-        info_count: *mut mach_msg_type_number_t,
-    ) -> kern_return_t;
+        host: MachPort,
+        flavor: Natural,
+        cpu_count: *mut Natural,
+        info: *mut *mut u32, // processor_info_array_t = Natural*
+        info_count: *mut MachMsgTypeNumber,
+    ) -> KernReturn;
     pub fn vm_deallocate(
-        target_task: mach_port_t,
+        target_task: MachPort,
         address: u64,
         size: u64,
-    ) -> kern_return_t;
+    ) -> KernReturn;
     pub fn sysctlbyname(
         name: *const c_char,
         oldp: *mut c_void,

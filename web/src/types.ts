@@ -2,6 +2,8 @@
 
 export interface DeviceInfo {
   model: string
+  /** 产品名，如 "MacBook Air (13-inch, M2, 2022)"；旧服务端 / 读不到时为空 */
+  product_name?: string
   chip: string
   cores: { p: number; e: number }
   /** 核心类型，按 CPU 序号顺序（per_core 的排列）；level 0 = 性能最高 */
@@ -34,6 +36,9 @@ export interface CpuMetrics {
   load?: [number, number, number]
   freq_p_mhz?: number | null
   freq_e_mhz?: number | null
+  /** 第三级核心（perflevel2，M6 的 E 核）；两级机型没有 */
+  l2_residency?: number | null
+  freq_l2_mhz?: number | null
   throttled?: boolean
   proc_count?: number
   thread_count?: number
@@ -128,9 +133,13 @@ export interface Annotation {
 }
 
 export interface ConfigResponse {
+  language: 'en' | 'zh'
   build?: string
   port: number
+  /** 生效值：持久化配置或本次启动的 --lan */
   lan_enabled: boolean
+  /** config.json 里的值；与 lan_enabled 不同说明本次是 --lan 临时打开的 */
+  lan_persisted?: boolean
   token: string
   powermetrics_enabled: boolean
   autostart: boolean
@@ -151,21 +160,12 @@ export interface ConfigResponse {
   cpu_display_mode?: string
 }
 
-export interface HubHost {
-  host_id: string
-  name: string
-  last_seen: number
-  device: DeviceInfo
-}
-
 export interface HistoryResponse {
   step_s: number
   series: Record<string, [number, number][]>
 }
 
-// 时间模式：live = WS 推流 + ring sparkline；preset/custom = /api/v1/history 范围图
 export type TimeMode =
-  | { kind: 'live' }
   | { kind: 'preset'; seconds: number; label: string }
   | { kind: 'custom'; from: number; to: number }
 

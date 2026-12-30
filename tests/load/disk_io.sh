@@ -1,6 +1,10 @@
 #!/bin/sh
-# 2GB 写 + 读回（TEST-PLAN T4-04）
-F=/tmp/vitals-test.bin
-dd if=/dev/zero of=$F bs=1m count=2048 2>&1 | tail -1
-dd if=$F of=/dev/null bs=1m 2>&1 | tail -1
-rm -f $F
+# 默认 2 GiB 写 + 读回（T4-04），可传入 MiB 数量。
+set -eu
+count=${1:-2048}
+[ "$count" -gt 0 ] || exit 2
+file=$(mktemp "${TMPDIR:-/tmp}/vitals-io.XXXXXXXX")
+trap 'rm -f "$file"' EXIT
+trap 'exit 130' INT TERM HUP
+dd if=/dev/zero of="$file" bs=1m count="$count"
+dd if="$file" of=/dev/null bs=1m

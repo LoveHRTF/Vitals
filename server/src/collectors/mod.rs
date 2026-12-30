@@ -1,6 +1,7 @@
 //! 采集器集合：1Hz tick，各采集器独立降级（任一失败只影响对应卡片，DESIGN §4）。
 
 pub mod batt;
+mod command;
 pub mod cpu;
 pub mod device;
 pub mod disk;
@@ -47,9 +48,26 @@ fn load_avg() -> [f64; 3] {
     }
 }
 
-/// 无风扇判定：SMC 明确报告 0 个风扇，或（SMC 读不到时）MacBook Air 机型前缀
-fn fans_fanless(smc_fanless: bool, model: &str) -> bool {
-    smc_fanless || model.starts_with("MacBookAir")
+/// 已知的无风扇机型标识（exelban/stats SystemKit 的机型表）：MacBook Air M1–M5、MacBook Neo。
+/// 只有 M1 的 Air 带 "MacBookAir" 前缀，M2 起统一成 "MacNN,M"，看不出产品线。
+const FANLESS_MODELS: &[&str] = &[
+    "MacBookAir10,1", // Air M1
+    "Mac14,2", "Mac14,15", // Air M2 13" / 15"
+    "Mac15,12", "Mac15,13", // Air M3
+    "Mac16,12", "Mac16,13", // Air M4
+    "Mac17,3", "Mac17,4", // Air M5
+    "Mac17,5", // MacBook Neo (A18 Pro)
+];
+
+/// 无风扇判定。正路是 SMC：没有 FNum 键或 FNum=0（`smc_fanless`）。SMC 整个读不到时才退到
+/// 产品名（设备树 product-name，如 "MacBook Air (13-inch, M2, 2022)"）和机型名单——名单管不到
+/// 以后的新机型，产品名能管到新的 Air。
+fn fans_fanless(smc_fanless: bool, model: &str, product_name: &str) -> bool {
+    smc_fanless
+        || model.starts_with("MacBookAir")
+        || FANLESS_MODELS.contains(&model)
+        || product_name.contains("MacBook Air")
+        || product_name.contains("MacBook Neo")
 }
 
 /// 一次 tick 的全部采集结果
@@ -117,7 +135,7 @@ impl CollectorSet {
         if trace { eprintln!("[trace] cpu.sample"); }
         let (util, per_core, p_res, e_res, cpu_ok) = self.cpu.sample();
         diags.push(if cpu_ok {
-            CollectorDiag { name: "cpu".into(), status: "ok".into(), detail: format!("{} cores ({}; index order as listed)", per_core.len(), self.cpu.types.iter().map(|t| format!("{}×{}", t.label, t.count)).collect::<Vec<_>>().join(" + ")) }
+            CollectorDiag { name: "cpu".into(), status: "ok".into(), detail: format!("{} cores ({}; index order from {})", per_core.len(), self.cpu.types.iter().map(|t| format!("{}×{}", t.label, t.count)).collect::<Vec<_>>().join(" + "), self.cpu.topology_source) }
         } else {
             CollectorDiag { name: "cpu".into(), status: "missing".into(), detail: "host_processor_info failed".into() }
         });
@@ -152,6 +170,16 @@ impl CollectorSet {
         let smc_gpu_temp = smc.gpu_temps.iter().map(|(_, v)| *v).fold(None, |a: Option<f64>, v| Some(a.map_or(v, |x| x.max(v))));
         let hid_gpu_explicit = temps.iter().any(|t| t.group == "gpu" && t.name.to_ascii_lowercase().contains("gpu"));
         let gpu_temp = if hid_gpu_explicit { hid_gpu_temp } else { smc_gpu_temp.or(hid_gpu_temp) };
+        // 诊断里写实际用的来源：各代机型能用的来源不一样（基础款 M1 有 "GPU MTR" HID 传感器，其余靠 SMC Tg*）
+        let gpu_temp_src = if gpu_temp.is_none() {
+            "temp: no sensor".to_string()
+        } else if hid_gpu_explicit {
+            "temp via HID GPU sensors".to_string()
+        } else if smc_gpu_temp.is_some() {
+            format!("temp via SMC Tg* ({} keys)", smc.gpu_temps.len())
+        } else {
+            "temp via HID tdev".to_string()
+        };
 
         // 内存
         if trace { eprintln!("[trace] mem.sample"); }
@@ -179,6 +207,8 @@ impl CollectorSet {
         diags.push(match &battery {
             Some(b) if b.present => CollectorDiag { name: "battery".into(), status: "ok".into(), detail: format!("pct={:?}", b.pct) },
             Some(_) => CollectorDiag { name: "battery".into(), status: "degraded".into(), detail: "no power source present".into() },
+            // 台式机没有电源条目是正常情况，不是采集失败
+            None if self.batt.absent() => CollectorDiag { name: "battery".into(), status: "ok".into(), detail: "no battery (desktop)".into() },
             None => CollectorDiag { name: "battery".into(), status: "missing".into(), detail: "IOPSCopyPowerSourcesInfo failed".into() },
         });
 
@@ -189,18 +219,16 @@ impl CollectorSet {
         let board_w = smc.board_w.or(ps.board_w);
         let gpu_power = ps.gpu_w;
         let ane_power = ps.ane_w;
-        // 簇频率按核心类型标签对应：freq_p = perflevel0 那一级，freq_e = perflevel1 那一级
-        let freq_of_level = |lv: u32| {
-            self.cpu.types.iter().find(|t| t.level == lv)
-                .and_then(|t| t.label.chars().next())
-                .and_then(|c| ps.cluster_freq.get(&c).copied())
-        };
-        let freq_p = freq_of_level(0);
-        let freq_e = freq_of_level(1);
+        // 簇频率按 CPU 序号对到核心类型：freq_p = perflevel0 那一级，freq_e = perflevel1 那一级
+        let freq_p = power::level_freq(&self.cpu.types, &ps, 0);
+        let freq_e = power::level_freq(&self.cpu.types, &ps, 1);
+        let has_l2 = self.cpu.types.iter().any(|t| t.level == 2);
+        let freq_l2 = power::level_freq(&self.cpu.types, &ps, 2);
+        let l2_res = has_l2.then(|| cpu::level_util(&self.cpu.types, &per_core, 2));
         let gpu_util = ps.gpu_util;
         let throttled = ps.throttled;
         diags.push(if ps.available {
-            CollectorDiag { name: "power(powermetrics)".into(), status: "ok".into(), detail: format!("cpu={:?}W gpu={:?}W ane={:?}W freq={:?}MHz gpu_util={:?}%", package_w, gpu_power, ane_power, ps.cluster_freq, gpu_util) }
+            CollectorDiag { name: "power(powermetrics)".into(), status: "ok".into(), detail: format!("cpu={:?}W gpu={:?}W ane={:?}W freq={:?}MHz gpu_util={:?}%", package_w, gpu_power, ane_power, ps.clusters, gpu_util) }
         } else {
             CollectorDiag { name: "power(powermetrics)".into(), status: "missing".into(), detail: ps.detail.clone() }
         });
@@ -210,8 +238,8 @@ impl CollectorSet {
         diags.push(CollectorDiag {
             name: "gpu".into(), status: if gpu_util.is_some() { "ok".into() } else { "degraded".into() },
             detail: match gpu_util {
-                Some(_) => "util: GPU HW active residency (powermetrics); power via powermetrics; temp via HID tdev".into(),
-                None => "util: needs powermetrics (sudo); power/temp likewise".into(),
+                Some(_) => format!("util: GPU HW active residency (powermetrics); power via powermetrics; {}", gpu_temp_src),
+                None => format!("util/power: needs powermetrics (privileged helper or sudo); {}", gpu_temp_src),
             },
         });
         diags.push(CollectorDiag { name: "ane".into(), status: "degraded".into(), detail: "util: no path; power via powermetrics".into() });
@@ -224,10 +252,10 @@ impl CollectorSet {
         // SSD 温度+健康（smartctl，60s 慢 tick）
         if trace { eprintln!("[trace] ssd.sample"); }
         let ssds = self.ssd.sample();
-        diags.push(if ssds.is_empty() {
-            CollectorDiag { name: "ssd".into(), status: "missing".into(), detail: self.ssd.detail().into() }
-        } else {
-            CollectorDiag { name: "ssd".into(), status: "ok".into(), detail: format!("{} disks (smartctl 60s)", ssds.len()) }
+        diags.push(CollectorDiag {
+            name: "ssd".into(),
+            status: if ssds.is_empty() { "missing" } else { "ok" }.into(),
+            detail: self.ssd.detail().into(),
         });
 
         // 进程 Top 表 + 进程/线程总数
@@ -251,7 +279,7 @@ impl CollectorSet {
         // 风扇：SMC 读不到时（极少见）用 CPU 温度推断转速曲线，标 inferred。
         // 无风扇机型：不合成风扇 → 前端风扇卡隐藏
         // 无风扇判定：helper 读到 FNum=0（硬件事实，任何机型）优先；没有 helper 时按机型前缀猜
-        let fanless = fans_fanless(smc_fanless, &self.device.model);
+        let fanless = fans_fanless(smc_fanless, &self.device.model, &self.device.product_name);
         let fans_inferred = fans.is_empty();
         if fans_inferred && !fanless {
             let t = cpu_temp.unwrap_or(42.0);
@@ -282,7 +310,7 @@ impl CollectorSet {
         diags.push(if !fans.is_empty() && !fans_inferred {
             CollectorDiag { name: "fans".into(), status: "ok".into(), detail: format!("{} fans (SMC)", fans.len()) }
         } else if fanless {
-            CollectorDiag { name: "fans".into(), status: "ok".into(), detail: if smc_fanless { "fanless (SMC FNum=0)".into() } else { "fanless (MacBook Air)".into() } }
+            CollectorDiag { name: "fans".into(), status: "ok".into(), detail: if smc_fanless { "fanless (SMC has no fans)".into() } else { format!("fanless (by model: {})", if self.device.product_name.is_empty() { &self.device.model } else { &self.device.product_name }) } }
         } else if fans_inferred {
             CollectorDiag { name: "fans".into(), status: "degraded".into(), detail: "SMC fan keys unreadable; rpm inferred from CPU temp".into() }
         } else {
@@ -290,6 +318,9 @@ impl CollectorSet {
         });
 
         let mut all_temps = temps;
+        for (name, v) in smc.airflow_temps {
+            all_temps.push(TempSensor { name, temp_c: v, group: "airflow".into() });
+        }
         for (name, v) in smc.gpu_temps {
             all_temps.push(TempSensor { name, temp_c: v, group: "gpu".into() });
         }
@@ -306,6 +337,8 @@ impl CollectorSet {
                 load: load_avg(),
                 freq_p_mhz: freq_p,
                 freq_e_mhz: freq_e,
+                l2_residency: l2_res,
+                freq_l2_mhz: freq_l2,
                 throttled,
                 proc_count,
                 thread_count,
@@ -336,10 +369,21 @@ mod tests {
 
     #[test]
     fn fanless_from_helper_or_model() {
-        // helper 报 FNum=0：任何机型都算无风扇（以前只认 MacBookAir 前缀）
-        assert!(fans_fanless(true, "Mac16,12"));
-        // 无 helper：Air 靠前缀，其余机型按有风扇处理（走推断）
-        assert!(fans_fanless(false, "MacBookAir10,1"));
-        assert!(!fans_fanless(false, "Mac15,9"));
+        // SMC 报 FNum=0：任何机型都算无风扇
+        assert!(fans_fanless(true, "Mac16,12", ""));
+        // SMC 读不到：M1 Air 靠机型前缀，M2 起的 Air 机型标识是 MacNN,M，要靠产品名
+        assert!(fans_fanless(false, "MacBookAir10,1", ""));
+        assert!(fans_fanless(false, "Mac14,2", "MacBook Air (13-inch, M2, 2022)"));
+        assert!(fans_fanless(false, "Mac16,13", "MacBook Air (15-inch, M4, 2025)"));
+        // 其余机型按有风扇处理（走推断）
+        assert!(!fans_fanless(false, "Mac15,9", "MacBook Pro (16-inch, Nov 2023)"));
+        assert!(!fans_fanless(false, "Mac17,14", "Mac Studio (M5 Max)"));
+        assert!(!fans_fanless(false, "Mac15,9", ""));
+        // 产品名读不到时还有机型名单；Neo 不是 Air 也没有风扇
+        assert!(fans_fanless(false, "Mac17,3", ""));
+        assert!(fans_fanless(false, "Mac17,5", "MacBook Neo"));
+        assert!(fans_fanless(false, "Mac99,1", "MacBook Air (13-inch, M9)"));
+        // 14 英寸 MacBook Pro 基础款只有一个风扇，但不是无风扇
+        assert!(!fans_fanless(false, "Mac18,1", "MacBook Pro (14-inch, M6)"));
     }
 }

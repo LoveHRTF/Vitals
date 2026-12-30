@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "npm run build && cargo build --locked -p vitalsd && cargo test --locked -p vitalsd && node ../tests/r2_ui_test.mjs && node ../tests/click_tour.mjs && node ../tests/mobile_lan_test.mjs && node ../tests/topology_ui_test.mjs"
   },
   "dependencies": {
     "react": "^19.0.0",

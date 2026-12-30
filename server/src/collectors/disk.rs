@@ -29,7 +29,7 @@ pub struct DiskMeta {
 }
 
 struct Dev {
-    svc: io_object_t,
+    svc: IoObject,
     name: String,
     /// IOMedia Size（GB）
     io_size_gb: f64,
@@ -154,7 +154,7 @@ impl DiskCollector {
 
 /// driver → (BSD 名, 容量 GB)。实测层级（swift 校准）：整盘 IOMedia（"APPLE SSD AP1024Z Media"，
 /// BSD Name=disk0，Size=字节）是 IOBlockStorageDriver 的**孩子**。BFS 下行 ≤3 级找整盘。
-fn driver_info(svc: io_object_t) -> (String, f64) {
+fn driver_info(svc: IoObject) -> (String, f64) {
     unsafe {
         let plane = std::ffi::CString::new("IOService").unwrap();
         let key = cfstr("BSD Name");
@@ -162,11 +162,11 @@ fn driver_info(svc: io_object_t) -> (String, f64) {
         let mut result = String::new();
         let mut size_gb = 0.0;
         let mut frontier = vec![svc];
-        let mut owned: Vec<io_object_t> = Vec::new();
+        let mut owned: Vec<IoObject> = Vec::new();
         for _ in 0..3 {
             let mut next = Vec::new();
             for &node in &frontier {
-                let mut it: io_iterator_t = 0;
+                let mut it: IoIterator = 0;
                 if IORegistryEntryGetChildIterator(node, plane.as_ptr(), &mut it) != 0 {
                     continue;
                 }
@@ -308,7 +308,9 @@ pub fn build_meta(wholes: &[String], infos: &BTreeMap<String, DuInfo>) -> HashMa
         }
         let phys = physical_of(id);
         if let Some(vol) = &inf.vol {
-            let rank = if inf.mount.as_deref() == Some("/") { 0 } else if inf.mounted { 1 } else { 2 };
+            // 引导分区名（EFI/NO NAME…）不当盘名候选——除非这盘只有它（rank 9 垫底）
+            let bootish = matches!(vol.as_str(), "EFI" | "NO NAME" | "BOOT" | "ESP" | "RESERVED");
+            let rank = if inf.mount.as_deref() == Some("/") { 0 } else if inf.mounted { 1 } else if bootish { 9 } else { 2 };
             names.entry(phys.clone()).or_default().push((rank, vol.clone()));
         }
         if let Some(f) = inf.container_free {
@@ -324,9 +326,10 @@ pub fn build_meta(wholes: &[String], infos: &BTreeMap<String, DuInfo>) -> HashMa
     let mut out = HashMap::new();
     for w in wholes {
         let whole = infos.get(w);
+        // 候选名只有引导分区（rank 9）时让位给介质名（"Blank Disk" 之类）
         let display_name = names
             .get(w)
-            .and_then(|v| v.iter().min_by_key(|(r, _)| *r).map(|(_, n)| n.clone()))
+            .and_then(|v| v.iter().min_by_key(|(r, _)| *r).filter(|(r, _)| *r < 9).map(|(_, n)| n.clone()))
             .or_else(|| whole.and_then(|i| i.media.clone()))
             .unwrap_or_else(|| w.clone());
         let free = if has_free.get(w).copied().unwrap_or(false) {
@@ -348,18 +351,53 @@ pub fn build_meta(wholes: &[String], infos: &BTreeMap<String, DuInfo>) -> HashMa
     out
 }
 
+/// diskutil 单调用带超时：macOS 27.2 实测个别 USB 盘进入坏状态后 `diskutil info diskN`
+/// **永久挂死**（shell 里也挂）。扫描线程卡在这一个盘上 → scanning  guard 永远锁住 →
+/// 全部盘的 meta（显示名/容量/可用/内外置）停止更新。超时即杀子进程跳过该盘。
+fn run_du(args: &[&str], timeout: Duration) -> Option<std::process::Output> {
+    super::command::run("/usr/sbin/diskutil", args, timeout)
+        .ok()
+        .filter(|out| out.status.success())
+}
+
 fn scan_meta(wholes: &[String]) -> HashMap<String, DiskMeta> {
-    let Ok(out) = std::process::Command::new("/usr/sbin/diskutil").arg("list").output() else {
+    let trace = std::env::var("VITALS_TRACE").is_ok();
+    let Some(out) = run_du(&["list"], Duration::from_secs(10)) else {
+        if trace { eprintln!("[diskmeta] diskutil list failed/timed out"); }
         return HashMap::new();
     };
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    let mut infos = BTreeMap::new();
-    for id in ids_in_list(&text) {
-        if let Ok(o) = std::process::Command::new("/usr/sbin/diskutil").args(["info", &id]).output() {
-            infos.insert(id, parse_diskutil_info(&String::from_utf8_lossy(&o.stdout)));
+    // external 直接从 list 的 "(external, physical)" 行解析——list 不挂，
+    // 即使某块盘的 info 挂死，内外置标记也不丢
+    let mut external: std::collections::HashSet<String> = Default::default();
+    for line in text.lines() {
+        if line.contains("external") && line.contains("physical)") {
+            if let Some(start) = line.find("/dev/disk") {
+                let name: String = line[start + "/dev/".len()..].chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+                external.insert(name);
+            }
         }
     }
-    build_meta(wholes, &infos)
+    let ids = ids_in_list(&text);
+    if trace { eprintln!("[diskmeta] list ids={:?} external={:?}", ids, external); }
+    let mut infos = BTreeMap::new();
+    for id in ids {
+        // 15s：USB 盘 APFS 容器查询忙时可到数秒，5s 会误杀慢盘；挂死保护仍在
+        match run_du(&["info", &id], Duration::from_secs(15)) {
+            Some(o) => {
+                if trace { eprintln!("[diskmeta] info {} stdout_len={}", id, o.stdout.len()); }
+                infos.insert(id, parse_diskutil_info(&String::from_utf8_lossy(&o.stdout)));
+            }
+            None => { if trace { eprintln!("[diskmeta] info {} timed out/killed", id); } }
+        }
+    }
+    let mut meta = build_meta(wholes, &infos);
+    for w in wholes {
+        if external.contains(w) {
+            if let Some(m) = meta.get_mut(w) { m.external = true; }
+        }
+    }
+    meta
 }
 
 #[cfg(test)]

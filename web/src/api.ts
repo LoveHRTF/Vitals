@@ -1,6 +1,6 @@
 // vitalsd API 客户端。token：URL ?token= 优先，其次 localStorage；loopback 场景可无 token。
 import type {
-  Annotation, ConfigResponse, Frame, HistoryResponse, HubHost, Snapshot,
+  Annotation, ConfigResponse, Frame, HistoryResponse, Snapshot,
 } from './types'
 
 const TOKEN_KEY = 'vitals.token'
@@ -66,10 +66,7 @@ export const api = {
   annotations: (from: number, to: number) => jget<Annotation[]>(`/api/v1/annotations?from=${from}&to=${to}`),
   addAnnotation: (ts: number, text: string, tags: string[], region_from?: number | null, region_to?: number | null) =>
     jpost<Annotation>('/api/v1/annotations', { ts, text, tags, region_from: region_from ?? null, region_to: region_to ?? null }),
-  hubHosts: () => jget<{ hosts: HubHost[] }>('/api/v1/hub/hosts'),
-  hubSnapshot: (host: string) => jget<Snapshot & { hub_ts?: number }>(`/api/v1/hub/snapshot?host=${encodeURIComponent(host)}`),
-  hubHistory: (host: string, from: number, to: number, step?: number) =>
-    jget<HistoryResponse>(`/api/v1/hub/history?host=${encodeURIComponent(host)}&from=${from}&to=${to}${step ? `&step=${step}` : ''}`),
+  smart: (bsd: string) => jget<Record<string, unknown> | null>(`/api/v1/smart/${encodeURIComponent(bsd)}`),
   /// 导出下载 URL（R2.3 功能 #4）：<a href> 直接下载 CSV/JSON
   exportUrl: (series: string[], from: number, to: number, format: 'csv' | 'json', filename?: string) =>
     authUrl(`/api/v1/export?series=${encodeURIComponent(series.join(','))}&from=${from}&to=${to}&format=${format}${filename ? `&filename=${encodeURIComponent(filename)}` : ''}`),

@@ -16,6 +16,27 @@ pub const KCF_NUMBER_DOUBLE_TYPE: c_int = 13; // kCFNumberDoubleType
 pub const KCF_NUMBER_SINT64_TYPE: c_int = 4;
 
 extern "C" {
+    pub fn CFDataGetTypeID() -> CFTypeID;
+    pub fn CFDataGetLength(data: CFTypeRef) -> isize;
+    pub fn CFDataGetBytePtr(data: CFTypeRef) -> *const u8;
+}
+
+/// CFData → 字节拷贝（不是 CFData 则 None）
+pub fn cf_data_bytes(v: CFTypeRef) -> Option<Vec<u8>> {
+    if v.is_null() || unsafe { CFGetTypeID(v) != CFDataGetTypeID() } {
+        return None;
+    }
+    unsafe {
+        let len = CFDataGetLength(v).max(0) as usize;
+        let ptr = CFDataGetBytePtr(v);
+        if ptr.is_null() {
+            return Some(Vec::new());
+        }
+        Some(std::slice::from_raw_parts(ptr, len).to_vec())
+    }
+}
+
+extern "C" {
     pub fn CFStringCreateWithCString(
         alloc: CFAllocatorRef,
         c_str: *const c_char,

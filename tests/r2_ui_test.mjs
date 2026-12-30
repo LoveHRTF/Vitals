@@ -1,452 +1,421 @@
-// R2 UI 集成测试：13 卡渲染 + 分解条 + 热力行 + 卡片隐藏/恢复 + 阈值持久化 +
-// 事件页 + 进程/SSD 展开表 + 导出按钮 + live 刷新 + per-iface/风扇/电池副行。
-import { chromium } from 'playwright'
+// 用真实的本机采集值核对卡片；配置、注释和历史仅写入临时测试实例。
+import assert from 'node:assert/strict'
+import { withUi } from './ui_fixture.mjs'
 
-const BASE = 'http://127.0.0.1:8787'
-let pass = 0, fail = 0
-const ok = (name, cond, extra = '') => {
-  if (cond) { pass++; console.log(`  ✓ ${name}`) }
-  else { fail++; console.log(`  ✗ ${name} ${extra}`) }
-}
-
-const browser = await chromium.launch()
-const page = await browser.newPage()
-await page.setViewportSize({ width: 1440, height: 900 })
-const errors = []
-page.on('pageerror', (e) => errors.push(String(e)))
-page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()) })
-
-await page.goto(BASE, { waitUntil: 'domcontentloaded' })
-await page.waitForTimeout(3000)
-// 确定性起点：重置卡序/隐藏/大小档位（用户实机 config 可能有自定义值，如 cpu=特大）
-await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ card_order: [], hidden_cards: [], card_sizes: {}, toolbar_time_controls: true, cpu_display_mode: 'total' }) }))
-await page.reload({ waitUntil: 'domcontentloaded' })
-await page.waitForTimeout(2500)
-
-console.log('== T-R2-01 卡片渲染（逐盘卡）==')
-const cards = await page.evaluate(() => [...document.querySelectorAll('[data-card]')].map((c) => c.dataset.card))
-const expected = ['cpu', 'mem', 'gpu', 'temp', 'power', 'fan', 'disk-disk0', 'net', 'battery', 'proc']
-for (const id of expected) ok(`card ${id}`, cards.includes(id), `got: ${cards.join(',')}`)
-ok('no legacy disk/ssd/capacity cards', !cards.includes('disk') && !cards.includes('ssd') && !cards.includes('capacity'), cards.join(','))
-ok('ANE card removed', !cards.includes('ane'), cards.join(','))
-ok('GPU is big card', await page.evaluate(() => document.querySelector('[data-card="gpu"]')?.classList.contains('big')))
-ok('power sits next to GPU', cards.indexOf('power') === cards.indexOf('gpu') + 1, cards.join(','))
-ok('temp next to power', cards.indexOf('temp') === cards.indexOf('power') + 1, cards.join(','))
-ok('CPU big', await page.evaluate(() => document.querySelector('[data-card="cpu"]')?.classList.contains('big')))
-const bigWidths = await page.evaluate(() => {
-  const w = (id) => document.querySelector(`[data-card="${id}"]`)?.getBoundingClientRect().width ?? 0
-  return { cpu: w('cpu'), mem: w('mem'), gpu: w('gpu') }
-})
-ok('GPU same width as CPU', Math.abs(bigWidths.gpu - bigWidths.cpu) < 2, JSON.stringify(bigWidths))
-ok('big cards keep half-width (not squeezed to thirds)', bigWidths.cpu > 500, JSON.stringify(bigWidths))
-const rowTops = await page.evaluate(() => {
-  const t = (id) => document.querySelector(`[data-card="${id}"]`)?.getBoundingClientRect().top ?? -1
-  return { gpu: t('gpu'), power: t('power'), temp: t('temp') }
-})
-ok('power+temp on GPU row (right of it)', Math.abs(rowTops.gpu - rowTops.power) < 2 && Math.abs(rowTops.gpu - rowTops.temp) < 2, JSON.stringify(rowTops))
-
-console.log('== T-R2-02 CPU 副行（load/频率/进程数）==')
-const cpuSub = await page.evaluate(() => document.querySelector('[data-card="cpu"] .card-sub')?.textContent ?? '')
-ok('load', /load\s*\d/.test(cpuSub), cpuSub)
-ok('freq', /P \d+\.\d+ GHz \/ E/.test(cpuSub), cpuSub)
-ok('proc count', /\d+ 进程/.test(cpuSub), cpuSub)
-
-console.log('== T-R2-03 内存分解条 ==')
-ok('mem-bar', await page.evaluate(() => !!document.querySelector('[data-card="mem"] .mem-bar')))
-const segs = await page.evaluate(() => document.querySelectorAll('[data-card="mem"] .mem-bar > span').length)
-ok('mem-bar segments ≥3', segs >= 3, `got ${segs}`)
-
-console.log('== T-R2-04 常驻逐核热力行（补19 移除：底部莫名长条）==')
-ok('core strip removed', await page.evaluate(() => !document.querySelector('.core-strip')))
-
-console.log('== T-R2-05 live 每秒刷新 + 顶栏时间控件 ==')
-// 确定性起点：重置 toolbar 控件为开（默认态）
-await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ toolbar_time_controls: true, card_order: [], hidden_cards: [], card_sizes: {} }) }))
-await page.reload({ waitUntil: 'domcontentloaded' })
-await page.waitForTimeout(2500)
-// 顶栏默认带时间控件（用户反馈 2026-12-29：没让默认关）+ 图标
-ok('topbar time controls visible by default', await page.evaluate(() => !!document.querySelector('.time-presets')))
-ok('topbar icons present', await page.evaluate(() => [...document.querySelectorAll('.icon-btn')].length >= 3))
-// 设置里可关再开
-await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
-await page.waitForTimeout(800)
-ok('tray readout toggle in About', await page.evaluate(() => [...document.querySelectorAll('.switch-row')].some((r) => r.textContent.includes('菜单栏托盘读数'))))
-const toggleTime = () => page.evaluate(() => {
-  const rows = [...document.querySelectorAll('.switch-row')]
-  const row = rows.find((r) => r.textContent.includes('顶栏时间控件'))
-  row?.querySelector('.toggle')?.click()
-})
-await toggleTime() // 关
-await page.waitForTimeout(800)
-await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
-await page.waitForTimeout(600)
-ok('time controls hide after disable', await page.evaluate(() => !document.querySelector('.time-presets')))
-await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
-await page.waitForTimeout(800)
-await toggleTime() // 再开
-await page.waitForTimeout(800)
-await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
-await page.waitForTimeout(600)
-ok('time controls reappear after enable', await page.evaluate(() => !!document.querySelector('.time-presets')))
-const v1 = await page.evaluate(() => document.querySelector('[data-card="cpu"] .card-value')?.textContent)
-await page.waitForTimeout(2500)
-const v2 = await page.evaluate(() => document.querySelector('[data-card="cpu"] .card-value')?.textContent)
-ok('cpu value reflows', v1 !== undefined && v2 !== undefined, `${v1} vs ${v2}`)
-// 补28c：Live/历史 徽章已移除；live 活性由 cpu 大数字 reflow（上方）证明
-const badgeGone = await page.evaluate(() => !document.querySelector('.live-badge'))
-ok('no live badge', badgeGone)
-
-console.log('== T-R2-06 网络副行（精简）+ 展开逐接口表 ==')
-const netSub = await page.evaluate(() => document.querySelector('[data-card="net"] .card-sub')?.textContent ?? '')
-ok('tx row', /↑ 发送/.test(netSub), netSub)
-ok('wifi row', /Wi-Fi/.test(netSub), netSub)
-ok('tcp row', /TCP \d+/.test(netSub), netSub)
-// 用户反馈：macOS 枚举 en0-en6 共 7 接口，副行不再全列（<2 个活跃接口时不显示分解）
-ok('no iface spam in sub', (netSub.match(/en\d/g) || []).length <= 3, netSub)
-await page.click('[data-card="net"]')
-await page.waitForTimeout(800)
-ok('net expanded: per-iface table', await page.evaluate(() => document.body.textContent.includes('逐接口')))
-const ifaceRows = await page.evaluate(() => document.querySelectorAll('.proc-table tbody tr').length)
-ok('net expanded: iface rows >= 1', ifaceRows >= 1, `got ${ifaceRows}`)
-await page.evaluate(() => { const b = document.querySelector('.modal-backdrop'); if (b) b.click() })
-await page.waitForTimeout(400)
-
-console.log('== T-R2-07 风扇全量 + 电池健康副行 ==')
-const fanSub = await page.evaluate(() => document.querySelector('[data-card="fan"] .card-sub')?.textContent ?? '')
-ok('fan list or 静音', /静音|rpm|停转/.test(fanSub), fanSub)
-const battSub = await page.evaluate(() => document.querySelector('[data-card="battery"] .card-sub')?.textContent ?? '')
-ok('battery health', /健康 \d+%|无电池/.test(battSub), battSub)
-
-console.log('== T-R2-08 逐盘卡（信息集中）+ 展开表 ==')
-const diskTitle = await page.evaluate(() => document.querySelector('[data-card="disk-disk0"] .card-title')?.textContent ?? '')
-ok('disk card title = volume name', diskTitle === 'Macintosh HD', diskTitle)
-const diskSub0 = await page.evaluate(() => document.querySelector('[data-card="disk-disk0"] .card-sub')?.textContent ?? '')
-ok('disk card sub starts with bsd', diskSub0.startsWith('disk0'), diskSub0)
-const diskSub = diskSub0
-ok('disk card has model+health+temp+TB', /APPLE SSD/.test(diskSub) && /健康/.test(diskSub) && /°C/.test(diskSub) && /TB/.test(diskSub), diskSub)
-ok('disk card has capacity', /GB|TB/.test(diskSub), diskSub)
-await page.click('[data-card="disk-disk0"]')
-await page.waitForTimeout(800)
-ok('disk expanded: SMART table', await page.evaluate(() => !!document.querySelector('.proc-table') && document.querySelector('.proc-table').textContent.includes('disk0')))
-ok('disk expanded: IO chart', await page.evaluate(() => !!document.querySelector('.uplot-wrap canvas')))
-ok('disk expanded: capacity section', await page.evaluate(() => document.body.textContent.includes('容量（disk0）')))
-await page.evaluate(() => { const b = document.querySelector('.modal-backdrop'); if (b) b.click() })
-await page.waitForTimeout(400)
-
-console.log('== T-R2-09 进程展开表 ==')
-await page.click('[data-card="proc"]')
-await page.waitForTimeout(800)
-const procRows = await page.evaluate(() => document.querySelectorAll('.proc-table tbody tr').length)
-ok('proc table rows > 0', procRows > 0, `got ${procRows}`)
-// 导出按钮
-ok('export buttons', await page.evaluate(() => [...document.querySelectorAll('a.chip')].some((a) => a.textContent.includes('CSV'))))
-await page.evaluate(() => { const b = document.querySelector('.modal-backdrop'); if (b) b.click() })
-await page.waitForTimeout(400)
-
-console.log('== T-R2-10 卡片隐藏/恢复 ==')
-await page.hover('[data-card="temp"]')
-await page.waitForTimeout(200)
-await page.click('[data-card="temp"] .card-menu-btn')
-await page.waitForTimeout(200)
-await page.evaluate(() => { [...document.querySelectorAll('.card-menu-pop button')].find((b) => b.textContent.includes('隐藏'))?.click() })
-await page.waitForTimeout(800)
-const cardsAfterHide = await page.evaluate(() => [...document.querySelectorAll('[data-card]')].map((c) => c.dataset.card))
-ok('temp hidden', !cardsAfterHide.includes('temp'), cardsAfterHide.join(','))
-ok('restore hint', await page.evaluate(() => !!document.body.textContent.match(/\d+ 张卡已隐藏/)))
-await page.evaluate(() => { [...document.querySelectorAll('.link-btn')].find((b) => b.textContent.includes('全部恢复'))?.click() })
-await page.waitForTimeout(800)
-const cardsRestored = await page.evaluate(() => [...document.querySelectorAll('[data-card]')].map((c) => c.dataset.card))
-ok('temp restored', cardsRestored.includes('temp'), cardsRestored.join(','))
-
-console.log('== T-R2-11 阈值编辑持久化（About）==')
-await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
-await page.waitForTimeout(800)
-ok('threshold inputs', await page.evaluate(() => document.body.textContent.includes('CPU 温度阈值')))
-const thInput = page.locator('input[type="number"]').first()
-await thInput.fill('88')
-await thInput.blur()
-await page.waitForTimeout(800)
-await page.reload({ waitUntil: 'domcontentloaded' })
-await page.waitForTimeout(2500)
-await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
-await page.waitForTimeout(800)
-const thAfter = await page.evaluate(() => {
-  const inputs = [...document.querySelectorAll('input[type="number"]')]
-  return inputs.map((i) => i.value)
-})
-ok('temp threshold persisted = 88', thAfter.includes('88'), JSON.stringify(thAfter))
-// 恢复 95
-const thInput2 = page.locator('input[type="number"]').first()
-await thInput2.fill('95')
-await thInput2.blur()
-await page.waitForTimeout(600)
-
-console.log('== T-R2-12 通知渠道 + 静默 ==')
-ok('notify inputs', await page.evaluate(() => document.body.textContent.includes('Webhook') && document.body.textContent.includes('Bark') && document.body.textContent.includes('ntfy')))
-ok('silence button', await page.evaluate(() => !!([...document.querySelectorAll('button')].find((b) => b.textContent.includes('静默')))))
-
-console.log('== T-R2-13 事件页 ==')
-await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === '事件列表')?.click() })
-await page.waitForTimeout(1000)
-ok('events view', await page.evaluate(() => document.body.textContent.includes('事件（')))
-ok('event filters', await page.evaluate(() => [...document.querySelectorAll('.chip')].some((c) => c.textContent === '告警')))
-await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === '事件列表')?.click() })
-await page.waitForTimeout(400)
-
-console.log('== T-R2-14 自定义序列卡 ==')
-// 确定性起点：清空 custom_series + 重载（store config 与服务端同步）
-await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ custom_series: [] }) }))
-await page.reload({ waitUntil: 'domcontentloaded' })
-await page.waitForTimeout(2500)
-await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
-await page.waitForTimeout(800)
-await page.evaluate(() => { [...document.querySelectorAll('.chip')].find((c) => c.textContent === 'cpu.load1')?.click() })
-await page.waitForTimeout(800)
-// 回 monitor（About 图标 toggle：about → monitor）
-await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
-await page.waitForTimeout(1000)
-const hasCustom = await page.evaluate(() => [...document.querySelectorAll('[data-card]')].some((c) => c.dataset.card === 'custom-cpu.load1'))
-ok('custom card rendered', hasCustom)
-// 清理
-await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
-await page.waitForTimeout(600)
-await page.evaluate(() => { [...document.querySelectorAll('.chip')].find((c) => c.textContent === 'cpu.load1')?.click() })
-await page.waitForTimeout(400)
-
-console.log('== T-R2-16 拖拽排序 + sparkline 纵坐标 + 警告删除 ==')
-// T14 结束停在 About 视图 → 先回 monitor
-await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
-await page.waitForTimeout(800)
-// 纵坐标：有数据的卡 sparkline 带 max/min 标签
-ok('spark y-axis present', await page.evaluate(() => document.querySelectorAll('.spark-yaxis').length >= 8))
-ok('yaxis max/min labels', await page.evaluate(() => {
-  const el = document.querySelector('[data-card="cpu"] .spark-yaxis')
-  return !!el && el.children.length === 2 && el.children[0].textContent.length > 0
-}))
-// 警告删除
-const bodyText = await page.evaluate(() => document.body.textContent)
-ok('no sudo nag', !bodyText.includes('需 powermetrics'), '')
-ok('no ssid nag', !bodyText.includes('未授权SSID'), '')
-ok('no desktop nag', !bodyText.includes('台式机'), '')
-// 菜单只剩隐藏（上移/下移已删）
-ok('menu hide-only', await page.evaluate(async () => {
-  document.querySelector('[data-card="temp"] .card-menu-btn')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-  await new Promise((r) => setTimeout(r, 250))
-  const txt = document.querySelector('.card-menu-pop')?.textContent ?? ''
-  document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-  return txt.includes('隐藏') && !txt.includes('上移') && !txt.includes('下移')
-}))
-// 拖拽（手动指针序列，验补12 动画）：proc 卡拖到 temp 卡上 → proc 插到 temp 位置
-const procBox = await page.locator('[data-card="proc"]').boundingBox()
-const tempBox = await page.locator('[data-card="temp"]').boundingBox()
-await page.mouse.move(procBox.x + procBox.width / 2, procBox.y + 16)
-await page.mouse.down()
-await page.mouse.move(procBox.x + procBox.width / 2 + 50, procBox.y + 16, { steps: 5 })
-await page.waitForTimeout(150)
-const midDrag = await page.evaluate(() => {
-  const it = document.querySelector('[data-card="proc"]')?.closest('.grid-item')
-  return { dragging: it?.classList.contains('dragging') ?? false, transform: it?.style.transform ?? '' }
-})
-ok('drag float follows cursor', midDrag.dragging && midDrag.transform.includes('translate'), JSON.stringify(midDrag))
-await page.mouse.move(tempBox.x + tempBox.width / 2, tempBox.y + tempBox.height / 2, { steps: 8 })
-await page.waitForTimeout(150)
-ok('drop target ring', await page.evaluate(() => document.querySelector('[data-card="temp"]')?.closest('.grid-item')?.classList.contains('drag-over') ?? false))
-await page.mouse.up()
-await page.waitForTimeout(700)
-const orderAfter = await page.evaluate(() => [...document.querySelectorAll('[data-card]')].map((c) => c.dataset.card))
-ok('proc moved before temp', orderAfter.indexOf('proc') === orderAfter.indexOf('temp') - 1, orderAfter.join(','))
-// FLIP：换位后卡片带 transform transition（平滑滑动而非瞬移）
-ok('flip transition applied', await page.evaluate(() => {
-  const it = document.querySelector('[data-card="proc"]')?.closest('.grid-item')
-  return (it?.style.transition ?? '').includes('transform')
-}))
-await page.reload({ waitUntil: 'domcontentloaded' })
-await page.waitForTimeout(2500)
-const orderReload = await page.evaluate(() => [...document.querySelectorAll('[data-card]')].map((c) => c.dataset.card))
-ok('order persists after reload', orderReload.join(',') === orderAfter.join(','), orderReload.join(','))
-// 恢复默认序（确定性）
-await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ card_order: [] }) }))
-await page.reload({ waitUntil: 'domcontentloaded' })
-await page.waitForTimeout(2000)
-
-console.log('== T-R2-17 卡片大小档位（右下角拖拽）==')
-ok('resize handle present', await page.evaluate(() => !!document.querySelector('[data-card="temp"] .card-resize')))
-ok('default tiers', await page.evaluate(() => {
-  const cls = (id) => document.querySelector(`[data-card="${id}"]`)?.closest('.grid-item')?.className ?? ''
-  return cls('cpu').includes('size-big') && cls('temp').includes('size-small')
-}))
-// 拖右下角 +150px → 特大档（2 列 × 2 行）
-const tHandle = await page.locator('[data-card="temp"] .card-resize').boundingBox()
-await page.mouse.move(tHandle.x + tHandle.width / 2, tHandle.y + tHandle.height / 2)
-await page.mouse.down()
-await page.mouse.move(tHandle.x + 150, tHandle.y + 150, { steps: 8 })
-await page.waitForTimeout(150)
-// 补15：拖动中卡片宽高 1:1 跟手（内联 px），不再只改 span
-ok('resize live preview (card follows cursor)', await page.evaluate(() => {
-  const c = document.querySelector('[data-card="temp"]')
-  const h = parseFloat(c?.style.height ?? '0')
-  return h > 210 && h < 420
-}), await page.evaluate(() => document.querySelector('[data-card="temp"]')?.getAttribute('style')))
-// 补16：占位指导——拖中虚线框（落档尺寸）+ 档位号角标
-ok('resize guide placeholder visible', await page.evaluate(() => {
-  const g = document.querySelector('.resize-guide')
-  const t = document.querySelector('.resize-tip')
-  return !!g && getComputedStyle(g).display !== 'none' && parseFloat(g.style.height || '0') > 0 && !!t && ['小', '大', '特大'].includes(t.textContent ?? '')
-}), await page.evaluate(() => document.querySelector('.resize-tip')?.textContent))
-await page.mouse.up()
-await page.waitForTimeout(800)
-ok('guide removed after drop', await page.evaluate(() => !document.querySelector('.resize-guide') && !document.querySelector('.resize-tip')))
-ok('temp → tall tier', await page.evaluate(() => document.querySelector('[data-card="temp"]')?.closest('.grid-item')?.className.includes('size-tall')))
-// 补15/16：定高——小卡与矮宽卡（大）同高，同档一致，不随内容变
-ok('small height == big height', await page.evaluate(() => {
-  const s = Math.round(document.querySelector('[data-card="power"]')?.getBoundingClientRect().height ?? 0)
-  const b = Math.round(document.querySelector('[data-card="gpu"]')?.getBoundingClientRect().height ?? 0)
-  return s === b && s > 0
-}))
-ok('fixed heights within tier', await page.evaluate(() => {
-  const hs = ['power', 'fan', 'proc'].map((id) => Math.round(document.querySelector(`[data-card="${id}"]`)?.getBoundingClientRect().height ?? 0))
-  return hs.every((h) => h === hs[0]) && hs[0] > 0
-}), await page.evaluate(() => ['power', 'fan', 'proc'].map((id) => Math.round(document.querySelector(`[data-card="${id}"]`)?.getBoundingClientRect().height ?? 0)).join(',')))
-ok('sub is single clipped line', await page.evaluate(() => [...document.querySelectorAll('.card-sub')].every((s) => getComputedStyle(s).whiteSpace === 'nowrap')))
-// 松手后 FLIP 缩放动画：落档卡片带 transform transition
-ok('flip scale transition after resize', await page.evaluate(() => {
-  const it = document.querySelector('[data-card="temp"]')?.closest('.grid-item')
-  return (it?.style.transition ?? '').includes('transform')
-}))
-const tallH = await page.evaluate(() => document.querySelector('[data-card="temp"]')?.getBoundingClientRect().height ?? 0)
-const smallH = await page.evaluate(() => document.querySelector('[data-card="power"]')?.getBoundingClientRect().height ?? 0)
-ok('tall ≈ 2× small height', tallH > smallH * 1.7, `${tallH} vs ${smallH}`)
-await page.reload({ waitUntil: 'domcontentloaded' })
-await page.waitForTimeout(2500)
-ok('size persists after reload', await page.evaluate(() => document.querySelector('[data-card="temp"]')?.closest('.grid-item')?.className.includes('size-tall')))
-// 拖回左上 -220/-200 → 小档（tall 卡手柄可能在视口外，先滚进来）
-await page.locator('[data-card="temp"] .card-resize').scrollIntoViewIfNeeded()
-await page.waitForTimeout(200)
-const h2 = await page.locator('[data-card="temp"] .card-resize').boundingBox()
-await page.mouse.move(h2.x + h2.width / 2, h2.y + h2.height / 2)
-await page.mouse.down()
-await page.mouse.move(h2.x - 220, h2.y - 200, { steps: 10 })
-await page.mouse.up()
-await page.waitForTimeout(800)
-ok('temp → small again', await page.evaluate(() => document.querySelector('[data-card="temp"]')?.closest('.grid-item')?.className.includes('size-small')))
-// 清理（确定性）
-await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ card_sizes: {} }) }))
-await page.reload({ waitUntil: 'domcontentloaded' })
-await page.waitForTimeout(1500)
-
-console.log('== T-R2-18 日志保留天数设置（补15）==')
-await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
-await page.waitForTimeout(800)
-ok('retention input present', await page.evaluate(() => [...document.querySelectorAll('.kv')].some((k) => k.textContent.includes('日志保留时长'))))
-ok('retention default 7', await page.evaluate(() => fetch('/api/v1/config').then((r) => r.json()).then((c) => c.log_retention_days === 7)))
-// 改成 3 天 → 持久化
-await page.evaluate(() => {
-  const row = [...document.querySelectorAll('.kv')].find((k) => k.textContent.includes('日志保留时长'))
-  const input = row?.querySelector('input')
-  if (!input) return
-  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
-  setter.call(input, '3')
-  input.dispatchEvent(new Event('input', { bubbles: true }))
-  input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
-})
-await page.waitForTimeout(900)
-ok('retention persisted = 3', await page.evaluate(() => fetch('/api/v1/config').then((r) => r.json()).then((c) => c.log_retention_days === 3)))
-// 回 monitor + 恢复默认
-await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
-await page.waitForTimeout(600)
-await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ log_retention_days: 7 }) }))
-
-console.log('== T-R2-19 CPU 显示模式（补17/18：total/type 双图/core-type 双图/core-all 单图）==')
-const cpuLinesIn = (scope) => page.evaluate((sel) => [...document.querySelectorAll(`${sel} .spark-plot svg path`)].filter((p) => p.getAttribute('fill') === 'none').length, scope)
-const cpuYAxis = () => page.evaluate(() => document.querySelector('[data-card="cpu"] .spark-yaxis')?.textContent ?? '')
-const setMode = async (label) => {
-  await page.hover('[data-card="cpu"]')
-  // 菜单可能已开（上一步读文案时开着）——btn 是 toggle，只在关着时点
-  const open = await page.evaluate(() => !!document.querySelector('.card-menu-pop'))
-  if (!open) {
-    await page.click('[data-card="cpu"] .card-menu-btn')
-    await page.waitForTimeout(250)
+await withUi(async page => {
+  const card = id => page.locator(`[data-card="${id}"]`)
+  const ids = () => page.locator('[data-card]').evaluateAll(cs => cs.map(c => c.dataset.card))
+  const sub = id => card(id).locator('.card-sub').textContent()
+  const about = page.getByTitle('关于', { exact: true })
+  const menu = async id => {
+    await card(id).hover()
+    await card(id).locator('.card-menu-btn').click()
+    return card(id).locator('.card-menu-pop')
   }
-  await page.evaluate((lb) => { [...document.querySelectorAll('.card-menu-pop button')].find((b) => b.textContent.includes(lb))?.click() }, label)
-  await page.waitForTimeout(1500)
-}
-await page.hover('[data-card="cpu"]')
-await page.click('[data-card="cpu"] .card-menu-btn')
-await page.waitForTimeout(250)
-const cpuMenuTxt = await page.evaluate(() => document.querySelector('.card-menu-pop')?.textContent ?? '')
-ok('cpu menu has 4 modes', cpuMenuTxt.includes('总利用率') && cpuMenuTxt.includes('分核心类型') && cpuMenuTxt.includes('逐核心·分类型') && cpuMenuTxt.includes('逐核心·全部'), cpuMenuTxt)
-// 菜单毛玻璃：半透明底 + backdrop blur
-ok('menu frosted glass', await page.evaluate(() => {
-  const el = document.querySelector('.card-menu-pop')
-  if (!el) return false
-  const cs = getComputedStyle(el)
-  return cs.backdropFilter !== 'none' || cs.webkitBackdropFilter !== 'none'
-}))
-const chartTops = () => page.evaluate(() => [...document.querySelectorAll('[data-card="cpu"] .card-charts .card-chart')].map((c) => Math.round(c.getBoundingClientRect().top)))
-// type：两张独立图上下排，各 1 条线（P/E 均值）
-await setMode('分核心类型')
-ok('type mode: two charts stacked vertically', await page.evaluate(() => {
-  const charts = [...document.querySelectorAll('[data-card="cpu"] .card-charts .card-chart')]
-  return charts.length === 2 && charts[1].getBoundingClientRect().top > charts[0].getBoundingClientRect().top
-}))
-ok('type mode: 1 line per chart', (await cpuLinesIn('[data-card="cpu"] .card-charts .card-chart:nth-child(1)')) === 1 && (await cpuLinesIn('[data-card="cpu"] .card-charts .card-chart:nth-child(2)')) === 1)
-ok('cpu y-axis fixed 0-100 (type)', /100/.test(await cpuYAxis()) && /0/.test(await cpuYAxis()), await cpuYAxis())
-// 补19-3：底部不该再有莫名长条方块（逐核热力行已移除）
-ok('no stray core strip at bottom', await page.evaluate(() => !document.querySelector('.core-strip')))
-// 补20-1：分核心类型强制特大档（双图放得下），图区随卡高占满
-ok('type mode forces tall tier', await page.evaluate(() => document.querySelector('[data-card="cpu"]')?.closest('.grid-item')?.className.includes('size-tall')))
-ok('type charts fill tall card', await page.evaluate(() => {
-  const card = document.querySelector('[data-card="cpu"]')
-  const charts = card?.querySelector('.card-charts')
-  if (!card || !charts) return false
-  const cr = card.getBoundingClientRect()
-  const hr = charts.getBoundingClientRect()
-  return cr.height > 380 && hr.height > 250 && hr.bottom <= cr.bottom + 1
-}), await page.evaluate(() => {
-  const card = document.querySelector('[data-card="cpu"]')
-  const c = card?.getBoundingClientRect()
-  const h = card?.querySelector('.card-charts')?.getBoundingClientRect()
-  return `card=${c?.height} charts=${h?.height}`
-}))
-// core-type：两张图上下排，P 图 12 线 + E 图 4 线
-await setMode('逐核心·分类型')
-const ctTops = await chartTops()
-ok('core-type: two charts stacked', ctTops.length === 2 && ctTops[1] > ctTops[0], ctTops.join(','))
-ok('core-type: P chart 12 lines', (await cpuLinesIn('[data-card="cpu"] .card-charts .card-chart:nth-child(1)')) === 12, `lines=${await cpuLinesIn('[data-card="cpu"] .card-charts .card-chart:nth-child(1)')}`)
-ok('core-type: E chart 4 lines', (await cpuLinesIn('[data-card="cpu"] .card-charts .card-chart:nth-child(2)')) === 4, `lines=${await cpuLinesIn('[data-card="cpu"] .card-charts .card-chart:nth-child(2)')}`)
-// core-all：16 张细图上下排不重叠，每图 1 线，无纵坐标列，卡高自适应
-await setMode('逐核心·全部')
-const caTops = await chartTops()
-ok('core-all: 16 charts stacked vertically', caTops.length === 16 && caTops.every((t, i) => i === 0 || t > caTops[i - 1]), `n=${caTops.length}`)
-ok('core-all: 1 line per chart', (await cpuLinesIn('[data-card="cpu"] .card-charts .card-chart:nth-child(1)')) === 1 && (await cpuLinesIn('[data-card="cpu"] .card-charts .card-chart:nth-child(16)')) === 1)
-ok('core-all: no per-row y-axis', await page.evaluate(() => document.querySelectorAll('[data-card="cpu"] .card-charts .spark-yaxis').length === 0))
-// 补20-2：卡高保持档位定高（不撑网格行），16 行细图在卡内可滚动
-ok('core-all: card keeps tier height (<=204)', await page.evaluate(() => document.querySelector('[data-card="cpu"]')?.getBoundingClientRect().height <= 204), await page.evaluate(() => String(document.querySelector('[data-card="cpu"]')?.getBoundingClientRect().height)))
-ok('core-all: charts scrollable list', await page.evaluate(() => {
-  const el = document.querySelector('[data-card="cpu"] .card-charts.compact')
-  return !!el && el.scrollHeight > el.clientHeight
-}))
-// 持久化：reload 后仍逐核心·全部
-await page.reload({ waitUntil: 'domcontentloaded' })
-await page.waitForTimeout(2500)
-ok('core-all persists after reload', (await chartTops()).length === 16, `n=${(await chartTops()).length}`)
-// 回 total（确定性）
-await page.evaluate(() => fetch('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cpu_display_mode: 'total' }) }))
-await page.reload({ waitUntil: 'domcontentloaded' })
-await page.waitForTimeout(2000)
+  const save = async action => {
+    const response = page.waitForResponse(r => r.url().endsWith('/config') && r.request().method() === 'POST')
+    await action()
+    assert.ok((await response).ok())
+  }
+  const get = async path => {
+    const res = await page.request.get('/api/v1/' + path)
+    assert.ok(res.ok(), path)
+    return res.json()
+  }
+  const reload = async () => {
+    await page.reload()
+    await card('cpu').locator('.spark-plot path').first().waitFor()
+  }
+  const modal = page.locator('.modal')
+  const close = () => modal.locator('.close-row button').click()
+  const cpu = card('cpu')
+  const temp = card('temp')
+  const tier = (id, size) => page.locator(`.grid-item.size-${size} [data-card="${id}"]`)
 
-console.log('== T-R2-20 特权助手状态（补22）==')
-ok('helper status endpoint', await page.evaluate(() => fetch('/api/v1/helper/status').then((r) => r.json()).then((j) => typeof j.installed === 'boolean' && typeof j.socket === 'boolean')))
-ok('About shows helper row', await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click(); return true }))
-await page.waitForTimeout(800)
-ok('helper row in About', await page.evaluate(() => [...document.querySelectorAll('.kv')].some((k) => k.textContent.includes('特权助手'))))
-await page.evaluate(() => { [...document.querySelectorAll('.icon-btn')].find((b) => b.title === 'About')?.click() })
-await page.waitForTimeout(500)
+  console.log('English defaults, time range and language switching')
+  assert.equal((await get('config')).language, 'en')
+  assert.equal(await page.locator('.time-presets .active').textContent(), '5m')
+  assert.equal(await page.getByText('Live', {exact:true}).count(), 0)
+  assert.equal(await page.locator('.topbar .icon-btn').count(), 1)
+  assert.equal((await page.request.get('/api/v1/hub/hosts')).status(), 404)
+  assert.equal(await card('mem').locator('.card-title').textContent(), 'Unified memory')
+  await cpu.locator('.card-title').click()
+  const link = new URL(await modal.getByText('Export JSON').getAttribute('href'), page.url())
+  assert.equal(Number(link.searchParams.get('to')) - Number(link.searchParams.get('from')), 300)
+  assert.ok((await page.request.post('/api/v1/config', { data: {language: 'zh'} })).ok())
+  await page.evaluate(() => window.dispatchEvent(new Event('vitals-language')))
+  await page.locator('html[lang="zh-CN"]').waitFor()
+  await modal.getByText('导出 JSON').waitFor()
+  await modal.getByText('利用率', {exact:true}).waitFor()
+  await close()
+  assert.equal(await page.locator('.time-presets .active').textContent(), '5m')
+  await reload()
+  assert.equal(await card('mem').locator('.card-title').textContent(), '统一内存')
+  console.log('Current data, hardware and layout')
+  const line = cpu.locator('.spark-plot path[fill="none"]').first()
+  const initial = await line.getAttribute('d')
+  await page.waitForFunction(d => {
+    const current = document.querySelector('[data-card="cpu"] .spark-plot path[fill="none"]')?.getAttribute('d')
+    return current && current !== d
+  }, initial)
+  const s = await get('snapshot')
+  const disks = s.disk.devices
+  assert.ok(disks.length > 0)
+  const expected = ['cpu', 'mem', 'gpu', 'power', 'temp', ...(s.fans.length ? ['fan'] : []),
+    ...disks.map(d => 'disk-' + d.name), 'net', ...(s.battery ? ['battery'] : []), 'proc']
+  assert.deepEqual(await ids(), expected)
+  assert.deepEqual(await page.locator('.topbar .icon-btn').evaluateAll(bs => bs.map(b => b.title)), ['关于'])
+  assert.equal(await page.locator('.live-badge, .core-strip').count(), 0)
+  assert.doesNotMatch(await page.locator('body').textContent(), /需 powermetrics|未授权SSID|台式机/)
+  assert.ok(await page.locator('.time-presets').isVisible())
+  const gpu = await card('gpu').boundingBox()
+  for (const id of ['cpu', 'mem', 'gpu']) {
+    assert.ok(await tier(id, 'big').isVisible())
+    assert.equal((await card(id).boundingBox()).width, gpu.width)
+  }
+  assert.ok(gpu.width > 500)
+  for (const id of ['power', 'temp', 'proc', ...(s.fans.length ? ['fan'] : [])]) {
+    const box = await card(id).boundingBox()
+    assert.equal(box.height, gpu.height)
+    if (['power', 'temp'].includes(id)) assert.equal(box.y, gpu.y)
+  }
+  assert.ok(await page.locator('.card-sub').evaluateAll(els => els.every(el => getComputedStyle(el).whiteSpace === 'nowrap')))
+  assert.match(await sub('cpu'), /load \d/)
+  if (s.cpu.freq_p_mhz != null) assert.match(await sub('cpu'), /\d+\.\d+ GHz/)
+  if (s.cpu.proc_count) assert.match(await sub('cpu'), /\d+ 进程 \/ \d+ 线程/)
+  assert.ok(await card('mem').locator('.mem-bar > span').count() >= 3)
+  console.log('Single-row readings and temperature details')
+  const checkReadings = async (id, labels) => {
+    const row = card(id).locator('.card-value')
+    assert.deepEqual(await row.locator('.reading-label').allTextContents(), labels)
+    assert.deepEqual(await row.locator('.reading-sep').allTextContents(), labels.slice(1).map(() => '·'))
+    assert.ok(await row.evaluate(el => el.scrollWidth <= el.clientWidth), id + ' must not overflow')
+    assert.ok(await row.evaluate(el => {
+      const cells = [...el.querySelectorAll('.reading-number')]
+      const bottom = cells[0].getBoundingClientRect().bottom
+      return cells.every(c => c.textContent && c.scrollWidth <= c.clientWidth + 1 &&
+        Math.abs(c.getBoundingClientRect().bottom - bottom) < 1)
+    }), id + ' readings must fit on one line')
+  }
+  const clusters = cpu.locator('.cluster-values > span')
+  const types = [...s.device.core_types].sort((a, b) => a.level - b.level)
+  assert.equal(await clusters.count(), types.length)
+  for (const [i, type] of types.entries()) {
+    assert.match(await clusters.nth(i).textContent(), new RegExp(type.label + ' 集群 [0-9]+%'))
+  }
+  assert.doesNotMatch(await sub('cpu'), /集群| W|°C/)
+  assert.equal(await sub('gpu'), '')
+  assert.doesNotMatch(await sub('temp'), /CPU|GPU|NAND|盘温|风道/)
+  const checkSecondary = async id => {
+    const row = card(id).locator('.card-value')
+    assert.ok(await row.evaluate(el => {
+      const meta = el.lastElementChild
+      if (!meta?.matches('.inline-stats, .airflow-values')) return false
+      if (meta.matches('.airflow-values')) {
+        const labels = [...meta.querySelectorAll('.airflow-label')]
+        const top = labels[0].getBoundingClientRect().top
+        if (!labels.every(label => {
+          const name = label.getBoundingClientRect()
+          const value = label.nextElementSibling.getBoundingClientRect()
+          return name.top === top && value.top === top && value.left >= name.right
+        })) return false
+      }
+      const style = getComputedStyle(meta)
+      return el.scrollWidth <= el.clientWidth && style.fontSize === '12px' &&
+        style.color === getComputedStyle(el.nextElementSibling).color &&
+        Math.abs(meta.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom) < 8
+    }), id + ' secondary readings must fit at the end of the main row')
+  }
+  const checkPower = async label => {
+    assert.ok((await card('power').locator('.card-title').textContent()).includes(label))
+    const row = card('power').locator('.card-value')
+    assert.deepEqual(await row.locator('.power-values > span > span:first-child').allTextContents(), ['CPU', 'GPU', 'ANE'])
+    assert.ok(await row.evaluate(el => {
+      const meta = el.querySelector('.cluster-values')
+      return el.scrollWidth <= el.clientWidth && getComputedStyle(meta).color !== getComputedStyle(el).color &&
+        parseFloat(getComputedStyle(meta).fontSize) < parseFloat(getComputedStyle(el).fontSize)
+    }), 'secondary power readings must fit')
+  }
+  assert.equal(await sub('power'), '')
+  if (s.fans.length) assert.equal(await sub('fan'), '')
+  for (const width of [905, 1180, 1440]) {
+    await page.setViewportSize({ width, height: 900 })
+    const soc = s.cpu.board_w == null && (s.cpu.package_w != null || s.gpu.power_w != null)
+    await checkPower(soc ? 'SoC' : '整机')
+    await checkReadings('temp', ['CPU', 'GPU'])
+    if (s.cpu.package_w != null || s.cpu.temp_c != null) await checkSecondary('cpu')
+    if (s.gpu.power_w != null || s.gpu.temp_c != null) await checkSecondary('gpu')
+    if (s.temps.some(t => t.group === 'airflow')) await checkSecondary('temp')
+    if (s.fans.length) await checkReadings('fan', s.fans.map(f => f.name))
+    assert.ok(await cpu.locator('.card-value').evaluate(row => {
+      const meta = row.querySelector('.cluster-values')
+      return row.scrollWidth <= row.clientWidth && meta.getBoundingClientRect().bottom <= row.getBoundingClientRect().bottom &&
+        parseFloat(getComputedStyle(meta).fontSize) < parseFloat(getComputedStyle(row).fontSize)
+    }))
+  }
+  if (s.fans.length) {
+    const paths = card('fan').locator('.spark-plot path[fill="none"][d]:not([d=""])')
+    assert.equal(await paths.count(), s.fans.length)
+    assert.equal(new Set(await paths.evaluateAll(els => els.map(el => el.getAttribute('stroke')))).size, s.fans.length)
+    await card('fan').click()
+    await modal.locator('.uplot-wrap canvas').first().waitFor()
+    assert.deepEqual(await modal.locator('.legend-row > span > b:first-child').allTextContents(), s.fans.map(f => f.name))
+    const url = await modal.getByText('导出 JSON').getAttribute('href')
+    const { series } = await (await page.request.get(url)).json()
+    for (const fan of s.fans) {
+      const name = 'fan.' + fan.name.split(' ')[1] + '.rpm'
+      assert.ok(s.history.series[name].some(Number.isFinite))
+      assert.ok(series[name].some(([, value]) => Number.isFinite(value)))
+    }
+    await close()
+    await page.locator('.time-presets').getByText('5m', { exact: true }).click()
+  }
+  if (s.battery?.health_pct != null) assert.match(await sub('battery'), /健康 \d+%/)
+  for (const id of ['cpu', 'mem', ...(s.gpu.util != null ? ['gpu'] : []), ...(s.battery?.pct != null ? ['battery'] : [])]) {
+    const labels = await card(id).locator('.spark-yaxis span').allTextContents()
+    assert.deepEqual(labels, id === 'mem' ? [s.mem.total_gb.toFixed(1) + ' GB', '0.0 GB'] : ['100%', '0%'])
+    assert.equal(await card(id).locator('svg g line').count(), 6)
+    assert.equal(await card(id).locator('svg g line[stroke-dasharray]').count(), 4)
+  }
+  if (s.gpu.util != null) {
+    await card('gpu').click()
+    const usage = modal.locator('.chart-block').first()
+    await usage.locator('canvas').waitFor()
+    await usage.locator('.legend-row').getByText(/%/).first().waitFor()
+    const stats = (await usage.locator('.legend-row').textContent()).match(/[0-9.]+%/g)
+    assert.equal(stats.length, 3)
+    assert.ok(stats.every(v => parseFloat(v) <= 100))
+    await close()
+    await page.locator('.time-presets').getByText('5m', { exact: true }).click()
+  }
+  if (s.cpu.temp_c != null) {
+    assert.equal(await temp.locator('.spark-plot path[fill="none"]').count(), s.gpu.temp_c != null ? 2 : 1)
+  }
 
-console.log('== T-R2-15 无 JS 错误 ==')
-const realErrors = errors.filter((e) => !e.includes('favicon') && !e.includes('net::ERR'))
-ok('no page errors', realErrors.length === 0, realErrors.slice(0, 3).join(' | '))
+  console.log('Network, processes, exports and per-disk SMART')
+  const net = await sub('net')
+  assert.match(net, /↑ 发送/)
+  if (s.wifi) assert.match(net, /Wi-Fi/)
+  if (s.tcp_established) assert.match(net, /TCP \d+/)
+  assert.ok((net.match(/en\d+/g) || []).length <= 3)
+  await card('net').click()
+  if (Object.keys(s.net).length) {
+    await modal.locator('.proc-table tbody tr').first().waitFor()
+    assert.match(await modal.textContent(), /逐接口/)
+  } else await modal.getByText('暂无接口数据').waitFor()
+  await close()
+  await card('proc').click()
+  await modal.locator('.proc-table tbody tr').first().waitFor()
+  for (const format of ['CSV', 'JSON']) {
+    const url = await modal.getByText('导出 ' + format).getAttribute('href')
+    const res = await page.request.get(url)
+    assert.ok(res.ok())
+    if (format === 'CSV') assert.match(await res.text(), /^ts,.*cpu\.util/)
+    else assert.ok((await res.json()).series['cpu.util'].length)
+  }
+  await close()
+  // SMART 和容量异步到达，按快照检查已有字段，允许没有 SMART 的硬盘盒。
+  const snapshot = await get('snapshot')
+  // 等待前端收到与 API 一致的元数据，避免卡在两次轮询之间。
+  await page.waitForFunction(devices => devices.every(d => {
+    const el = document.querySelector(`[data-card="disk-${d.name}"]`)
+    return el && (!d.display_name || el.querySelector('.card-title').textContent.includes(d.display_name))
+      && (d.free_gb == null || el.querySelector('.card-value').textContent.includes('可用'))
+  }), snapshot.disk.devices)
+  for (const d of snapshot.disk.devices) {
+    const c = card('disk-' + d.name)
+    const ssd = snapshot.ssds.find(x => x.bsd === d.name)
+    const title = await c.locator('.card-title').textContent()
+    const parts = title.split(' · ')
+    assert.equal(parts.filter(x => x === d.name).length, 1)
+    if (d.display_name) assert.ok(parts.includes(d.display_name), title)
+    if (d.external) assert.equal(parts.at(-1), '外置')
+    if (ssd?.model) assert.ok(parts.includes(ssd.model), title)
+    const value = await c.locator('.card-value').textContent()
+    if (d.size_gb) assert.match(value, /GB|TB/)
+    if (d.free_gb != null) assert.match(value, /可用/)
+    if (ssd?.life_pct != null) assert.match(value, /健康 \d+%/)
+    if (ssd?.temp_c != null) assert.match(value, /°C/)
+    const detail = await c.locator('.card-sub').textContent()
+    assert.match(detail, /↓.*↑/)
+    if (ssd?.tb_written != null) assert.match(detail, /已写 .* TB/)
+    await c.locator('.card-title').click()
+    await modal.getByText('容量（' + d.name + '）').waitFor()
+    await modal.locator('.uplot-wrap canvas').first().waitFor()
+    if (ssd) {
+      assert.equal(ssd.report, undefined)
+      const report = await get('smart/' + d.name)
+      const details = modal.locator('.smart-details')
+      await details.locator('summary').waitFor()
+      assert.ok((await details.locator('.section-title').first().textContent()).includes(d.name))
+      assert.equal(await details.locator('tbody tr').count(), report.ata_smart_attributes?.table?.length ?? 0)
+      if (report.nvme_smart_health_information_log) await details.getByText('NVMe 健康日志').waitFor()
+      await details.locator('summary').click()
+      assert.deepEqual(JSON.parse(await details.locator('pre').innerText()), report)
+    } else await modal.getByText(/暂无 SMART 数据/).waitFor()
+    await close()
+  }
 
-console.log(`\nRESULT: ${pass} pass, ${fail} fail`)
-await browser.close()
-process.exit(fail > 0 ? 1 : 0)
+  console.log('Settings, persistence and custom cards')
+  await about.click()
+  const settings = page.locator('.about-grid')
+  assert.doesNotMatch(await settings.textContent(), /温度阈值|Webhook|Bark|ntfy|静默|事件列表/)
+  await settings.getByText(/特权助手/).first().waitFor()
+  const helper = await get('helper/status')
+  for (const key of ['socket', 'installed']) assert.equal(typeof helper[key], 'boolean')
+  const days = settings.locator('.kv').filter({ hasText: '日志保留时长' }).locator('input')
+  const checkDays = async value => {
+    await page.waitForFunction(() => document.querySelector('.about-grid input[min="1"]')?.value)
+    assert.equal(await days.inputValue(), value)
+  }
+  await checkDays('7')
+  await days.fill('3')
+  await save(() => days.blur())
+  assert.equal((await get('config')).log_retention_days, 3)
+  const toggle = name => save(() => settings.locator('.switch-row').filter({ hasText: name }).locator('.toggle').click())
+  await toggle('菜单栏托盘读数')
+  await toggle('顶栏时间控件')
+  await save(() => settings.getByText('cpu.load1', { exact: true }).click())
+  await reload()
+  await card('custom-cpu.load1').waitFor()
+  assert.equal(await page.locator('.time-presets').count(), 0)
+  await about.click()
+  await checkDays('3')
+  assert.equal(await settings.locator('.switch-row').filter({ hasText: '菜单栏托盘读数' }).locator('.toggle').getAttribute('aria-pressed'), 'true')
+  await toggle('顶栏时间控件')
+  await save(() => settings.getByText('cpu.load1', { exact: true }).click())
+  await about.click()
+  await page.locator('.time-presets').waitFor()
+  assert.equal(await card('custom-cpu.load1').count(), 0)
+
+  console.log('Hide, restore, drag, resize')
+  const pop = await menu('temp')
+  assert.doesNotMatch(await pop.textContent(), /上移|下移/)
+  await save(() => pop.getByText(/隐藏/).click())
+  await temp.waitFor({ state: 'detached' })
+  await page.getByText(/1 张卡已隐藏/).waitFor()
+  await save(() => page.getByText('全部恢复').click())
+  await tier('temp', 'small').waitFor()
+  // 用相邻的两张固定卡，避免接入多块外置盘时拖动起点落在视口外。
+  await temp.scrollIntoViewIfNeeded()
+  const src = await temp.boundingBox()
+  const dst = await card('power').boundingBox()
+  await page.mouse.move(src.x + 40, src.y + 16)
+  await page.mouse.down()
+  await page.mouse.move(src.x + 80, src.y + 16, { steps: 5 })
+  await page.locator('.dragging[style*="translate"]').waitFor()
+  await page.mouse.move(dst.x + 50, dst.y + 50, { steps: 8 })
+  await page.locator('.drag-over [data-card="power"]').waitFor()
+  await save(() => page.mouse.up())
+  const order = await ids()
+  assert.equal(order.indexOf('temp'), order.indexOf('power') - 1)
+  await page.locator('.grid-item[style*="transition: transform"] [data-card="temp"]').waitFor()
+  await reload()
+  assert.deepEqual(await ids(), order)
+  const resize = async (delta, size) => {
+    const handle = temp.locator('.card-resize')
+    await handle.scrollIntoViewIfNeeded()
+    const h = await handle.boundingBox()
+    await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(h.x + delta, h.y + delta, { steps: 8 })
+    await page.locator('.resize-guide').waitFor()
+    assert.match(await page.locator('.resize-tip').textContent(), /小|大|特大/)
+    const preview = await temp.evaluate(el => parseFloat(el.style.height))
+    assert.ok(preview >= 200 && preview < 420)
+    await save(() => page.mouse.up())
+    await tier('temp', size).waitFor()
+    assert.equal(await page.locator('.resize-guide, .resize-tip').count(), 0)
+  }
+  await resize(160, 'tall')
+  await page.locator('.grid-item[style*="transition: transform"] [data-card="temp"]').waitFor()
+  await reload()
+  await tier('temp', 'tall').waitFor()
+  // 重载时布局用 FLIP 缩放过渡，等待实际渲染高度落定。
+  await page.waitForFunction(h => document.querySelector('[data-card="temp"]')?.getBoundingClientRect().height > h * 1.7, gpu.height)
+  if (s.temps.some(t => t.group === 'airflow')) {
+    await checkSecondary('temp')
+    assert.match(await temp.locator('.airflow-values').innerText(), /[前后]风道 \d+\.\d/)
+  }
+  await resize(-220, 'small')
+  await reload() // 重新验证落档持久化，同时离开拖拽后的 400ms 防误触窗口
+  await tier('temp', 'small').waitFor()
+
+  console.log('CPU modes', s.device.core_types)
+  const groups = s.device.core_types.filter(g => g.count > 0).sort((a, b) => a.level - b.level)
+  const n = s.cpu.per_core.length
+  assert.equal(groups.reduce((sum, g) => sum + g.count, 0), n)
+  const setMode = async label => {
+    const pop = await menu('cpu')
+    for (const item of ['总利用率', '分核心类型', '逐核心·分类型', '逐核心·全部']) assert.ok((await pop.textContent()).includes(item))
+    assert.notEqual(await pop.evaluate(el => getComputedStyle(el).backdropFilter), 'none')
+    await save(() => pop.getByText(label, { exact: false }).click())
+  }
+  const checkCharts = async counts => {
+    await page.waitForFunction(counts => {
+      const charts = [...document.querySelectorAll('[data-card="cpu"] .card-chart')]
+      return charts.length === counts.length && charts.every((c, i) =>
+        c.querySelectorAll('.spark-plot path[fill="none"][d]:not([d=""])').length === counts[i] &&
+        (!i || c.getBoundingClientRect().top > charts[i - 1].getBoundingClientRect().top))
+    }, counts)
+  }
+  await setMode('分核心类型')
+  await tier('cpu', 'tall').waitFor()
+  await checkCharts(groups.map(() => 1))
+  assert.ok((await cpu.locator('.card-charts').boundingBox()).height > 250)
+  assert.deepEqual(await cpu.locator('.spark-yaxis span').allTextContents(), groups.flatMap(() => ['100%', '0%']))
+  await setMode('逐核心·分类型')
+  await checkCharts(groups.map(g => g.count))
+  await setMode('逐核心·全部')
+  await checkCharts(Array(n).fill(1))
+  assert.equal(await cpu.locator('.spark-yaxis').count(), 0)
+  assert.equal((await cpu.boundingBox()).height, gpu.height)
+  assert.equal(await cpu.locator('.card-charts.compact').evaluate(el => getComputedStyle(el).overflowY), 'auto')
+  await reload()
+  await checkCharts(Array(n).fill(1))
+  await setMode('总利用率')
+  await tier('cpu', 'big').waitFor()
+  await cpu.locator('.card-charts').waitFor({ state: 'detached' })
+
+  // 最窄的四列布局。模拟三种集群同时满载、四只风扇与部分传感器缺失。
+  await page.routeWebSocket('**/api/v1/stream', () => {})
+  await page.route('**/api/v1/history?*', async route => {
+    const response = await route.fetch()
+    const data = await response.json()
+    const now = Math.floor(Date.now() / 1000)
+    data.series['gpu.util'] = []
+    data.series['gpu.power_w'] = [[now - 1, 50], [now, 100.1]]
+    await route.fulfill({json: data})
+  })
+  await page.route('**/api/v1/snapshot', async route => {
+    const data = structuredClone(s)
+    data.device.core_types = ['E', 'P', 'S'].map((label, i) => ({ label, count: 6, level: 2 - i }))
+    Object.assign(data.cpu, { per_core: Array(18).fill(1), util: 1, board_w: null, package_w: 111.3, temp_c: 100 })
+    data.temps = ['TaFL', 'TaFR', 'TaRL'].map((key, i) => ({ name: 'SMC ' + key, group: 'airflow', temp_c: 40 + i }))
+    Object.assign(data.gpu, { temp_c: null, power_w: 100.1, util: null })
+    data.history.series['gpu.util'] = [null, null]
+    data.history.series['gpu.power_w'] = [50, 100.1]
+    data.ane.power_w = null
+    data.fans = Array.from({ length: 4 }, (_, i) => ({ name: 'Fan ' + i, rpm: i ? 5522 : 0 }))
+    await route.fulfill({ json: data })
+  })
+  assert.ok((await page.request.post('/api/v1/config', { data: { card_sizes: { cpu: 0 } } })).ok())
+  await page.setViewportSize({ width: 901, height: 900 })
+  await page.reload()
+  await tier('cpu', 'small').waitFor()
+  await clusters.nth(2).waitFor()
+  for (const id of ['cpu', 'gpu', 'temp']) await checkSecondary(id)
+  assert.equal(await cpu.locator('.inline-stats').textContent(), '111.3 W · 100 °C')
+  assert.equal(await card('gpu').locator('.inline-stats').textContent(), '100.1 W')
+  assert.equal(await temp.locator('.airflow-values').textContent(), '前风道 40.5 · 后风道 42.0')
+  assert.match(await temp.locator('.airflow-values').getAttribute('title'), /左前 40.0°C · 右前 41.0°C · 左后 42.0°C/)
+  await checkReadings('fan', ['Fan 0', 'Fan 1', 'Fan 2', 'Fan 3'])
+  await checkPower('SoC')
+  await card('gpu').locator('.spark-yaxis').filter({hasText:/W/}).waitFor()
+  assert.match(await card('gpu').locator('.spark-yaxis').textContent(), /W/)
+  assert.equal(await card('gpu').locator('svg g line').count(), 0)
+  assert.match(await card('power').locator('.card-value').textContent(), /^211\.4/)
+  assert.deepEqual(await card('power').locator('.power-values > span > span:last-child').allTextContents(), ['111.3', '100.1', '—'])
+  assert.match(await temp.locator('.reading-number').last().textContent(), /—$/)
+})
+console.log('UI integration passed')
