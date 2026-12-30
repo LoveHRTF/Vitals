@@ -144,10 +144,9 @@ function PowerTemp({ watts, temp }: { watts: number | null; temp: number | null 
 function Readings({ items, unit, decimals = 1 }: { items: Reading[]; unit?: string; decimals?: number }) {
   return (
     <span className={`readings${items.length > 2 ? ' compact' : ''}`}>
-      {items.map(({ label, value, color }, i) => (
+      {items.map(({ label, value, color }) => (
         <span className="reading" key={label}>
-          {/* 用户反馈 2026-12-29：标题与数据同一行——点分隔符放项间，标签+数值横排 */}
-          {i > 0 && <span className="reading-sep" aria-hidden="true">·</span>}
+          {/* 标签 + 数值横排；读数之间只留间距，不放分隔点（用户反馈 2026-12-29） */}
           <span className="reading-label">
             {color && <span className="reading-dot" style={{ background: color }} />}
             {label}

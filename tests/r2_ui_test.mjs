@@ -92,7 +92,8 @@ await withUi(async page => {
       assert.deepEqual(await row.locator('.reading-unit').allTextContents(), (await row.locator('.reading-number').allTextContents()).filter(t => !t.includes('—')).map(() => '°C'))
     }
     assert.deepEqual(await row.locator('.reading-label').allTextContents(), labels)
-    assert.deepEqual(await row.locator('.reading-sep').allTextContents(), labels.slice(1).map(() => '·'))
+    assert.equal(await row.locator('.reading-sep').count(), 0, 'no separator dot between readings')
+    assert.ok(!(await row.locator('.readings').textContent()).includes('·'))
     assert.ok(await row.evaluate(el => el.scrollWidth <= el.clientWidth), id + ' must not overflow')
     assert.ok(await row.evaluate(el => {
       const cells = [...el.querySelectorAll('.reading-number')]
