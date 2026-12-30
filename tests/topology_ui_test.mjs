@@ -1,6 +1,6 @@
 // 各代 Apple Silicon 的核心拓扑在界面上是否标对。
 // 手头只有一台机器，所以把 /api/v1/snapshot 里的 device.core_types 换成各代的真实排列
-// （来源见 DESIGN.md「机型适配」），验证前端不假设"两种核心、E 在前、同类连续"。
+// （来源见 docs/DESIGN.md「机型适配」），验证前端不假设"两种核心、E 在前、同类连续"。
 import assert from 'node:assert/strict'
 import { withUi } from './ui_fixture.mjs'
 

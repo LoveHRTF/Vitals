@@ -2,7 +2,7 @@
 
 Mac 硬件监控 Dashboard（Strata 风格）：单个 Rust 二进制 `vitalsd`（axum 服务 + Apple Silicon 采集器）+ root 特权助手 `vitals-helper`（功耗 / 真实风扇转速 / 板级功率）+ Tauri 2 App shell（窗口 / 托盘）+ React 19 前端（单 bundle 内嵌进二进制）。
 
-本文件描述**当前代码的实际行为**（2026-12-29 按代码核对重写）。设计文稿见 [DESIGN.md](DESIGN.md)，实现疑问与决策记录见 [IMPLEMENTATION_PUZZLE.md](IMPLEMENTATION_PUZZLE.md)，开发日志见 [IMPLEMENTATION_LOG.md](IMPLEMENTATION_LOG.md)。`FEATURE-ROADMAP.md`（R2 实际完成状态）、`TEST-PLAN.md`、`TEST-REPORT.md` 是历史快照，与代码的差异在其各自开头注明。
+本文件描述**当前代码的实际行为**（2026-12-29 按代码核对重写）。其余文档都在 [`docs/`](docs/)：设计文稿 [DESIGN.md](docs/DESIGN.md)，实现疑问与决策记录 [IMPLEMENTATION_PUZZLE.md](docs/IMPLEMENTATION_PUZZLE.md)，开发日志 [IMPLEMENTATION_LOG.md](docs/IMPLEMENTATION_LOG.md)。[FEATURE-ROADMAP.md](docs/FEATURE-ROADMAP.md)（R2 实际完成状态）、[TEST-PLAN.md](docs/TEST-PLAN.md)、[TEST-REPORT.md](docs/TEST-REPORT.md) 是历史快照，与代码的差异在其各自开头注明。
 
 **没有告警系统。** 阈值状态机、macOS 原生通知、webhook / Bark / ntfy 推送、告警 WS 流、About 页阈值编辑、静默窗口——全部已在 round 2（commit 681a6db）中删除（原 `server/src/alerts.rs`，265 行）。现在与"事件"沾边的只有注释（annotations）：手动注释（图上 Cmd+click / Cmd+drag）+ 系统注释（启动时 uptime < 1h 写一条重启记录）。旧库里遗留的 `kind='alert'` 注释行不再返回（数据不删）。
 
@@ -229,11 +229,12 @@ server/            vitalsd：ffi（mach / IOKit / CF / dispatch，全手写无 b
                    + collectors（cpu/mem/disk/net/temp/batt/smc/ssd/proc/wifi/power/thermal/selfmon/device）
                    + store（ring 300 帧 / SQLite 三档）+ api + mdns + service + seed
 server/src/bin/    vitals-helper（root 特权助手）
-server/proto/      私有 API 的 C 原型（SMC / 风扇转速 fanrpm.c）
-app/               Tauri 2 shell（窗口、托盘、内嵌 serve、崩溃自愈）
+server/proto/      私有 API 的 C 原型（SMC / 风扇转速 fanrpm.c；`build.sh` 编译，产物不入库）
+app/               Tauri 2 shell（窗口、托盘、内嵌 serve、崩溃自愈）；图标由 `gen_icons.py` 生成
 web/               React 19 + Vite + TS + zustand + uPlot 前端
 tests/             Playwright UI 脚本（r2_ui_test.mjs、click_tour.mjs、mobile_lan_test.mjs、topology_ui_test.mjs）与负载脚本（load/）
 third_party/       打过补丁的 tray-icon crate（经 [patch.crates-io] 引用）
+docs/              设计文稿、实施日志、疑问记录、路线图、测试计划与报告
 ```
 
 ## 测试

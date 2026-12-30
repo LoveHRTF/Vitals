@@ -8,3 +8,8 @@ web/dist/
 .DS_Store
 app/gen/
 web/tsconfig.tsbuildinfo
+
+# 生成物：C 原型的编译产物（server/proto/build.sh）、图标中间目录（app/gen_icons.py）
+server/proto/*_test
+server/proto/fanrpm
+app/icons/icon.iconset/

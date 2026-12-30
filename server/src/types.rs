@@ -1,4 +1,4 @@
-//! 快照数据类型 —— 对齐 DESIGN.md §5 API 草图。
+//! 快照数据类型 —— 对齐 docs/DESIGN.md §5 API 草图。
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

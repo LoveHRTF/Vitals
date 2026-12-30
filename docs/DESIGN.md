@@ -3,7 +3,7 @@
 
 > 版本 v0.5 · 2026-12-29 · **本文描述当前代码的实际设计**（按代码核对重写；v0.4 及以前的"设计意图 vs 实现差异"对照表已删除——差异已不存在）。
 > 命名：App `Vitals.app` · 服务二进制 `vitalsd` · root 助手 `vitals-helper` · mDNS `_vitals._tcp`（target 固定 `vitals.local`）· LaunchAgent `dev.vitals.server.plist` · root LaunchDaemon `com.vitals.helper`
-> 配套：实际行为速查见 `README.md`，决策与实测记录见 `IMPLEMENTATION_PUZZLE.md` / `IMPLEMENTATION_LOG.md`。
+> 配套：实际行为速查见 [`README.md`](../README.md)，决策与实测记录见 `IMPLEMENTATION_PUZZLE.md` / `IMPLEMENTATION_LOG.md`。
 
 ---
 
