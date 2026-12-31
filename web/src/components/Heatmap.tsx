@@ -1,6 +1,5 @@
 import { tr } from '../i18n'
-// 逐核 CPU 利用率热力图（DESIGN §6：单色相 sequential 渐变，绿 ramp 浅→深）。
-// canvas 渲染：一行一个核（按服务端 core_types 的顺序与标签），一列一个时间桶；时间范围就是展开视图当前的范围。
+// Per-core CPU utilization on a canvas: one row per core, one column per time bucket.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { palette } from '../theme'
@@ -9,9 +8,8 @@ import { useStore } from '../store'
 
 const COLS = 240
 
-// 绿 ramp：浅 #d1fae5 → 深 #065f46（dataviz sequential 单色相）
+// Single-hue sequential ramp: #d1fae5 (light) → #065f46 (dark)
 function ramp(t: number): string {
-  // t: 0..1 → 插值 (209,250,229) → (6,95,70)
   const a = [209, 250, 229]
   const b = [6, 95, 70]
   const c = a.map((av, i) => Math.round(av + (b[i] - av) * t))
@@ -22,23 +20,20 @@ export function Heatmap({ from, to }: { from: number; to: number }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [hoverInfo, setHoverInfo] = useState<string | null>(null)
   const [data, setData] = useState<number[][] | null>(null) // [core][col]
-  // 核数与标签来自本机实际拓扑（以前写死 16 核、前 4 个是 E 核）
   const device = useStore((st) => st.snapshot?.device)
   const perCoreN = useStore((st) => st.snapshot?.cpu.per_core.length ?? 0)
   const groupKey = JSON.stringify(device?.core_types ?? device?.cores ?? null)
   const groups = useMemo(() => coreGroups(device, perCoreN), [groupKey, perCoreN]) // eslint-disable-line react-hooks/exhaustive-deps
   const nCores = perCoreN || groups.reduce((n, g) => n + g.count, 0)
 
-  // 拉逐核序列
   useEffect(() => {
     let cancelled = false
     const span = to - from
-    // 目标桶宽：240 列
     const step = Math.max(1, Math.floor(span / COLS))
     const series = Array.from({ length: nCores }, (_, i) => `cpu.core.${i}`)
     api.history(series, from, to, step).then((r) => {
       if (cancelled) return
-      // 各序列对齐到相同时间桶
+      // Align every series to the time buckets of core 0
       const cols: number[][] = Array.from({ length: nCores }, () => [])
       const baseTs = (r.series['cpu.core.0'] ?? []).map(([t]) => t)
       for (let c = 0; c < nCores; c++) {
@@ -50,7 +45,6 @@ export function Heatmap({ from, to }: { from: number; to: number }) {
     return () => { cancelled = true }
   }, [from, to, nCores])
 
-  // 渲染
   useEffect(() => {
     const cv = canvasRef.current
     if (!cv || !data) return
@@ -72,7 +66,6 @@ export function Heatmap({ from, to }: { from: number; to: number }) {
     ctx.font = '11px -apple-system, sans-serif'
     for (let c = 0; c < nCores; c++) {
       const y = 22 + c * rowH
-      // 行标签：E-first 映射（实测 M3 Max: 0-3 = E）
       const label = coreLabel(groups, c)
       ctx.fillStyle = colors.text2
       ctx.fillText(label, 4, y + 12)
@@ -87,9 +80,9 @@ export function Heatmap({ from, to }: { from: number; to: number }) {
         ctx.fillRect(x, y, Math.ceil(cellW), rowH - 2)
       }
     }
-    // 时间轴刻度
     ctx.fillStyle = colors.text2
-    // 刻度个数按宽度来（窄屏上 7 个会叠在一起）；首尾两个贴边对齐，不伸出画布
+    // The tick count follows the width, because 7 labels overlap on a narrow screen.
+    // The first and last are aligned to the edges so they stay on the canvas.
     const ticks = Math.max(2, Math.min(6, Math.floor(gridW / 110)))
     for (let i = 0; i <= ticks; i++) {
       const t = from + ((to - from) * i) / ticks

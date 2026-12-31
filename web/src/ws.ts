@@ -1,4 +1,3 @@
-// WS 客户端：/api/v1/stream 1Hz 帧。断线指数退避重连。
 import { wsUrl } from './api'
 import { useStore } from './store'
 import type { Frame } from './types'

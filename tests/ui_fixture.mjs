@@ -1,4 +1,4 @@
-// 每个测试独占临时数据目录和系统分配的回环端口，绝不回退到用户的 8787。
+// Each test gets its own temporary data directory and an OS-assigned loopback port. It never falls back to the user's 8787.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -28,16 +28,18 @@ async function start(server) {
   }
 }
 
-// 等入场动画放完（卡片是带着位移和缩放进来的，量尺寸前要等它落定）。无限循环的动画不等。
+// Waits for the entrance animations to end: cards arrive with an offset and a scale, so measure only after they settle.
+// Animations that loop forever are skipped.
 export const settle = page => page.evaluate(() => Promise.all(document.getAnimations()
   .filter(a => a.effect?.getComputedTiming().endTime !== Infinity)
   .map(a => a.finished.catch(() => {}))).then(() => {}))
 
-// 菜单是不是完整地压在最上面：菜单范围内取一排点，每个点最上层的元素都得是菜单自己（没有图表、卡片内容盖在上面），
-// 而且整个菜单在视口里、没有被裁掉
+// Whether the menu is fully on top: at a grid of points inside it the topmost element must be the menu itself (no chart
+// or card content over it), and the whole menu must be inside the viewport, not clipped.
 export const menuOnTop = page => onTop(page, '.card-menu-pop')
 
-// 同样的检查用在任何浮层上（图表的悬停提示框也是）。提示框不接收鼠标事件，取点之前先临时让它接收
+// The same check for any overlay (chart hover tooltips too). A tooltip takes no pointer events, so it is made to take
+// them while the points are probed.
 export const onTop = (page, selector) => page.evaluate(selector => {
   const pop = document.querySelector(selector)
   const events = pop.style.pointerEvents
@@ -62,8 +64,8 @@ export const onTop = (page, selector) => page.evaluate(selector => {
   }
 }, selector)
 
-// 起一个独立的测试服务（自己的数据目录、系统分配的回环端口）和浏览器，用完收掉。
-// args 追加在启动参数后面（比如 --require-token）。
+// Starts a separate test server (own data directory, OS-assigned loopback port) and a browser, and stops both afterwards.
+// `args` are appended to the server arguments (for example --require-token).
 export async function withServer(args, run) {
   const home = await mkdtemp(join(tmpdir(), 'vitals-ui-'))
   const env = { ...process.env, VITALS_HOME: home, RUST_LOG: 'vitalsd=info' }

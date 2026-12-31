@@ -1,5 +1,5 @@
-// 悬浮窗：只放几张图的小窗，一直在最前面（类似 Intel Power Gadget 的样子）。
-// 页面是同一个前端加 ?gauge=1；显示哪些卡片、什么顺序，在设置 → 卡片 → 悬浮窗。
+// Floating window: a small always-on-top window with a few charts. It is the same front end
+// with ?gauge=1; Settings → Cards → Floating window sets which cards it shows and their order.
 import { IN_APP, panelAction } from './panel'
 
 const WIDTH = 340
@@ -8,10 +8,9 @@ const HEIGHT = 560
 type PipApi = { requestWindow(options: { width: number; height: number }): Promise<Window> }
 
 /**
- * 从完整界面切到悬浮窗。
- *   · App 里：交给原生一侧——主窗口收起，悬浮窗浮在所有窗口上面。
- *   · 浏览器里：Chromium 系有“文档画中画”，开出来的窗口本身就置顶；别的浏览器只能开一个普通小窗
- *     （网页没法让自己的窗口置顶）。
+ * Switches from the full view to the floating window. In the app the native side does it.
+ * In Chromium browsers Document Picture-in-Picture gives an always-on-top window; other
+ * browsers get a plain popup, because a page cannot keep its own window on top.
  */
 export async function openGauge() {
   if (IN_APP) { panelAction('gauge'); return }
@@ -26,19 +25,18 @@ export async function openGauge() {
       frame.style.cssText = 'display:block;border:0;width:100vw;height:100vh'
       win.document.body.append(frame)
       return
-    } catch { /* 用户没给权限、或浏览器拒绝：退到普通小窗 */ }
+    } catch { /* denied by the user or the browser: fall back to a popup */ }
   }
   window.open('/?gauge=1', 'vitals-gauge', `popup,width=${WIDTH},height=${HEIGHT}`)
 }
 
-/** 悬浮窗里的“完整界面”有没有地方可回：画中画里的页面是嵌在框里的，关窗口就是回去 */
+/** False inside Picture-in-Picture, where the page is in an iframe and closing the window is the way back. */
 export const GAUGE_CAN_RETURN = window.parent === window
 
-/** 从悬浮窗回到完整界面 */
 export function leaveGauge() {
   if (IN_APP) { panelAction('full'); return }
   if (window.opener && !window.opener.closed) {
-    try { window.opener.focus() } catch { /* 开它的页面已经不在了 */ }
+    try { window.opener.focus() } catch { /* the opener page is gone */ }
     window.close()
     return
   }

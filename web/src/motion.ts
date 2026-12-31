@@ -1,19 +1,18 @@
-// 弹簧动画：卡片换位、让位、落地都用它。比固定时长的缓动曲线自然——起步快、到位前有一点惯性，
-// 被打断时（上一次让位还没走完又换了一次）从当前位置接着走，不会跳。
+// Springs for card reordering, yielding and dropping.
 import { cssVar } from './theme'
 
 export interface Spring {
-  /** 0 → 1 的进度采样（等间隔，含首尾；欠阻尼时中途会略超过 1） */
+  /** Progress samples from 0 to 1, evenly spaced, both ends included. An underdamped spring overshoots 1 on the way. */
   values: number[]
-  /** 走完需要的毫秒数 */
+  /** Milliseconds */
   duration: number
 }
 
-/** 质量为 1 的阻尼弹簧。stiffness 越大越快，damping 越小回弹越明显 */
+/** Damped spring with mass 1. */
 export function spring(stiffness: number, damping: number, steps = 30): Spring {
   const w0 = Math.sqrt(stiffness)
   const zeta = damping / (2 * w0)
-  // 振幅衰减到 0.2% 就算到位
+  // Settled when the amplitude has decayed to 0.2%
   const settle = Math.min(1.1, Math.log(500) / (Math.min(zeta, 1) * w0))
   const at = (t: number) => {
     if (zeta < 1) {
@@ -26,7 +25,6 @@ export function spring(stiffness: number, damping: number, steps = 30): Spring {
   return { values, duration: Math.round(settle * 1000) }
 }
 
-/** 当前界面风格的换位弹簧（各风格在 CSS 里用 --reorder-stiffness / --reorder-damping 调手感） */
 export function reorderSpring(): Spring {
   const stiffness = Number(cssVar('--reorder-stiffness', '300')) || 300
   const damping = Number(cssVar('--reorder-damping', '28')) || 28
@@ -37,7 +35,7 @@ export function reducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
-/** 从“偏移 (dx, dy)、缩放 (sx, sy)、倾斜 tilt°、整体放大 lift”回到原位的关键帧 */
+/** Keyframes from an offset (dx, dy), scale (sx, sy), tilt in degrees and overall scale `lift` back to rest. */
 export function settleFrames(s: Spring, from: { dx: number; dy: number; sx?: number; sy?: number; tilt?: number; lift?: number }): Keyframe[] {
   const { dx, dy, sx = 1, sy = 1, tilt = 0, lift = 1 } = from
   return s.values.map((p) => {

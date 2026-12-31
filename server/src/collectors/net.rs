@@ -1,5 +1,5 @@
-//! 网络：getifaddrs 差分。macOS if_data 为 32 位计数器（ifi_ibytes@40 / ifi_obytes@44），
-//! 1Hz tick 下 wrapping_sub 差分精确（只要单 tick 不超过 4GB/s）。
+//! Network: getifaddrs deltas. The macOS if_data counters are 32-bit (ifi_ibytes@40 / ifi_obytes@44);
+//! a wrapping_sub delta at the 1 Hz tick is exact as long as an interface moves less than 4 GB per tick.
 
 use std::collections::BTreeMap;
 
@@ -16,7 +16,7 @@ struct IfAddrs {
     ifa_data: *mut libc::c_void,
 }
 
-// struct if_data（net/if_var.h，macOS 27 实测 32 位计数器布局，swift dump 校准）：
+// struct if_data (net/if_var.h); 32-bit counter layout as observed on macOS 27:
 // mtu@8 baudrate@16 ipackets@20 ierrors@24 opackets@28 oerrors@32 collisions@36
 // ibytes@40 obytes@44 imcasts@48 omcasts@52 iqdrops@56
 const IF_DATA_IERRORS_OFF: usize = 24;
@@ -26,7 +26,7 @@ const IF_DATA_IBYTES_OFF: usize = 40;
 const IF_DATA_OBYTES_OFF: usize = 44;
 const IF_DATA_IQDROPS_OFF: usize = 56;
 
-/// 每接口累计计数（u32 wrapping 差分）
+/// Cumulative per-interface counters; they wrap at u32.
 #[derive(Clone, Copy)]
 struct Counters {
     ib: u32,
@@ -53,9 +53,9 @@ impl NetCollector {
         Self { prev: BTreeMap::new(), tcp_cache: 0, tcp_last: None }
     }
 
-    /// TCP ESTABLISHED 连接数（R2.3 标杆）：lsof -iTCP -sTCP:ESTABLISHED，10s 慢 tick 缓存。
-    /// macOS 27 实测：netstat 在非 tty（管道）下 TCP 表为空（只剩 kevt 行），script 包 pty
-    /// 在子进程上下文也不稳定 → 改用 lsof（0.06s，用户进程视角，比内核表略少但够用）。
+    /// Number of ESTABLISHED TCP connections, from `lsof -iTCP -sTCP:ESTABLISHED`, cached for 10 s.
+    /// On macOS 27 netstat prints an empty TCP table when stdout is not a tty, so lsof is used instead.
+    /// lsof sees sockets from the user-process side, so the count is slightly below the kernel table.
     pub fn tcp_established(&mut self) -> u32 {
         let need = match self.tcp_last {
             None => true,
@@ -68,7 +68,7 @@ impl NetCollector {
                 .output()
             {
                 let text = String::from_utf8_lossy(&out.stdout);
-                // 首行是表头；数 (ESTABLISHED) 行
+                // The first line is the header.
                 self.tcp_cache = text.lines().skip(1).filter(|l| l.contains("(ESTABLISHED)")).count() as u32;
             }
         }
@@ -87,8 +87,7 @@ impl NetCollector {
                 let next = (*cur).ifa_next;
                 if !(*cur).ifa_name.is_null() {
                     let name = std::ffi::CStr::from_ptr((*cur).ifa_name).to_string_lossy().into_owned();
-                    // 过滤：lo0 + 虚拟接口（utun/anpi/gif/stf/pktap/llw/nan/awdl/bridge/ap*）；
-                    // 其余接口保留，零流量也报（首 tick 无差分属正常）
+                    // Skip lo0 and the virtual interfaces. Every other interface is reported, even with no traffic.
                     let virtual_prefixes = ["utun", "anpi", "gif", "stf", "pktap", "llw", "nan", "awdl", "bridge", "ap", "en"];
                     let is_virtual = virtual_prefixes.iter().any(|p| name.starts_with(p)) && !name.starts_with("en");
                     if name != "lo0" && !is_virtual {

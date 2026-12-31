@@ -1,10 +1,12 @@
-// 用真实的本机采集值核对卡片；配置、注释和历史仅写入临时测试实例。
+// Checks the cards against real readings from this machine. Config, annotations and history are written only to the
+// temporary test instance.
 import assert from 'node:assert/strict'
 import { settle, withUi, menuOnTop } from './ui_fixture.mjs'
 
 await withUi(async page => {
   const card = id => page.locator(`[data-card="${id}"]`)
-  // 换时间范围后的一瞬间图表会重新取数；机器忙的时候这一瞬间更长。数图上的元素前先等它画出来
+  // Right after a range change the charts fetch again, and that takes longer on a busy machine. Wait for a chart to draw
+  // before counting its elements
   const countOf = async (locator, want, what) => {
     for (let i = 0; i < 50 && await locator.count() !== want; i++) await page.waitForTimeout(100)
     assert.equal(await locator.count(), want, what)
@@ -18,7 +20,7 @@ await withUi(async page => {
     const pop = page.locator('.card-menu-pop')
     await pop.waitFor()
     await settle(page)
-    // 菜单压在图表和卡片内容上面，不被盖住、不被卡片裁掉（它画在 <body> 下面）
+    // The menu is on top of the charts and the card content: not covered, and not clipped by the card (it is rendered under <body>)
     assert.deepEqual(await menuOnTop(page), { covered: [], inView: true, whole: true, readable: true, parent: 'BODY' }, `${id}: card menu is on top`)
     return pop
   }
@@ -47,7 +49,6 @@ await withUi(async page => {
   assert.equal((await get('config')).language, 'en')
   assert.equal(await page.locator('.time-presets .active').textContent(), '5m')
   assert.equal(await page.getByText('Live', {exact:true}).count(), 0)
-  // 顶栏右边两个按钮：悬浮窗、设置
   assert.deepEqual(await page.locator('.topbar .icon-btn').evaluateAll(bs => bs.map(b => b.title)), ['Floating window (always on top)', 'About'])
   assert.equal((await page.request.get('/api/v1/hub/hosts')).status(), 404)
   assert.equal(await card('mem').locator('.card-title').textContent(), 'Unified memory')
@@ -61,7 +62,8 @@ await withUi(async page => {
   await modal.getByText('利用率', {exact:true}).waitFor()
   await close()
   assert.equal(await page.locator('.time-presets .active').textContent(), '5m')
-  // 自定义：点了就是选中——按钮高亮、输入框出现并拿到焦点，时间范围固定在点的那一刻
+  // Custom: a click selects it. The button is highlighted, the inputs appear and take focus, and the range is fixed at
+  // the moment of the click
   await page.locator('.time-presets button').last().click()
   assert.equal(await page.locator('.time-presets .active').textContent(), '自定义')
   assert.equal(await page.locator('.time-presets .active').count(), 1)
@@ -157,7 +159,7 @@ await withUi(async page => {
     }), id + ' secondary readings must fit at the end of the main row')
   }
   const checkPower = async label => {
-    // 单位跟在主读数后面（和 CPU / 内存卡一样），不写在标题里
+    // The unit follows the main reading (as on the CPU and memory cards); it is not in the title
     const title = await card('power').locator('.card-title').textContent()
     assert.ok(title.includes(label))
     assert.ok(!/\(W\)|°C/.test(title), 'power title must not carry a unit: ' + title)
@@ -206,7 +208,7 @@ await withUi(async page => {
   }
   if (s.battery?.health_pct != null) assert.match(await sub('battery'), /健康 \d+%/)
   for (const id of ['cpu', 'mem', ...(s.gpu.util != null ? ['gpu'] : []), ...(s.battery?.pct != null ? ['battery'] : [])]) {
-    // 服务刚启动的头两三秒 GPU 还没有两个有效点（第一轮采样不再记成 0），等图出来再量
+    // In the first seconds after the server starts the GPU does not have two valid points yet: wait for the chart
     await card(id).locator('.spark-yaxis span').first().waitFor()
     const labels = await card(id).locator('.spark-yaxis span').allTextContents()
     assert.deepEqual(labels, id === 'mem' ? [s.mem.total_gb.toFixed(1) + ' GB', '0.0 GB'] : ['100%', '0%'], id)
@@ -250,9 +252,9 @@ await withUi(async page => {
     else assert.ok((await res.json()).series['cpu.util'].length)
   }
   await close()
-  // SMART 和容量异步到达，按快照检查已有字段，允许没有 SMART 的硬盘盒。
+  // SMART and capacity arrive asynchronously: check the fields that the snapshot has, and allow enclosures without SMART.
   const snapshot = await get('snapshot')
-  // 等待前端收到与 API 一致的元数据，避免卡在两次轮询之间。
+  // Wait until the front end has the same metadata as the API, so the check does not land between two polls.
   await page.waitForFunction(devices => devices.every(d => {
     const el = document.querySelector(`[data-card="disk-${d.name}"]`)
     return el && (!d.display_name || el.querySelector('.card-title').textContent.includes(d.display_name))
@@ -309,18 +311,19 @@ await withUi(async page => {
   await save(() => days.blur())
   assert.equal((await get('config')).log_retention_days, 3)
   const toggle = name => save(() => settings.locator('.switch-row').filter({ hasText: name }).locator('.toggle').click())
-  // 设置页的分区：外观与菜单栏独立成一块，不再混在“服务与访问”里；开关的名字是名词，不是整句
+  // Settings sections: appearance and menu bar have their own section, apart from "Service and access". Switch names are
+  // nouns, not sentences
   const section = name => settings.locator(`[data-section="${name}"]`)
   assert.deepEqual(await section('appearance').locator('.switch-row > span:first-child').allTextContents(), ['明暗跟随系统', 'Dock 图标', '菜单栏读数', '菜单栏面板'])
   assert.deepEqual(await section('service').locator('.switch-row > span:first-child').allTextContents(), ['局域网访问'])
   for (const name of ['appearance', 'service']) assert.doesNotMatch(await section(name).textContent(), /顶栏|工具栏|托盘|时间控件/)
-  // “本机配置”里不再列 Time Machine 备份和 USB 设备
+  // "This Mac" does not list Time Machine backups or USB devices
   assert.doesNotMatch(await section('mac').textContent(), /Time Machine|USB|备份/)
   await toggle('菜单栏读数')
   await save(() => settings.locator('[data-series="cpu.load1"]').click())
   await reload()
   await card('custom-cpu.load1').waitFor()
-  // 时间控件没有开关了，始终显示
+  // The time control has no switch: it is always shown
   await page.locator('.time-presets').waitFor()
   await about.click()
   await checkDays('3')
@@ -331,11 +334,11 @@ await withUi(async page => {
   assert.equal(await card('custom-cpu.load1').count(), 0)
 
   console.log('Card management, drag, resize')
-  // 卡片上没有“隐藏”了：只有 CPU 卡有菜单（显示模式），其余卡片没有菜单按钮
+  // Cards have no "hide" item: only the CPU card has a menu (display mode), and the others have no menu button
   assert.equal(await temp.locator('.card-menu').count(), 0)
   assert.doesNotMatch(await (await menu('cpu')).textContent(), /隐藏|上移|下移/)
   await page.mouse.click(5, 300)
-  // 显示哪些卡片在设置页“卡片”的“主界面”列表里开关（三张列表的细节在 cards_test）
+  // The Dashboard list under Settings → Cards switches cards on and off (cards_test covers the three lists)
   await about.click()
   const rows = section('cards').locator('[data-surface="main"] .card-row')
   const chip = id => section('cards').locator(`[data-surface="main"] [data-card-id="${id}"] .toggle`)
@@ -353,13 +356,13 @@ await withUi(async page => {
   assert.ok(!(await get('config')).hidden_cards.includes('temp'))
   await about.click()
   await tier('temp', 'small').waitFor()
-  // 用相邻的两张固定卡，避免接入多块外置盘时拖动起点落在视口外。
+  // Two adjacent fixed cards: with several external disks attached, a drag could otherwise start outside the viewport.
   await temp.scrollIntoViewIfNeeded()
   await settle(page)
   const src = await temp.boundingBox()
   const dst = await card('power').boundingBox()
-  // 全程逐帧记下每张卡看上去的位置：让位的卡片只能滑，不能跳（哪怕上一次让位还没走完又换了一次），
-  // 也不能重播进场动画（透明度始终是 1）
+  // Record where every card appears on each frame. A card that makes way may only slide, never jump (even when a second
+  // swap starts before the first has finished), and must not replay its entrance animation (opacity stays 1)
   await page.evaluate(() => {
     const seen = new Map()
     window.__motion = { speed: 0, faded: [], stop: false }
@@ -367,7 +370,7 @@ await withUi(async page => {
       for (const card of document.querySelectorAll('.grid-item:not(.dragging) > [data-card]')) {
         const r = card.getBoundingClientRect()
         const last = seen.get(card)
-        // 松手那一下被拖的卡片从手里落回格子，不算“让位的卡片”
+        // On release the dragged card drops from the hand into its slot; it is not a card that "makes way"
         if (last && last.dragging === false && now > last.now) window.__motion.speed = Math.max(window.__motion.speed, Math.hypot(r.left - last.x, r.top - last.y) / (now - last.now))
         if (Number(getComputedStyle(card).opacity) < 0.99) window.__motion.faded.push(card.dataset.card)
         seen.set(card, { x: r.left, y: r.top, now, dragging: false })
@@ -380,19 +383,19 @@ await withUi(async page => {
   await page.mouse.move(src.x + 40, src.y + 16)
   await page.mouse.down()
   await page.mouse.move(src.x + 80, src.y + 16, { steps: 5 })
-  // 卡片浮起来跟着光标，原来的格子留下当落点
+  // The card lifts and follows the cursor; its old slot stays as the drop target
   await page.locator('.grid-item.dragging > .card[style*="translate"]').waitFor()
   const before = await ids()
   assert.ok(before.indexOf('temp') > before.indexOf('power'))
   await page.mouse.move(dst.x + 50, dst.y + 50, { steps: 8 })
-  // 光标到了功耗卡上：还没松手，两张卡就已经换了位置，功耗卡滑着让位
+  // Cursor over the power card: before release the two cards have already swapped, and the power card slides out of the way
   await page.waitForFunction(() => {
     const order = [...document.querySelectorAll('[data-card]')].map(c => c.dataset.card)
     return order.indexOf('temp') === order.indexOf('power') - 1
   })
-  // 让位用的是弹簧动画（Web Animations），不是瞬移
+  // Making way is a spring animation (Web Animations), not a jump
   await page.waitForFunction(() => document.querySelector('[data-card="power"]').closest('.grid-item').getAnimations().some(a => a.id === 'reflow'))
-  // 浮起的卡片带一点惯性地跟到光标下（没有跟着格子跳走），停稳后回正
+  // The lifted card follows to the cursor with a little inertia (it does not jump with the grid) and straightens at rest
   await page.waitForFunction(([x, y]) => {
     const card = document.querySelector('[data-card="temp"]')
     const r = card.getBoundingClientRect()
@@ -400,7 +403,7 @@ await withUi(async page => {
   }, [dst.x + 50, dst.y + 50])
   await page.waitForFunction(() => !document.querySelector('[data-card="power"]').closest('.grid-item').getAnimations().some(a => a.id === 'reflow'))
   assert.equal(await card('power').evaluate(el => getComputedStyle(el.closest('.grid-item')).transform), 'none', 'cards rest exactly in their slots after making way')
-  // 让位还没走完就来回再换两次：每次都从卡片此刻的位置接着走
+  // Swap back and forth twice more before the cards settle: each move continues from where the card is at that moment
   for (const x of [src.x + 60, dst.x + 50, src.x + 60, dst.x + 50]) {
     await page.mouse.move(x, dst.y + 50, { steps: 6 })
     await page.waitForTimeout(120)
@@ -410,14 +413,14 @@ await withUi(async page => {
     return order.indexOf('temp') === order.indexOf('power') - 1
   })
   await save(() => page.mouse.up())
-  // 松手：卡片用弹簧落进格子（不是瞬移），落定后没有残留的位移
+  // Release: the card springs into its slot (no jump) and no offset is left behind
   assert.ok(await temp.evaluate(el => el.getAnimations().some(a => a.id === 'land')), 'the dropped card springs into its slot')
   await page.waitForFunction(() => document.querySelector('[data-card="temp"]').getAnimations().every(a => a.id !== 'land'))
   assert.deepEqual(await temp.evaluate(el => [el.style.transform, getComputedStyle(el).transform, el.closest('.grid-item').style.zIndex]), ['', 'none', ''])
   await settle(page)
   {
     const motion = await page.evaluate(() => { window.__motion.stop = true; return window.__motion })
-    // 弹簧最快时大约 2 px/ms；瞬移一个卡位（≥ 280 px / 一帧）会是 15 px/ms 以上
+    // A spring peaks at about 2 px/ms; a jump of one card slot (≥ 280 px in one frame) is 15 px/ms or more
     assert.ok(motion.speed > 0.2 && motion.speed < 7, `cards slide out of the way without jumping (peak ${motion.speed.toFixed(2)} px/ms)`)
     assert.deepEqual(motion.faded, [], 'no card replays its entrance animation while making way')
   }
@@ -425,7 +428,7 @@ await withUi(async page => {
   const order = await ids()
   assert.equal(order.indexOf('temp'), order.indexOf('power') - 1)
   assert.deepEqual((await get('config')).card_order.filter(id => id === 'temp' || id === 'power'), ['temp', 'power'])
-  // Esc 取消：顺序退回，不保存
+  // Esc cancels: the order goes back and nothing is saved
   {
     const from = await temp.boundingBox()
     const to = await card('gpu').boundingBox()
@@ -442,7 +445,7 @@ await withUi(async page => {
     await page.locator('.grid-item.dragging').waitFor({ state: 'detached' })
     await page.mouse.up()
     assert.deepEqual(await ids(), order)
-    await page.waitForTimeout(450) // 拖放结束后短时间内的点击会被吞掉
+    await page.waitForTimeout(450) // a click shortly after a drag ends is swallowed
   }
   await reload()
   assert.deepEqual(await ids(), order)
@@ -462,19 +465,19 @@ await withUi(async page => {
     assert.equal(await page.locator('.resize-guide, .resize-tip').count(), 0)
   }
   await resize(160, 'tall')
-  // 换档也是弹簧动画：从手里的尺寸弹到档位尺寸
+  // A size change is a spring animation too: from the hand-held size to the tier size
   await page.waitForFunction(() => document.querySelector('[data-card="temp"]').closest('.grid-item').getAnimations().some(a => a.id === 'reflow'))
   assert.equal(await temp.evaluate(el => el.style.width + el.style.height), '', 'the hand-held size is released once the new size applies')
   await reload()
   await tier('temp', 'tall').waitFor()
-  // 重载时布局用 FLIP 缩放过渡，等待实际渲染高度落定。
+  // On reload the layout uses a FLIP scale transition: wait for the rendered height to settle.
   await page.waitForFunction(h => document.querySelector('[data-card="temp"]')?.getBoundingClientRect().height > h * 1.7, gpu.height)
   if (s.temps.some(t => t.group === 'airflow')) {
     await checkSecondary('temp')
     assert.match(await temp.locator('.airflow-values').innerText(), /[前后]风道 \d+\.\d/)
   }
   await resize(-220, 'small')
-  await reload() // 重新验证落档持久化，同时离开拖拽后的 400ms 防误触窗口
+  await reload() // checks that the size persists, and leaves the 400 ms click guard that follows a drag
   await tier('temp', 'small').waitFor()
 
   console.log('CPU modes', s.device.core_types)
@@ -483,12 +486,12 @@ await withUi(async page => {
   assert.equal(groups.reduce((sum, g) => sum + g.count, 0), n)
   const setMode = async label => {
     const pop = await menu('cpu')
-    // 菜单项只有名字，不带括号里的说明
+    // Menu items are names only, with no explanation in brackets
     assert.deepEqual((await pop.locator('button').allTextContents()).map(t => t.replace('✓', '')), ['总利用率', '分核心类型', '逐核心·分类型', '逐核心·全部'])
     assert.notEqual(await pop.evaluate(el => getComputedStyle(el).backdropFilter), 'none')
     await save(() => pop.getByText(label, { exact: false }).click())
   }
-  // 几张图始终上下排（单倍高、双倍高都一样，只是每张图的高度不同）
+  // The charts are always stacked, at single and double height alike; only the height of each chart differs
   const checkCharts = async counts => {
     await page.waitForFunction(counts => {
       const charts = [...document.querySelectorAll('[data-card="cpu"] .card-chart')]
@@ -503,7 +506,8 @@ await withUi(async page => {
     assert.ok((await page.request.post('/api/v1/config', { data: { card_sizes: { cpu: size } } })).ok())
     await page.evaluate(() => window.dispatchEvent(new Event('vitals-config')))
   }
-  // 分核心类型 / 逐核心·分类型：单倍高也能用，版面和双倍高时一样——上下排、每张图各带纵坐标，只是矮一些
+  // "By core type" and "per core, by type" also work at single height, with the same layout as at double height:
+  // stacked, each chart with its own y-axis, only shorter
   const fitsCard = () => page.evaluate(() => {
     const v = document.querySelector('[data-card="cpu"] .card-charts')
     const labels = [...v.querySelectorAll('.spark-yaxis span')].map(el => el.getBoundingClientRect()).filter(r => r.width > 0)
@@ -522,7 +526,7 @@ await withUi(async page => {
   assert.equal((await cpu.boundingBox()).height, gpu.height)
   assert.deepEqual(await fitsCard(), [true, true, false])
   const shortChart = (await cpu.locator('.card-chart').first().boundingBox()).height
-  // 拉成双倍高：同一个版面，每张图变高
+  // Double height: the same layout with taller charts
   await setSize(2)
   await tier('cpu', 'tall').waitFor()
   await checkCharts(groups.map(g => g.count))
@@ -531,7 +535,7 @@ await withUi(async page => {
   assert.equal(await axes(), groups.length)
   await setSize(1)
   await tier('cpu', 'big').waitFor()
-  // 逐核心·全部：一核一行，固定双倍高
+  // "Per core, all": one row per core, fixed double height
   await setMode('逐核心·全部')
   await tier('cpu', 'tall').waitFor()
   await checkCharts(Array(n).fill(1))
@@ -544,7 +548,7 @@ await withUi(async page => {
   await tier('cpu', 'big').waitFor()
   await cpu.locator('.card-charts').waitFor({ state: 'detached' })
 
-  // 最窄的四列布局。模拟三种集群同时满载、四只风扇与部分传感器缺失。
+  // The narrowest four-column layout, with three clusters at full load, four fans and some sensors missing.
   await page.routeWebSocket('**/api/v1/stream', () => {})
   await page.route('**/api/v1/history?*', async route => {
     const response = await route.fetch()

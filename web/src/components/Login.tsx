@@ -3,8 +3,8 @@ import { api, setToken } from '../api'
 import { tr } from '../i18n'
 import { useStore } from '../store'
 
-// 登录页：别的设备打开网页时先到这里，输入在 Mac 上生成的访问 token。
-// 没登录时页面上只有这一屏——不加载卡片、不连数据流。
+// Other devices land here first and enter an access token generated on the Mac.
+// Until they sign in, this is the whole page: no cards load and no stream opens.
 export function Login() {
   const { auth, authInfo, authNote, setAuth } = useStore()
   const [value, setValue] = useState('')
@@ -15,7 +15,6 @@ export function Login() {
   const input = useRef<HTMLInputElement>(null)
   useEffect(() => { input.current?.focus() }, [auth])
 
-  // 连不上：隔几秒自己再试，服务回来了就继续
   useEffect(() => {
     if (auth !== 'unreachable') return
     const retry = () => api.auth().then((info) => setAuth(info.ok ? 'ok' : 'login', info)).catch(() => {})

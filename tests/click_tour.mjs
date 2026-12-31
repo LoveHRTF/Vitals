@@ -1,4 +1,4 @@
-// 两轮点击巡游。要求每次点击实际切换页面、打开弹窗或写入测试数据库。
+// Two laps of a click tour. Every click must change the page, open a dialog, or write to the test database.
 import assert from 'node:assert/strict'
 import { withUi } from './ui_fixture.mjs'
 
@@ -33,11 +33,11 @@ await withUi(async page => {
       await preset(label)
     }
     await open('cpu')
-    // 展开视图里只有一处说明图上怎么操作，热力图不再有自己的范围切换
+    // The expanded view explains the chart gestures in one place only, and the heat map has no range switch of its own
     assert.equal(await modal.locator('.pointer-hint').count(), 1)
     assert.equal(await modal.getByText(/Show 7d|Compare previous/).count(), 0)
-    // 图表先建空图，历史数据和注释到了再重建一次；重建会丢掉拖到一半的选区。
-    // 等第一张图有数据、且同一个绘图节点稳定了一小会儿再去拖。
+    // The chart is built empty and rebuilt when history and annotations arrive; a rebuild drops a selection in progress.
+    // Drag only after the first chart has data and the same plot node has been stable for a moment.
     await page.waitForFunction(() => {
       const m = document.querySelector('.modal')
       const over = m?.querySelector('.u-over')
@@ -69,7 +69,7 @@ await withUi(async page => {
     const about = page.getByTitle('About', { exact: true })
     await about.click()
     await page.locator('.about-grid').waitFor()
-    // 模拟剪贴板，避免覆盖开发机正在使用的内容。
+    // Stub the clipboard so the test does not overwrite what the developer's machine holds.
     await page.evaluate(() => {
       navigator.clipboard.writeText = async text => { window.copied = text }
     })

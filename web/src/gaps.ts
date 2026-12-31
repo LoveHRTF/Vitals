@@ -1,9 +1,7 @@
-// 缺数据的地方不连线。
-// 历史序列是一串 (时间, 值)；App 没开、睡眠、采不到的时候那一段就没有点。画线时如果把前后两个点直接连起来，
-// 图上会多出一根横跨整段空白的直线（前后数值差得多时就是一根斜插下去的线），看着像真有数据。
-// 这里按采样间隔判断哪里是缺口，画线的地方在缺口处断开。
+// History has no points while the app is closed or asleep. A line joined across such a gap
+// looks like real data, so charts break their lines where the sample interval shows a gap.
 
-/** 相邻两点隔多久算缺口：正常采样间隔（相邻间隔的中位数）的 3 倍，并且至少多出 2 秒。点太少时不判。 */
+/** Seconds between neighbours that count as a gap: 3× the median interval and at least 2 s more. Infinity with fewer than 3 points. */
 export function gapThreshold(times: number[]): number {
   if (times.length < 3) return Infinity
   const steps: number[] = []
@@ -13,7 +11,6 @@ export function gapThreshold(times: number[]): number {
   return Math.max(median * 3, median + 2)
 }
 
-/** 把按时间排好的点切成连续的几段，缺口处断开 */
 export function splitAtGaps<P extends { t: number }>(points: P[]): P[][] {
   if (points.length === 0) return []
   const limit = gapThreshold(points.map((p) => p.t))

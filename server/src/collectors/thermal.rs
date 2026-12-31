@@ -1,5 +1,5 @@
-//! 热状态：NSProcessInfo.thermalState（objc 运行时裸 msg_send，FEATURE-ROADMAP R2.1 #4）。
-//! 0=nominal 1=fair 2=serious 3=critical。与内存压力 dispatch source 是两套独立信号。
+//! Thermal state: NSProcessInfo.thermalState through a raw objc msg_send.
+//! 0 = nominal, 1 = fair, 2 = serious, 3 = critical. Independent of the memory-pressure dispatch source.
 
 use libc::{c_char, c_void};
 
@@ -9,7 +9,7 @@ extern "C" {
     fn objc_msgSend(receiver: *mut c_void, selector: *mut c_void, ...) -> isize;
 }
 
-/// 返回 "nominal" | "fair" | "serious" | "critical"；取不到 → "nominal"（保守）。
+/// Returns "nominal" | "fair" | "serious" | "critical"; "nominal" when the state cannot be read.
 pub fn thermal_state() -> String {
     unsafe {
         let cls = objc_getClass(b"NSProcessInfo\0".as_ptr() as *const c_char);

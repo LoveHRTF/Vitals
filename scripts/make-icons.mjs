@@ -1,18 +1,19 @@
-// 生成 Vitals 的全部图标：
+// Generates every Vitals icon:
 //
-//   node scripts/make-icons.mjs [--sheet <对照图.png>]
+//   node scripts/make-icons.mjs [--sheet <contact-sheet.png>]
 //
-// 产物（都在 app/icons/）：
-//   dock/<风格>-<dark|light>.png   512×512，每套界面风格一张 Dock 图标（樱花粉只有一种配色）
-//   tray-icon.png                  44×44，菜单栏的模板图标（黑色 + 透明度，系统自己按明暗菜单栏着色）
+// Output (all in app/icons/):
+//   dock/<theme>-<dark|light>.png  512×512 Dock icon for each theme (Sakura Pink has one palette)
+//   tray-icon.png                  44×44 menu bar template icon (black + alpha; macOS tints it)
 //   icon.png / 32x32.png / 128x128.png / 128x128@2x.png / icon.icns
-//                                  App 包里的静态图标（= 默认风格深色那一张）
+//                                  static icons in the app bundle (= default theme, dark)
 //
-// Dock 图标和菜单栏图标用的是同一条心电折线（下面的 PULSE），所以两处看上去是同一个东西；
-// 各风格只换“材质”：底板、描边、光泽，折线的形状不变。
+// The Dock icons and the menu bar icon share one ECG line (PULSE below). A theme changes only the
+// material (plate, rim, gloss), not the shape of the line.
 //
-// 图是在这里用 SVG 画的，用 web/node_modules 里的 Playwright（Chromium）渲染成透明底 PNG。
-// 版式按 macOS 的 App 图标网格：1024 画布，中间 824×824 的圆角方块，四周留透明边，带一道软投影。
+// The icons are drawn as SVG and rendered to transparent PNG with Playwright (Chromium) from
+// web/node_modules. The layout follows the macOS app icon grid: a 1024 canvas with an 824×824
+// rounded square in the middle, a transparent margin and a soft drop shadow.
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -24,17 +25,15 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const ICONS = join(ROOT, 'app', 'icons')
 const { chromium } = createRequire(join(ROOT, 'web', 'package.json'))('playwright')
 
-// ---- 共用的形状 ----
-
-// 心电折线：平 → 上尖峰 → 下深谷 → 小回弹 → 平。坐标在 1024 画布里，竖直方向以 512 为中心。
+// ECG line: flat → spike up → deep dip → small rebound → flat. Coordinates are on the 1024 canvas, centred vertically on 512.
 const PULSE = [[226, 520], [384, 520], [446, 306], [532, 722], [606, 428], [650, 520], [798, 520]]
 
-/** 折线的 path。scale / (cx, cy)：绕画布中心缩放后再平移到 (cx, cy) */
+/** Path of the line, scaled about the canvas centre and then moved to (cx, cy). */
 function pulsePath(scale = 1, cx = 512, cy = 512) {
   return PULSE.map(([x, y], i) => `${i ? 'L' : 'M'} ${(cx + (x - 512) * scale).toFixed(1)} ${(cy + (y - 514) * scale).toFixed(1)}`).join(' ')
 }
 
-/** 圆角方块（超椭圆，n≈5 接近系统图标的连续曲率圆角）。half = 半边长 */
+/** Rounded square as a superellipse; n≈5 is close to the continuous-curvature corners of system icons. half = half the side. */
 function squircle(half = 412, cx = 512, cy = 512, n = 5) {
   const pts = []
   for (let i = 0; i < 360; i++) {
@@ -47,13 +46,13 @@ function squircle(half = 412, cx = 512, cy = 512, n = 5) {
 
 const BODY = squircle()
 
-/** 爱心（樱花粉用）。中心 (cx, cy)，s = 大小系数 */
+/** Heart (Sakura Pink). Centre (cx, cy); s = size factor. */
 function heart(cx, cy, s) {
   const p = (x, y) => `${(cx + x * s).toFixed(1)} ${(cy + y * s).toFixed(1)}`
   return `M ${p(0, 92)} C ${p(-36, 62)} ${p(-104, 16)} ${p(-104, -36)} C ${p(-104, -76)} ${p(-74, -100)} ${p(-44, -100)} C ${p(-24, -100)} ${p(-8, -90)} ${p(0, -74)} C ${p(8, -90)} ${p(24, -100)} ${p(44, -100)} C ${p(74, -100)} ${p(104, -76)} ${p(104, -36)} C ${p(104, 16)} ${p(36, 62)} ${p(0, 92)} Z`
 }
 
-/** 整张图标：defs + 带投影的底板 + 裁在底板里的内容 + 不裁的前景 */
+/** A whole icon: defs + plate with drop shadow + content clipped to the plate + unclipped foreground. */
 function icon({ defs = '', body, inside = '', over = '', shadow = 0.3 }) {
   return `
   <defs>
@@ -68,15 +67,12 @@ function icon({ defs = '', body, inside = '', over = '', shadow = 0.3 }) {
   ${over}`
 }
 
-/** 折线描边。属性串直接拼在 <path> 上 */
 const pulse = (attrs, scale, cx, cy) => `<path d="${pulsePath(scale, cx, cy)}" fill="none" stroke-linecap="round" stroke-linejoin="round" ${attrs}/>`
 
-/** 底板内侧的一圈描边（沿着轮廓，裁掉外面那一半） */
+/** Rim just inside the plate: a stroke along the outline with its outer half clipped away. */
 const rim = (stroke, width, extra = '') => `<path d="${BODY}" fill="none" stroke="${stroke}" stroke-width="${width * 2}" ${extra}/>`
 
-// ---- 各风格的图标 ----
-
-// 默认：深色卡片 + 图表网格 + 绿色曲线（界面里卡片的样子）
+// Default: dark card + chart grid + green curve, like a card in the UI
 function classic(dark) {
   const c = dark
     ? { top: '#23262b', bottom: '#101113', rim: '#33373d', grid: '#2a2d32', hi: 0.07 }
@@ -100,7 +96,7 @@ function classic(dark) {
   })
 }
 
-// 经典金属：Lion 的活动监视器——带颗粒的金属外壳，中间嵌一块黑色玻璃屏，屏上是绿色的波形
+// Classic Metal: Activity Monitor in Lion. A grained metal case holds a black glass screen with a green waveform
 function metal(dark) {
   const m = dark
     ? { top: '#74747a', mid: '#4d4d52', bottom: '#2c2c30', edge: '#0c0c0d', hi: 0.34, lo: 0.5 }
@@ -137,7 +133,7 @@ function metal(dark) {
   })
 }
 
-// 毛玻璃：Yosemite——一片柔和的彩色底，上面压一层半透明的磨砂面，细线条
+// Frosted Glass: Yosemite. Soft colour blobs under a translucent frosted sheet, with a thin line
 function frosted(dark) {
   const tint = dark ? 'rgba(34,34,37,0.62)' : 'rgba(255,255,255,0.6)'
   const line = dark ? '#3ea0ff' : '#007aff'
@@ -159,7 +155,7 @@ function frosted(dark) {
   })
 }
 
-// 液态玻璃：浅色 = 系统蓝的底上一条乳白玻璃；深色 = 近黑的底上一条发蓝光的玻璃。一圈高光边
+// Liquid Glass: light = a milky glass tube on system blue; dark = a glowing blue tube on near-black. Highlight rim
 function glass(dark) {
   const bg = dark ? ['#34343a', '#0d0d0f'] : ['#63c8ff', '#0a6cff']
   const tube = dark ? ['#8fdcff', '#0a84ff'] : ['#ffffff', '#d6ecff']
@@ -182,7 +178,7 @@ function glass(dark) {
   })
 }
 
-// 拟物：iOS 5 的图标——浓郁的渐变、上半截那块弧形高光、一圈倒角；白色曲线压出投影
+// Skeuomorphic: an iOS 5 icon. Rich gradient, curved gloss on the top half, bevel; the white curve casts a shadow
 function skeuo(dark) {
   const bg = dark ? ['#5a5f66', '#22252a', '#050607'] : ['#7fc0ff', '#2f7fe6', '#0f47b0']
   const line = dark ? ['#b6ffbf', '#35d058'] : ['#ffffff', '#dbe9ff']
@@ -209,7 +205,7 @@ function skeuo(dark) {
 }
 
 
-// 樱花粉：粉色波点底，一颗奶油色的贴纸爱心（底下一道实心的“厚度”），心里跳着粉色的折线。没有纯白
+// Sakura Pink: pink polka-dot plate with a cream sticker heart (a solid "thickness" below it) and a pink line in the heart. No pure white
 function pink() {
   return icon({
     defs: `
@@ -240,11 +236,9 @@ const DOCK = {
   'pink-light': pink(),
 }
 
-// 菜单栏模板图标：同一条折线，撑满 44×44 的宽度（左右各留 2px）。只有黑色和透明度
+// Menu bar template icon: the same line across the 44×44 width (2px margin on each side). Black and alpha only
 const TRAY = `<path d="${pulsePath(40 / 572, 22, 22)}" fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>`
 const TRAY_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="0 0 44 44">${TRAY}</svg>`
-
-// ---- 渲染 ----
 
 const svgDoc = (inner, size) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 1024 1024">${inner}</svg>`
 
@@ -262,7 +256,7 @@ mkdirSync(join(ICONS, 'dock'), { recursive: true })
 for (const [name, inner] of Object.entries(DOCK)) await render(svgDoc(inner, 512), 512, join(ICONS, 'dock', `${name}.png`))
 await render(TRAY_SVG, 44, join(ICONS, 'tray-icon.png'))
 
-// App 包里的静态图标 = 默认风格深色那一张；小尺寸直接从矢量渲染，不是缩出来的
+// Bundle icons = default theme, dark. The small sizes are rendered from the vector, not scaled down
 const bundle = DOCK['classic-dark']
 await render(svgDoc(bundle, 1024), 1024, join(ICONS, 'icon.png'))
 await render(svgDoc(bundle, 32), 32, join(ICONS, '32x32.png'))
@@ -279,10 +273,10 @@ for (const [file, size] of [
 execFileSync('/usr/bin/iconutil', ['-c', 'icns', iconset, '-o', join(ICONS, 'icon.icns')])
 rmSync(work, { recursive: true, force: true })
 
-// 对照图（可选）：全部 Dock 图标在浅 / 深两种底上按 Dock 的大小排开，加上菜单栏图标的 1x / 2x
+// Optional contact sheet: every Dock icon at Dock size on a light and a dark background, plus the menu bar icon at 1x / 2x
 const sheetAt = process.argv.indexOf('--sheet')
 if (sheetAt > 0 && process.argv[sheetAt + 1]) {
-  // 用渲染好的 PNG 拼（内联多份 SVG 的话，各图标里同名的渐变 / 滤镜 id 会互相串）
+  // Built from the rendered PNGs: with several inline SVGs, the same gradient / filter ids in different icons would clash
   const png = (name) => `data:image/png;base64,${readFileSync(join(ICONS, 'dock', `${name}.png`)).toString('base64')}`
   const cell = (name) => `<figure><img width="128" height="128" src="${png(name)}"><figcaption>${name}</figcaption></figure>`
   const row = (bg, fg) => `<section style="background:${bg};color:${fg}">${Object.keys(DOCK).map(cell).join('')}</section>`

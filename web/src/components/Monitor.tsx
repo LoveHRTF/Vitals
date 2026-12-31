@@ -1,16 +1,10 @@
 import { isZh, tr } from '../i18n'
-// Monitor 页：Strata 复刻布局（DESIGN §6）——2 大卡 + 小卡网格（R2 扩到 13 卡 + 自定义序列卡）。
-
-// R2.1：per-interface 网络分解、内存分解条、负载平均、热状态、磁盘容量卡、逐盘 IO、风扇全量、
-//       卡片 hide/show + 排序（config 持久化）、进程/线程总数。
-// R2.2：进程 Top 卡、CPU 频率、GPU 利用率、电池健康、SSD 卡、接口 errors/drops、充放电速率、节流指示。
-// R2.3：Wi-Fi 链路、常驻逐核热力图行、TCP 连接数、自定义序列卡。
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { fanSeries } from '../fans'
 import { api } from '../api'
 import { fanIndexOf, seriesAvailable, seriesInfo, seriesLabel, seriesValue, type SeriesGroup } from '../series'
 import { reducedMotion, reorderSpring, settleFrames } from '../motion'
-import { IS_COMPACT, IS_GAUGE, IS_PANEL } from '../panel'
+import { IS_COMPACT, IS_GAUGE } from '../panel'
 import { arrange, availableCards, listPatch, SURFACE, withShownOrder } from '../cards'
 import { currentRange, useStore } from '../store'
 import type { DiskDevIo, Frame } from '../types'
@@ -33,8 +27,6 @@ const GREEN = 'var(--green)'
 const AMBER = 'var(--amber)'
 const BLUE = 'var(--blue)'
 
-// ---- 序列提取 ----
-
 function netSum(f: Frame, key: 'rx_mbs' | 'tx_mbs'): number {
   let s = 0
   for (const k in f.net) s += f.net[k][key]
@@ -45,7 +37,7 @@ const FRAME_SERIES: Record<string, (f: Frame) => number | null> = {
   'cpu.util': (f) => f.cpu.util,
   'cpu.temp_c': (f) => f.cpu.temp_c,
   'cpu.package_w': (f) => f.cpu.package_w,
-  // 用户反馈 2026-12-29：功耗卡画整机（SoC combined = cpu+gpu+ane，即 powermetrics "Combined Power"），不是只画 CPU
+  // The SoC total: cpu + gpu + ane, which powermetrics calls "Combined Power"
   'power.total_w': (f) =>
     f.cpu.package_w == null && f.gpu.power_w == null
       ? null
@@ -96,23 +88,15 @@ const FRAME_SERIES: Record<string, (f: Frame) => number | null> = {
 
 function histToPoints(rows: [number, number][] | undefined): SparkPoint[] {
   if (!rows) return []
-  // isFinite(null)===true，必须显式排 null：fan.rpm 全 null、功耗启用前的 null 都会漏进来
+  // isFinite(null) === true, so null must be excluded explicitly (fan.rpm without fans, power before it is enabled)
   return rows.filter(([, v]) => v != null && isFinite(v)).map(([t, v]) => ({ t, v }))
 }
 
-function stats(points: SparkPoint[]): { min: number; max: number; avg: number } | null {
-  if (!points.length) return null
-  let mn = Infinity, mx = -Infinity, sum = 0
-  for (const p of points) { mn = Math.min(mn, p.v); mx = Math.max(mx, p.v); sum += p.v }
-  return { min: mn, max: mx, avg: sum / points.length }
-}
-
-const fmtPct = (v: number) => `${(v * 100).toFixed(0)}%`
 const fmtGb = (v: number) => `${v.toFixed(1)} GB`
 const fmtW = (v: number) => `${v.toFixed(1)} W`
 const fmtC = (v: number) => `${v.toFixed(1)} °C`
 const fmtMhz = (v: number) => `${(v / 1000).toFixed(2)} GHz`
-// 速率动态单位：>=1000 MB/s → GB/s，>=1 → MB/s，<1 → KB/s（磁盘/网络共用）
+// v is in MB/s
 const fmtRate = (v: number) => {
   if (v >= 1000) return `${(v / 1000).toFixed(2)} GB/s`
   if (v >= 1) return `${v.toFixed(1)} MB/s`
@@ -126,23 +110,16 @@ const rateParts = (v: number): { v: string; u: string } => {
   return { v: '0', u: 'KB/s' }
 }
 const fmtRpm = (v: number) => `${v.toFixed(0)} rpm`
-// 容量拆成 数值 + 单位（卡片大数字用）
+// A capacity in GB as value + unit, for the card's large number
 const rateless = (gb: number): { v: string; u: string } =>
   gb >= 1000 ? { v: (gb / 1000).toFixed(2), u: 'TB' } : { v: gb.toFixed(0), u: 'GB' }
 
 
 
-// 默认卡序（R2.1 功能 #2：config.card_order 覆盖，hidden_cards 隐藏）。
-// 'disk' 是占位 token：渲染时展开为逐盘卡（disk-<bsd>，内置+外置全显示，每盘一卡含全部信息）。
-// 用户反馈 2026-12-29：删 ANE 卡（功率并在功耗卡主行）；GPU 升大卡；风扇紧跟功耗；
-// 电池/风扇条件显示（无电池/无风扇机型不占位）。
-const DEFAULT_ORDER = ['cpu', 'mem', 'gpu', 'power', 'temp', 'fan', 'disk', 'net', 'battery', 'proc']
-// 卡片大小档位（用户反馈 2026-12-29）：0=小(1列) 1=大(2列) 2=特大(2列×2倍高)；
-// 默认 cpu/mem/gpu=大，其余=小；config.card_sizes 可覆盖（右下角拖拽调整）。
+// Card size steps: 0 = small (1 column), 1 = large (2 columns), 2 = extra large (2 columns, double height).
+// config.card_sizes overrides the defaults; the grip in the bottom-right corner changes it.
 const SIZE_CLASSES = ['size-small', 'size-big', 'size-tall']
 const DEFAULT_SIZES: Record<string, number> = { cpu: 1, mem: 1, gpu: 1 }
-
-// ---- 组件 ----
 
 type Reading = { label: string; value: number | null; color?: string }
 
@@ -162,7 +139,6 @@ function Readings({ items, unit, decimals = 1 }: { items: Reading[]; unit?: stri
     <span className={`readings${items.length > 2 ? ' compact' : ''}`}>
       {items.map(({ label, value, color }) => (
         <span className="reading" key={label}>
-          {/* 标签 + 数值横排；读数之间只留间距，不放分隔点（用户反馈 2026-12-29） */}
           <span className="reading-label">
             {color && <span className="reading-dot" style={{ background: color }} />}
             {label}
@@ -177,7 +153,7 @@ function Readings({ items, unit, decimals = 1 }: { items: Reading[]; unit?: stri
   )
 }
 
-/** 三位数起不再带小数：单位跟在数值后面，窄卡要给它留位置（100.5°C → 101°C，111.3 → 111） */
+/** No decimals from three digits up: the unit follows the number, and a narrow card needs the room (100.5°C → 101°C). */
 function compact(value: number, decimals = 1) {
   return value.toFixed(Math.abs(value) >= 99.95 ? 0 : decimals)
 }
@@ -191,23 +167,19 @@ export function Monitor() {
   const { frame, snapshot, timeMode, config, setExpanded, setConfig } = useStore()
   const range = currentRange(timeMode)
 
-  // 补17：CPU 卡三模式（total/type/core）；逐核序列名 cpu.core.<i>（ring + 历史 blob 两路已支持）
   const cpuMode = config?.cpu_display_mode ?? 'total'
   const livePerCore = frame && Date.now() - frame.ts_ms <= 3000 ? frame.cpu.per_core ?? [] : []
   const curPerCore = snapshot?.cpu.per_core ?? []
   const coreN = Math.max(livePerCore.length, curPerCore.length)
-  // 核心分组来自服务端 device.core_types（P/E、S/P…按机器实际类型），不写死 P/E
   const groupKey = JSON.stringify(snapshot?.device.core_types ?? snapshot?.device.cores ?? null)
   const groups = useMemo(() => coreGroups(snapshot?.device, coreN), [groupKey, coreN]) // eslint-disable-line react-hooks/exhaustive-deps
   const groupsByLevel = useMemo(() => byLevel(groups), [groups])
-  // 逐盘序列按盘名取（disk.<bsd>.read_mbs），盘数不限
   const diskNames = (snapshot?.disk.devices ?? []).map((d) => d.name)
   const diskKey = diskNames.join(',')
   const fanKey = snapshot?.fans.map(fan => fan.name).join(',') ?? ''
   const fanLines = useMemo(() => fanSeries(snapshot?.fans ?? []), [fanKey])
   const series = useMemo(() => [...new Set([...Object.keys(FRAME_SERIES), ...fanLines.map(line => line.name)])], [fanLines])
 
-  // 历史模式：拉全部卡片序列（CPU 非 total 模式加逐核序列）
   const [hist, setHist] = useState<Record<string, [number, number][]> | null>(null)
   useEffect(() => {
     let cancelled = false
@@ -219,7 +191,7 @@ export function Monitor() {
       const { from, to } = currentRange(timeMode)
       api.history(names, from, to)
         .then((r) => { if (!cancelled) setHist(r.series) })
-        .catch(() => { /* 下轮重试 */ })
+        .catch(() => { /* retried on the next round */ })
     }
     load()
     const iv = timeMode.kind === 'preset' ? setInterval(load, 3000) : undefined
@@ -240,12 +212,12 @@ export function Monitor() {
     return out
   }, [hist, diskKey])
 
-  // 补17：CPU 多序列（type = 各核心类型均值；core = 逐核）。Y 轴固定 0–100%（yDomain）。
-  // per_core 的排列 = groups 的顺序（服务端 core_types）；值 0..1 → ×100。
+  // per_core is in the order of groups (the server's core_types). Its values are 0..1; the charts show them ×100.
   const avgPct = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length) * 100 : 0)
   const coreColor = (i: number) => coreColorOf(groups, i)
-  // 补18 四模式：total 单图；type 每种核心类型一张均值图；core-type 每种类型一张逐核重合图；
-  // core-all 每核一张细图。'core' 为旧值，按 core-all 处理。
+  // CPU display modes: total = one chart; type = one chart of the average per core type;
+  // core-type = one chart per core type with its cores overlaid; core-all = one thin chart per core.
+  // 'core' is the old name of core-all.
   const mode = cpuMode === 'core' ? 'core-all' : cpuMode
   const { cpuCharts } = useMemo(() => {
     if (mode === 'total' || coreN === 0) return { cpuCharts: undefined as undefined }
@@ -255,7 +227,6 @@ export function Monitor() {
       perCorePts.push((hist?.[`cpu.core.${i}`] ?? []).filter(([, v]) => v != null && isFinite(v)).map(([t, v]) => ({ t, v: v * 100 })))
     }
     if (mode === 'type') {
-      // 类型均值
       const typePts = (g: CoreGroup): SparkPoint[] => {
         const byTs = new Map<number, number[]>()
         for (const i of g.indices) {
@@ -286,7 +257,6 @@ export function Monitor() {
         })),
       }
     }
-    // core-all（补18b）：每核一张细图，上下排不重叠，各自 0–100%
     return {
       cpuCharts: perCorePts.map((pts, i) => ({
         label: coreLabel(groups, i),
@@ -311,17 +281,16 @@ export function Monitor() {
   const cpuUtil = lv(latest('cpu.util'), cur?.cpu.util, 0)
   const cpuTemp = lv(latest('cpu.temp_c'), cur?.cpu.temp_c, null)
   const pkgW = lv(latest('cpu.package_w'), cur?.cpu.package_w, null)
-  // 各核心类型当前利用率：直接由逐核数据按分组求均值
   const nowPerCore = livePerCore.length ? livePerCore : curPerCore
   const typeUtil = groupsByLevel.map((g) => ({ label: g.label, pct: avgPct(pick(g, nowPerCore)) }))
-  // 频率序列按 perflevel：freq_p_mhz = level 0，freq_e_mhz = level 1（名字是历史遗留）
+  // The frequency series follow perflevel, not the letters in their names: freq_p_mhz = level 0, freq_e_mhz = level 1
   const lvlLabel = (lvl: number) => groups.find((g) => g.level === lvl)?.label
   const load1 = lv(latest('cpu.load1'), cur?.cpu.load?.[0], null)
   const freqP = lv(latest('cpu.freq_p_mhz'), cur?.cpu.freq_p_mhz, null)
   const freqE = lv(latest('cpu.freq_e_mhz'), cur?.cpu.freq_e_mhz, null)
-  // 第三级：只有三级机型（M6 的 E 核）有值
+  // Third level: only chips with three levels have a value (the E cores of an M6)
   const freqL2 = lv(latest('cpu.freq_l2_mhz'), cur?.cpu.freq_l2_mhz, null)
-  // 频率卡的线：本机有几级核心就几条，名字和颜色跟 CPU 卡的核心类型一致
+  // Lines of the frequency card: one per core level this Mac has, named and colored like the core types on the CPU card
   const freqLines = ([[0, 'cpu.freq_p_mhz', freqP], [1, 'cpu.freq_e_mhz', freqE], [2, 'cpu.freq_l2_mhz', freqL2]] as const)
     .flatMap(([level, series, now]) => {
       const label = lvlLabel(level) ?? (level === 0 ? 'P' : null)
@@ -338,8 +307,6 @@ export function Monitor() {
   const gpuPower = lv(latest('gpu.power_w'), cur?.gpu.power_w, null)
   const gpuTemp = lv(latest('gpu.temp_c'), cur?.gpu.temp_c, null)
   const anePower = lv(latest('ane.power_w'), cur?.ane.power_w, null)
-  const diskR = lv(latest('disk.read_mbs'), cur?.disk.read_mbs, 0)
-  const diskW = lv(latest('disk.write_mbs'), cur?.disk.write_mbs, 0)
   const netRx = lv(latest('net.rx_mbs'), cur ? Object.values(cur.net).reduce((s, i) => s + i.rx_mbs, 0) : null, 0)
   const netTx = lv(latest('net.tx_mbs'), cur ? Object.values(cur.net).reduce((s, i) => s + i.tx_mbs, 0) : null, 0)
   const batt = cur?.battery ?? null
@@ -371,8 +338,8 @@ export function Monitor() {
     const value = l != null && r != null ? (l + r) / 2 : l ?? r!
     return [{ label, value }]
   })
-  // 别的机型（Mac mini、MacBook Pro……）的风道传感器不叫这四个名字：详情里按原名列出，
-  // 卡片上合成一个“风道”均值
+  // Other models (Mac mini, MacBook Pro…) name their airflow sensors differently: the details list
+  // them under their own names, and the card shows one "Air" average
   const namedAir = new Set(airGroups.flatMap(g => [g.left, g.right]))
   const otherAir = airflow.filter(t => !namedAir.has(t.name))
   if (otherAir.length > 0) {
@@ -388,23 +355,18 @@ export function Monitor() {
     procCount > 0 && `${procCount} ${tr('processes', '进程')} / ${threadCount} ${tr('threads', '线程')}`,
   ].filter(Boolean).join(' · ')
 
-  const subStats = (name: string, fmt: (v: number) => string) => {
-    const s = stats(points[name] ?? [])
-    if (!s) return null
-    return <span>min {fmt(s.min)} · max {fmt(s.max)} · avg {fmt(s.avg)}</span>
-  }
-
   const open = (id: string) => setExpanded(id)
 
   const xDomain: [number, number] | undefined = [range.from, range.to]
 
-  // ---- 卡片排序/隐藏（R2.1 功能 #2；用户反馈 2026-12-29：上移/下移 → 整卡拖拽）----
-  // 这个界面（主界面 / 菜单栏面板 / 悬浮窗）自己的卡片清单和顺序，见 cards.ts。三个界面各存各的；
-  // 设置页“卡片”里的三张列表读写的是同一份，所以主界面上拖出来的顺序和列表里的顺序是一回事。
+  // This surface's own card list and order (see cards.ts). The lists in Settings → Cards read and
+  // write the same config, so an order dragged here and the order shown there are the same thing.
   const hidden = new Set(config?.hidden_cards ?? [])
-  // 乐观序（补12）：drop 后立刻本地换位（FLIP 动画一次到位），config 回包后清除
+  // Optimistic order: applied locally at once, so the reflow animation runs only once, and cleared
+  // when the saved config comes back
   const [orderOpt, setOrderOpt] = useState<string[] | null>(null)
-  // 配置里的清单真的变了才清（每次重新取配置都会换一个新数组，不能按引用比）；拖动中不清
+  // Clear it only when the lists in the config really change (every fetch makes new arrays, so
+  // comparing references will not do), and never during a drag
   const savedOrder = JSON.stringify([config?.card_order, config?.hidden_cards, config?.panel_order, config?.panel_hidden, config?.gauge_order, config?.gauge_hidden, config?.custom_series])
   useEffect(() => { if (!dragSrc.current) setOrderOpt(null) }, [savedOrder])
   const availableKey = availableCards(SURFACE, cur, config).map((c) => c.id).join('|')
@@ -417,17 +379,15 @@ export function Monitor() {
   const visible = (orderOpt
     ? [...orderOpt.filter((id) => arranged.shown.includes(id)), ...arranged.shown.filter((id) => !orderOpt.includes(id))]
     : arranged.shown)
-    // 条件卡（用户反馈 2026-12-29）：电池仅当真有电池；风扇仅当真有风扇（fanless 机型服务端不合成）
     .filter((id) => (id !== 'battery' || batt != null) && (id !== 'fan' || fans.length > 0))
 
-  // 大小档位：config 覆盖 > 内置默认 > 小
   const sizeOf = (id: string) => {
-    if (IS_COMPACT) return 0 // 菜单栏面板和悬浮窗里一律小卡
+    if (IS_COMPACT) return 0
     const v = config?.card_sizes?.[id]
     return v != null ? Math.min(2, Math.max(0, Math.floor(v))) : (DEFAULT_SIZES[id] ?? 0)
   }
-  // CPU 卡的高度：只有“逐核心·全部”固定用双倍高（一核一行，单倍高放不下）；
-  // 其余三种模式都可以是单倍高（用户反馈 2026-12-30）——单倍高时几张图横着并排，双倍高时上下排。
+  // Only "All cores" forces the CPU card to double height: one row per core does not fit in less.
+  // In the other modes a single-height card puts its charts side by side and a double-height card stacks them.
   const effSize = (id: string) => (id === 'cpu' && mode === 'core-all' && !IS_COMPACT ? 2 : sizeOf(id))
 
   const patchCards = (next: { card_sizes?: Record<string, number>; cpu_display_mode?: string } | Record<string, string[]>) => {
@@ -435,7 +395,6 @@ export function Monitor() {
   }
   const menuFor = (id: string) => {
     if (id !== 'cpu') return undefined
-    // 补17/18：CPU 显示模式切换（DESIGN「CPU 卡显示模式」）
     const mode = cpuMode === 'core' ? 'core-all' : cpuMode
     return {
       items: [
@@ -447,39 +406,41 @@ export function Monitor() {
     }
   }
 
-  // 拖拽排序（用户反馈 2026-12-29；补10/补11：WKWebView 的 HTML5 DnD 整个不可靠
-  // ——drop 事件根本不触发——改为指针事件自实现：mousedown 起步、移动 >6px 开拖、
-  // 全局 mouseup 用 elementFromPoint 找落点卡。Chromium/WKWebView 行为一致。）
+  // Drag to reorder is built on mouse events, not HTML5 drag and drop: in WKWebView the drop event
+  // never fires. A mousedown arms the drag, a move of more than 6 px starts it, and a mouseup on
+  // window ends it. Chromium and WKWebView then behave the same.
   const [dragging, setDragging] = useState<string | null>(null)
   const dragSrc = useRef<string | null>(null)
   const dragPending = useRef<{ id: string; x: number; y: number } | null>(null)
   const lastDragEnd = useRef(0)
-  // 拖拽动画（2026-12-30 第二次重做，用户反馈“还是过于生硬”）：
-  //   · 格子（.grid-item）留在网格里当落点，里面的卡片（.card）浮起来跟着光标——每帧朝光标靠近一截，
-  //     有一点惯性；横向甩得快时顺势倾斜，停下来回正；
-  //   · 光标移到别的卡片上就实时换位（乐观序 orderOpt），其余卡片用弹簧动画滑着让位，离得远的晚一点动；
-  //   · 让位动画被下一次换位打断时，从卡片“此刻看上去在哪”接着走（rectsNow 每帧记录），不会跳一下；
-  //   · 松手后卡片从手里的位置用同一根弹簧落进格子。
+  // Drag animation:
+  //   · The slot (.grid-item) stays in the grid as the drop target. The card (.card) inside it floats
+  //     and eases toward the pointer on every frame, tilting with its horizontal speed.
+  //   · When the pointer moves over another card the order changes at once (orderOpt) and the other
+  //     cards spring aside, the far ones a little later.
+  //   · A reflow that the next swap interrupts continues from where each card appears to be
+  //     (prevRects, recorded on every frame), so nothing jumps.
+  //   · On release the card lands in its slot on the same spring.
   const itemRefs = useRef(new Map<string, HTMLDivElement>())
-  /** 每张卡此刻看上去的位置（含进行中的动画）。有动画或在拖的时候每帧更新，否则每次渲染更新 */
+  /** Where each card appears to be right now, running animations included. Updated on every frame during an animation or a drag, otherwise on every render. */
   const prevRects = useRef(new Map<string, DOMRect>())
   const drag = useRef<{
     id: string; el: HTMLDivElement; card: HTMLElement
-    grabX: number; grabY: number          // 抓住卡片的哪个位置（相对卡片左上角）
-    x: number; y: number                  // 光标最新位置
-    fx: number; fy: number; tilt: number; at: number // 浮起的卡片此刻的位置（视口坐标）、倾角、上一帧的时间
-    swapX: number; swapY: number; swapAt: number // 上一次换位时的光标位置和时间，防止来回抖
-    undo: string // 上一次换位之前的顺序：光标没怎么动就别换回去
+    grabX: number; grabY: number          // grab point, relative to the card's top-left corner
+    x: number; y: number                  // latest pointer position
+    fx: number; fy: number; tilt: number; at: number // the floating card's position (viewport), its tilt, and the time of the last frame
+    swapX: number; swapY: number; swapAt: number // pointer position and time of the last swap, to stop cards swapping back and forth
+    undo: string // the order before the last swap: do not swap back while the pointer has barely moved
     startOrder: string; raf: number
   } | null>(null)
-  /** 把浮起的卡片画在 (fx, fy)：落点格子换了位置（换位、滚动）之后要重算，卡片在屏幕上不动 */
+  /** Draws the floating card at (fx, fy). Run again when its slot moves (a swap, a scroll), so that the card stays where it is on screen. */
   const renderFloat = () => {
     const d = drag.current
     if (!d) return
     const slot = d.el.getBoundingClientRect()
     d.card.style.transform = `translate(${(d.fx - slot.left).toFixed(1)}px, ${(d.fy - slot.top).toFixed(1)}px) rotate(${d.tilt.toFixed(2)}deg)`
   }
-  /** 每帧：朝光标靠近一截，按横向速度定倾角 */
+  /** Per frame: ease toward the pointer and set the tilt from the horizontal speed. */
   const stepFloat = () => {
     const d = drag.current
     if (!d) return
@@ -501,7 +462,7 @@ export function Monitor() {
     itemRefs.current.forEach((el, id) => { if (el) next.set(id, el.getBoundingClientRect()) })
     return next
   }
-  // 有动画在跑（或正在拖 / 正在调大小）时每帧记一次各卡片看上去的位置
+  // While an animation runs (or during a drag or a resize), record on every frame where each card appears to be
   const tracking = useRef({ until: 0, raf: 0 })
   const trackRects = (ms: number) => {
     const t = tracking.current
@@ -514,7 +475,7 @@ export function Monitor() {
     t.raf = requestAnimationFrame(tick)
   }
   useEffect(() => () => cancelAnimationFrame(tracking.current.raf), [])
-  /** 调大小松手后，卡片先保持手里的尺寸，等新档位生效（下一次版面变化）再放开 */
+  /** After a resize is released, the card keeps its dragged size until the new size step takes effect at the next layout change. */
   const heldSize = useRef<{ card: HTMLElement; timer: number } | null>(null)
   const releaseHeldSize = () => {
     const h = heldSize.current
@@ -526,9 +487,10 @@ export function Monitor() {
     h.card.style.height = ''
     h.card.style.transition = ''
   }
-  // 进场动画只在刚打开页面时播一次。之后换位时 React 会把卡片的 DOM 节点挪位置，浏览器会把挪过的节点的
-  // CSS 动画从头再播——让位的卡片会“闪一下再淡入”。播完就标记 entered，样式里据此关掉进场动画。
-  // 一开始拖也立刻标记（进场还没播完就上手拖的情况）。
+  // The entrance animation plays once, when the page opens. A later reorder makes React move card
+  // DOM nodes, and the browser restarts the CSS animation of a moved node: a yielding card would
+  // flash and fade in again. So `entered` is set once the animation has played (or when a drag
+  // starts before that), and the CSS then turns the entrance animation off.
   const [entered, setEntered] = useState(false)
   const hasCards = snapshot != null
   useEffect(() => {
@@ -539,8 +501,9 @@ export function Monitor() {
   const setEnteredRef = useRef(setEntered)
   setEnteredRef.current = setEntered
   const flipKeyRef = useRef<string | null>(null)
-  // 版面变了（卡片顺序、大小档位——每秒的数据刷新不算）：每张卡从“刚才看上去的位置”用弹簧滑到新位置。
-  // 正在拖的那张不参与——它的格子直接到新位置，卡片由 renderFloat 留在原地。
+  // When the layout changes (card order or size steps, not the 1 Hz data refresh), each card springs
+  // from where it appeared to be to its new place. The dragged card takes no part: its slot goes
+  // straight to the new place and renderFloat keeps the card where it is.
   useLayoutEffect(() => {
     const key = visible.join('|') + '#' + visible.map((id) => effSize(id)).join('')
     const keyChanged = flipKeyRef.current !== key
@@ -553,25 +516,26 @@ export function Monitor() {
     releaseHeldSize()
     const dragId = drag.current?.id
     const items = [...itemRefs.current].filter(([id, el]) => el && id !== dragId)
-    // 先停掉还没走完的让位动画，量出每张卡在新版面里真正的位置
+    // Cancel unfinished reflow animations first, so that the measurement gives each card's real place in the new layout
     for (const [, el] of items) el.getAnimations().forEach((a) => { if (a.id === 'reflow') a.cancel() })
     const layout = measureRects()
     const from = prevRects.current
     prevRects.current = layout
-    // 页面刚打开的那一会儿（配置、硬盘列表陆续到，版面还在定型）不滑：卡片直接出现在该在的位置
+    // Right after the page opens the layout is still settling (the config and the disk list arrive
+    // one after the other): no animation, the cards appear in place
     if (reducedMotion() || (!entered && !resized && !dragId)) { renderFloat(); return }
     const s = reorderSpring()
     const origin = dragId ? layout.get(dragId) : undefined
     for (const [id, el] of items) {
       const prev = from.get(id)
       const now = layout.get(id)
-      if (!prev || !now) continue // 新出现的卡片走进场动画
+      if (!prev || !now) continue // a new card plays the entrance animation
       const dx = prev.left - now.left
       const dy = prev.top - now.top
       const sx = prev.width / Math.max(1, now.width)
       const sy = prev.height / Math.max(1, now.height)
       if (Math.abs(dx) < 1 && Math.abs(dy) < 1 && Math.abs(sx - 1) <= 0.01 && Math.abs(sy - 1) <= 0.01) continue
-      // 离落点近的先让，远的晚一点：一圈一圈荡开
+      // Cards near the drop slot move first and far ones a little later, like a ripple
       const delay = origin ? Math.min(70, Math.hypot(now.left - origin.left, now.top - origin.top) / 14) : 0
       el.style.transformOrigin = '0 0'
       el.animate(settleFrames(s, { dx, dy, sx, sy }), { duration: s.duration, delay, fill: 'backwards', id: 'reflow' })
@@ -580,8 +544,9 @@ export function Monitor() {
     trackRects(s.duration + 150)
   })
 
-  // window mousemove/mouseup 常挂（不随 dragging 状态挂/摘）：快速拖拽时 React effect
-  // 可能赶不上 mouseup（补11 Chromium 回归教训）；latest visible/patchCards 走 ref。
+  // The window mousemove / mouseup listeners stay attached for the life of the component, not only
+  // while dragging: in a fast drag a React effect can be too late for the mouseup. They read the
+  // latest values through these refs.
   const visibleRef = useRef<string[]>([])
   visibleRef.current = visible
   const patchCardsRef = useRef(patchCards)
@@ -592,8 +557,9 @@ export function Monitor() {
   setOrderOptRef.current = setOrderOpt
   const releaseHeldSizeRef = useRef(releaseHeldSize)
   releaseHeldSizeRef.current = releaseHeldSize
-  // 大小调整（补14）：右下角手柄拖拽。补15：拖动中卡片宽高 1:1 跟手（内联 px，
-  // 夹在档位边界内），松手按最终尺寸定档 → FLIP 从跟手尺寸平滑动画到档位尺寸。
+  // Resize with the grip in the bottom-right corner. During the drag the card's width and height
+  // follow the pointer 1:1 (inline px, clamped to the size-step bounds). On release the final size
+  // picks the step, and the card animates from the dragged size to the step size.
   const resizeState = useRef<{
     id: string; el: HTMLDivElement; card: HTMLElement
     startX: number; startY: number; tier: number
@@ -611,7 +577,8 @@ export function Monitor() {
     const grid = item.parentElement
     const gridW = grid ? grid.getBoundingClientRect().width : r.width
     const colW = (gridW - 3 * 14) / 4
-    // 补16：占位指导——虚线框（落档尺寸）+ 档位号角标，拖完移除
+    // Guide: a dashed frame with the size the card will snap to, and a label with the name of the
+    // step. Both are removed when the drag ends.
     const guide = document.createElement('div')
     guide.className = 'resize-guide'
     document.body.appendChild(guide)
@@ -626,11 +593,11 @@ export function Monitor() {
     }
   }
   useEffect(() => {
-    // 全局 mousemove：起拖判定不能只靠源卡上的事件——快速拖拽时 mousedown 后
-    // 第一个 move 可能直接落在目标卡上（补11）。
-    // 光标移到另一张卡片上：把拖着的卡片挪到它的位置，其余卡片让位。
-    // 让位动画期间卡片会从光标下滑过，所以两次换位之间要隔一小段时间和一小段距离，不然会来回抖。
-    // 元素不算过渡动画时的位置（FLIP 用 transform 把它从旧位置滑过来，原点在左上角）
+    // The drag start is detected on window, not on the source card: in a fast drag the first move
+    // after the mousedown can already be over another card.
+
+    // The element's rect at rest, without the reflow transform that slides it from its old place
+    // (transform origin: top-left)
     const settledRect = (el: HTMLElement) => {
       const r = el.getBoundingClientRect()
       const t = getComputedStyle(el).transform
@@ -638,14 +605,17 @@ export function Monitor() {
       const m = new DOMMatrixReadOnly(t)
       return new DOMRect(r.left - m.e, r.top - m.f, r.width / (m.a || 1), r.height / (m.d || 1))
     }
+    // When the pointer is over another card, the dragged card takes its place and the others make
+    // room. Yielding cards slide under the pointer, so two swaps must be some time and some
+    // distance apart, or the cards swap back and forth.
     const reorderUnderPointer = () => {
       const d = drag.current
       if (!d) return
       const now = performance.now()
       const moved = Math.hypot(d.x - d.swapX, d.y - d.swapY)
       if (now - d.swapAt < 120 || moved < 14) return
-      // 按每张卡“最终落在哪”来判断光标在谁上面，而不是按它滑到一半的位置——
-      // 否则刚让开的卡片滑过光标时会被再次命中，两张卡来回换
+      // Hit-test against where each card will come to rest, not where it is mid-slide: otherwise a
+      // card that has just yielded is hit again as it slides under the pointer
       let under: string | null = null
       for (const item of Array.from(d.el.parentElement?.children ?? []) as HTMLElement[]) {
         if (item === d.el) continue
@@ -661,13 +631,14 @@ export function Monitor() {
       if (to < 0 || order.indexOf(d.id) < 0) return
       const next = order.filter((id) => id !== d.id)
       next.splice(to, 0, d.id)
-      // 大小不一的卡片换位后版面会整体挪动，光标下可能又是另一张卡：没明显移动就不往回换
+      // With cards of different sizes a swap shifts the whole layout, and another card can end up
+      // under the pointer: do not swap back unless the pointer has clearly moved
       if (next.join('|') === d.undo && moved < 60) return
       d.undo = order.join('|')
       d.swapAt = now; d.swapX = d.x; d.swapY = d.y
       setOrderOptRef.current(next)
     }
-    // 拖到窗口上下边缘时自动滚动，够得着屏幕外的卡片
+    // Auto-scroll near the top and bottom edges, so the drag can reach cards that are off screen
     const autoScroll = () => {
       const d = drag.current
       if (!d) return
@@ -677,16 +648,16 @@ export function Monitor() {
         const edge = 70
         const speed = d.y < r.top + edge ? -(r.top + edge - d.y) / 5 : d.y > r.bottom - edge ? (d.y - (r.bottom - edge)) / 5 : 0
         if (speed) {
-          const before = main.scrollTop
           main.scrollTop += Math.max(-18, Math.min(18, speed))
         }
       }
       stepFloat()
-      // 每帧都看一眼：光标停在目标卡片上不动（换位的冷却时间刚好没过）时，也能在冷却结束后换过去
+      // Checked on every frame: when the pointer rests on the target card during the swap cooldown,
+      // the swap still happens once the cooldown is over
       reorderUnderPointer()
       d.raf = requestAnimationFrame(autoScroll)
     }
-    // 结束拖拽：fly = 卡片飞进落点（正常松手）；否则立刻归位（取消）
+    // fly = a normal release; otherwise the drag was cancelled
     const endDrag = (fly: boolean) => {
       const d = drag.current
       drag.current = null
@@ -699,19 +670,22 @@ export function Monitor() {
       const slot = el.getBoundingClientRect()
       const rest = { dx: d.fx - slot.left, dy: d.fy - slot.top, tilt: d.tilt, lift: 1.035 }
       card.style.transform = ''
-      // 取消（Esc / 松手事件丢了）：顺序没动过就和正常松手一样落回格子；动过的话顺序马上会退回去，
-      // 这张卡的格子也跟着走——把它“刚才看上去的位置”记成手里的位置，让版面变化的弹簧动画把它送回去
+      // Cancelled (Esc, or the mouseup was lost): with the order unchanged the card lands in its slot
+      // as on a normal release. Otherwise the order is about to revert and the slot with it: record
+      // the floating position as where the card appeared to be, and the layout-change spring
+      // carries it back.
       const moved = visibleRef.current.join('|') !== d.startOrder
       if (!fly && moved) prevRects.current.set(d.id, new DOMRect(d.fx, d.fy, slot.width, slot.height))
       if ((fly || !moved) && !reducedMotion()) {
-        // 落地：从手里的位置用弹簧落进格子。期间格子要压在别的卡片上面；.dragging 类马上就摘了，用内联样式顶一会儿
+        // Landing: spring from the floating position into the slot. Until it ends the slot must stay
+        // above the other cards; the .dragging class goes away at once, so inline styles hold it there.
         const s = reorderSpring()
         el.style.position = 'relative'
         el.style.zIndex = '60'
         card.getAnimations().forEach((a) => { if (a.id === 'land') a.cancel() })
         const landing = card.animate(settleFrames(s, rest), { duration: s.duration, id: 'land' })
         landing.onfinish = landing.oncancel = () => {
-          if (drag.current?.el === el) return // 又被拖起来了
+          if (drag.current?.el === el) return // picked up again
           el.style.position = ''
           el.style.zIndex = ''
         }
@@ -723,7 +697,7 @@ export function Monitor() {
     const move = (e: MouseEvent) => {
       const rs = resizeState.current
       if (rs) {
-        // 跟手缩放：宽高夹在档位边界（小宽→大宽；小高→特大高）
+        // Width and height follow the pointer, clamped between the smallest and the largest step
         const w = Math.min(rs.w2, Math.max(rs.w1, rs.w0 + (e.clientX - rs.startX)))
         const h = Math.min(rs.h3, Math.max(rs.h1, rs.h0 + (e.clientY - rs.startY)))
         rs.card.style.flex = 'none'
@@ -733,7 +707,6 @@ export function Monitor() {
         const wide = w >= (rs.w1 + rs.w2) / 2
         const tallH = h >= rs.h2 + 60
         rs.tier = wide ? (tallH ? 2 : 1) : (tallH ? 2 : 0)
-        // 补16：占位指导——虚线框画在卡片槽位上（=松手落档尺寸），角标跟随光标显档位名
         const slot = rs.el.getBoundingClientRect()
         const tw = rs.tier >= 1 ? rs.w2 : rs.w1
         const th = rs.tier >= 2 ? rs.h3 : rs.h2
@@ -750,7 +723,7 @@ export function Monitor() {
       }
       const d = drag.current
       if (d) {
-        // 位置由每帧的 stepFloat 跟上，这里只记光标
+        // Only the pointer is recorded here; stepFloat moves the card on every frame
         d.x = e.clientX; d.y = e.clientY
         reorderUnderPointer()
         return
@@ -765,11 +738,11 @@ export function Monitor() {
         dragSrc.current = p.id
         drag.current = {
           id: p.id, el, card, grabX: p.x - r.left, grabY: p.y - r.top, x: e.clientX, y: e.clientY,
-          // 从卡片原来的位置出发，朝光标靠过去（不是一下子跳到光标下）
+          // Start at the card's own position and ease toward the pointer, without a jump
           fx: r.left, fy: r.top, tilt: 0, at: performance.now(),
           swapX: p.x, swapY: p.y, swapAt: 0, undo: '', startOrder: visibleRef.current.join('|'), raf: 0,
         }
-        el.style.pointerEvents = 'none' // elementFromPoint 能看穿浮起的卡片找到下面那张
+        el.style.pointerEvents = 'none' // pointer events pass through the dragged item to the cards under it
         card.getAnimations().forEach((a) => { if (a.id === 'land') a.cancel() })
         setEnteredRef.current(true)
         setDragging(p.id)
@@ -779,7 +752,6 @@ export function Monitor() {
       }
     }
     const up = (e: MouseEvent) => {
-      // 大小调整落定：清跟手内联样式 → FLIP prev 记为松手时的跟手尺寸（动画从它出发）→ 持久化档位
       const rs = resizeState.current
       if (rs) {
         resizeState.current = null
@@ -794,8 +766,9 @@ export function Monitor() {
           rs.card.style.transition = ''
         }
         if (rs.tier !== (configSizesRef.current[rs.id] ?? DEFAULT_SIZES[rs.id] ?? 0)) {
-          // 换档：卡片保持手里的尺寸，等新档位生效时（版面变化的那一刻）再放开，从这个尺寸弹到档位尺寸——
-          // 中间不闪回旧尺寸。保存失败的话半秒后自己放开。
+          // New step: the card keeps its dragged size until the step takes effect at the layout
+          // change, then springs from that size to the step size without flashing back to the old
+          // one. If the save fails, the timeout lets it go.
           releaseHeldSizeRef.current()
           heldSize.current = { card: rs.card, timer: window.setTimeout(() => releaseHeldSizeRef.current(), 600) }
           prevRects.current.set(rs.id, liveRect)
@@ -803,7 +776,7 @@ export function Monitor() {
         } else if (reducedMotion()) {
           clear()
         } else {
-          // 档位没变：从手里的尺寸弹回原尺寸
+          // Same step: spring back from the dragged size
           clear()
           const home = rs.card.getBoundingClientRect()
           rs.card.style.transformOrigin = '0 0'
@@ -816,16 +789,17 @@ export function Monitor() {
       if (!drag.current) return
       drag.current.x = e.clientX; drag.current.y = e.clientY
       const d = endDrag(true)
-      // 顺序在拖的过程中已经实时换好了，松手只是保存
+      // The order already changed live during the drag; the release only saves it
       const order = visibleRef.current
-      // 存的是完整清单：没显示的卡片留在原来的位置上（设置页的列表里它们还在），显示的按拖出来的顺序排
+      // The full list is saved: hidden cards keep their places (the list in Settings still has them)
+      // and the shown cards take the dragged order
       if (d && order.join('|') !== d.startOrder) {
         const { all, shown } = arrangedRef.current
         patchCardsRef.current(listPatch(SURFACE, configRef.current, withShownOrder(all, shown, order), shown))
       }
     }
-    // 补19：mouseup 可能丢失（窗口外/其他应用释放）→ 内联尺寸/浮卡/占位框卡死，
-    // 网格右边放不下卡、要再 resize 一次才恢复。任意新 mousedown 清残留态。
+    // A mouseup can be lost (a release outside the window or in another app), which leaves the
+    // inline size, the floating card and the guide stuck. Any new mousedown clears the leftovers.
     const down = (e: MouseEvent) => {
       const rs = resizeState.current
       if (rs && !(e.target instanceof Node && rs.el.contains(e.target))) {
@@ -840,7 +814,7 @@ export function Monitor() {
       const d = drag.current
       if (d && !(e.target instanceof Node && d.el.contains(e.target))) {
         endDrag(false)
-        setOrderOptRef.current(null) // mouseup 丢了：顺序退回拖之前
+        setOrderOptRef.current(null) // the mouseup was lost: back to the order before the drag
       }
     }
     const key = (e: KeyboardEvent) => {
@@ -863,13 +837,11 @@ export function Monitor() {
       if (e.button !== 0) return
       dragPending.current = { id, x: e.clientX, y: e.clientY }
     },
-    // 拖放结束后 400ms 内的 click 吞掉，避免误展开卡片
+    // Swallow a click within 400 ms of the end of a drag, so the card does not expand by mistake
     onClickCapture: (e: React.MouseEvent) => {
       if (Date.now() - lastDragEnd.current < 400) { e.stopPropagation(); e.preventDefault() }
     },
   })
-
-  // 逐核常驻热力行（R2.3 #16）：最新帧 per_core
 
   const CARDS: Record<string, ReactNode> = {
     cpu: (
@@ -909,7 +881,6 @@ export function Monitor() {
             total={memTotal}
           />
         ) : undefined}
-        // 用户反馈 2026-12-29：内存轴 0–总内存（固定上限 → 带 20% 虚线网格）
         points={points['mem.used_gb']} color={GREEN} formatValue={fmtGb}
         yDomain={memTotal > 0 ? [0, memTotal] : undefined} yFloor={memTotal > 0 ? undefined : 0}
         danger={pressure === 'critical'}
@@ -921,7 +892,7 @@ export function Monitor() {
         key="gpu" id="gpu" big={sizeOf('gpu') >= 1} title="GPU" icon={<IconGpu />}
         value={gpuUtil != null ? gpuUtil.toFixed(0) : null} unit="%"
         valueMeta={<PowerTemp watts={gpuPower} temp={gpuTemp} />}
-        // 图表：GPU 卡主指标是用率（用户反馈 2026-12-29）→ 利用率优先；没有退到功耗，再退到温度——不留空图
+        // Chart: utilization first; without it fall back to power, then to temperature, so the chart is never empty
         {...(points['gpu.util'].length
           ? { points: points['gpu.util'], formatValue: (v: number) => `${v.toFixed(0)}%`, yDomain: [0, 100] }
           : points['gpu.power_w'].length
@@ -957,7 +928,6 @@ export function Monitor() {
             {batteryTemp != null && <>{tr('Battery', '电池')} {batteryTemp.toFixed(0)}°C</>}
           </>
         }
-        // 用户反馈 2026-12-29：温度卡 CPU + GPU 重叠显示（同功耗卡 multi；GPU 无数据时只画 CPU）
         multi={[
           { points: points['cpu.temp_c'], color: AMBER, label: 'CPU' },
           ...(points['gpu.temp_c'].length ? [{ points: points['gpu.temp_c'], color: BLUE, label: 'GPU' }] : []),
@@ -966,7 +936,7 @@ export function Monitor() {
         xDomain={xDomain} onClick={() => open('temp')} onMenu={menuFor('temp')} onResizeStart={resizeFor('temp')}
       />
     ),
-    // 频率卡：各核心类型的当前频率，一类一条线。悬浮窗默认显示；主界面和面板在设置里打开。
+    // Frequency card: on by default in the floating window; the dashboard and the panel turn it on in Settings
     freq: (
       <Card
         key="freq" id="freq" title={tr('CPU frequency', 'CPU 频率')} icon={<IconCpu />}
@@ -993,22 +963,22 @@ export function Monitor() {
           { points: points['gpu.power_w'], color: AMBER, label: 'GPU' },
         ]}
         color={GREEN} formatValue={fmtW}
-        yFloor={0} // 功率非负；idle 0.x W 波动要看得见
+        yFloor={0}
         xDomain={xDomain} onClick={() => open('power')} onMenu={menuFor('power')} onResizeStart={resizeFor('power')}
       />
     ),
-    // 逐盘卡由 diskCard() 动态生成（id = disk-<bsd>），不在此表内
+    // The per-disk cards (id = disk-<bsd>) are built by diskCard(), not in this table
     net: (
       <Card
         key="net" id="net" title={tr('Network', '网络')} icon={<IconNet />}
         value={rateParts(netRx).v} unit={`${rateParts(netRx).u} ↓`}
-        // 悬浮窗里卡片只有一行读数（下面那行说明不显示）：上传速率跟在下载后面
+        // In the floating window a card shows the value row only (no sub row), so the upload rate follows the download rate
         valueMeta={IS_GAUGE && <span className="cluster-values"><span>↑ {fmtRate(netTx)}</span></span>}
         sub={
           <>
             ↑ {tr('Sent', '发送')} {fmtRate(netTx)}
-            {/* 用户反馈 2026-12-29：macOS 枚举 en0-en6 等 7 个接口，全列太长。
-                只列有流量的（≥0.05 MB/s）且 ≥2 个时才显示；全量明细在展开视图。 */}
+            {/* macOS lists many interfaces (en0–en6…). Only those with traffic (≥ 0.05 MB/s) are named,
+                and only when there are at least 2; the expanded view lists them all. */}
             {(() => {
               const active = Object.entries(cur?.net ?? {}).filter(([, i]) => i.rx_mbs + i.tx_mbs >= 0.05)
               if (active.length < 2) return null
@@ -1041,7 +1011,7 @@ export function Monitor() {
             : null
         }
         points={points['batt.pct']} color={GREEN} formatValue={(v) => `${(v * 100).toFixed(0)}%`}
-        yDomain={[0, 1]} // 用户反馈 2026-12-29：电池纵轴固定 0–100%
+        yDomain={[0, 1]}
         xDomain={xDomain} onClick={() => open('battery')} onMenu={menuFor('battery')} onResizeStart={resizeFor('battery')}
       />
     ),
@@ -1052,7 +1022,7 @@ export function Monitor() {
           items={fanLines.map((line, i) => ({ ...line, value: fans[i].rpm }))} />}
         multi={fanLines.map(line => ({ ...line, points: points[line.name] }))}
         color={GREEN} formatValue={fmtRpm}
-        yFloor={0} // 用户反馈 2026-12-29：rpm 非负量，idle 停转全 0 时轴不冒负数
+        yFloor={0}
         xDomain={xDomain} onClick={() => open('fan')} onMenu={menuFor('fan')} onResizeStart={resizeFor('fan')}
       />
     ),
@@ -1067,22 +1037,22 @@ export function Monitor() {
     ),
   }
 
-  // 逐盘卡：大数字 = 可用空间；副行 = 健康度 · 温度 · SMART 结论 · 读写速率（有意义的放最前，
-  // 副行是单行截断的）；占用条；图表 = 该盘读/写两条线（按盘名取序列，每块盘都有）。
+  // Per-disk card: the large number is the free space. The sub row is cut to one line, so the
+  // most useful items come first.
   const fmtCap = (gb: number) => (gb >= 1000 ? `${(gb / 1000).toFixed(gb >= 10000 ? 1 : 2)} TB` : `${gb.toFixed(0)} GB`)
   const diskCard = (d: DiskDevIo) => {
     const ssd = ssds.find((s) => s.bsd === d.name) ?? null
     const size = d.size_gb ?? 0
     const free = d.free_gb ?? null
     const life = ssd?.life_pct ?? (ssd?.pct_used != null ? 100 - ssd.pct_used : null)
-    // 状态着色只看盘自己报告的故障：SMART 自检失败 / critical warning / 介质错误 / 寿命耗尽
+    // The state color follows only faults the disk itself reports: a failed SMART self-test,
+    // a critical warning, media errors, or a used-up life
     const failing =
       ssd?.overall === 'FAILED' || (ssd?.critical_warning ?? 0) !== 0 || (ssd?.media_errors ?? 0) > 0 || (life != null && life <= 5)
     const pts = diskPoints[d.name] ?? { r: [], w: [] }
     const capParts = free != null ? rateless(free) : size > 0 ? rateless(size) : null
-    // 用户反馈 2026-12-29：型号进标题行（卷名 · 型号 · 外置）；健康/温度与容量同行（valueMeta）；
-    // "SMART 正常"不显示——只在失败或完全没有 SMART 数据时出现。
-    // 用户反馈 2026-12-29：diskX 进标题——实际名称后方、"外置"前方；去重（meta 缺失时 display 回退 BSD 名）
+    // Title: volume name · model · BSD name, without duplicates (the display name falls back to the
+    // BSD name when the metadata is missing). SMART is mentioned only when it failed or is absent.
     const title = [d.display_name || d.name, ssd?.model, d.name]
       .filter((x, i, a) => x && a.indexOf(x) === i)
       .join(' · ') + (d.external ? tr(' · External', ' · 外置') : '')
@@ -1116,15 +1086,15 @@ export function Monitor() {
           { points: pts.w, color: GREEN, label: tr('Write', '写') },
         ]}
         color={BLUE} formatValue={fmtRate}
-        yFloor={0} // 用户反馈 2026-12-29：速率非负量，idle 全 0 时轴不冒负数
+        yFloor={0}
         danger={failing}
         xDomain={xDomain} onClick={() => open(`disk-${d.name}`)} onMenu={menuFor(`disk-${d.name}`)} onResizeStart={resizeFor(`disk-${d.name}`)}
       />
     )
   }
 
-  // 菜单栏面板：所有硬盘合在一张卡里，一块盘两行（名字 + 可用 / 总量，占用条 + 读写速率 · 温度 · 健康度）。
-  // 一盘一卡在面板里太占纵向空间。设置里没勾选的盘这里也不显示。
+  // The compact surfaces put all disks in one card: one card per disk takes too much height there.
+  // Disks that are turned off in Settings are not shown.
   const panelDisks = (cur?.disk.devices ?? []).filter((d) => !hidden.has(`disk-${d.name}`))
   const disksCard = panelDisks.length > 0 && (
     <div className="card small disks-card" data-card="disks">
@@ -1164,8 +1134,8 @@ export function Monitor() {
       </div>
     </div>
   )
-  // 附加指标卡：设置页“卡片 → 附加指标卡”里选的指标，一项一张卡。名字、单位、图标都按指标来（series.ts）。
-  // 没有的硬件不出卡：与风扇卡 / 电池卡同一条规则（以前选过 fan.rpm 的配置换到无风扇机型上也不显示）
+  // Extra metric cards: one per metric chosen in Settings → Cards. Name, unit and icon come from
+  // series.ts. A metric without its hardware gets no card, the same rule as the fan and battery cards.
   const zh = isZh()
   const customCards: Record<string, ReactNode> = {}
   for (const name of config?.custom_series ?? []) {
@@ -1193,14 +1163,13 @@ export function Monitor() {
 
   return (
     <div>
-      {/* 统一 4 列网格：大卡跨 2 列 → 第二行 GPU + 功耗 + 温度；整卡拖拽排序 */}
       <div className={`grid${entered ? ' entered' : ''}`}>
         {visible.map((id) => {
           let node: ReactNode = null
           if (id === 'disks') {
             node = disksCard || null
           } else if (id.startsWith('disk-')) {
-            // 按盘名找，不按序号（插拔后序号会变）
+            // Find by disk name, not by index: indices change when disks are plugged in or out
             const d = cur?.disk.devices?.find((x) => `disk-${x.name}` === id)
             node = d ? diskCard(d) : null
           } else if (id.startsWith('custom-')) {
@@ -1221,8 +1190,6 @@ export function Monitor() {
           )
         })}
       </div>
-
-      {/* 补19：常驻逐核热力行移除（用户：底部莫名长条方块）——逐核利用率已由 CPU 卡 core 模式承担 */}
     </div>
   )
 }

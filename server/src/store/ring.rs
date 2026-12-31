@@ -1,4 +1,4 @@
-//! 5min @1Hz 内存 ring buffer：驱动 sparkline 与 snapshot.history（DESIGN §3）。
+//! In-memory ring buffer, 5 min at 1 Hz: feeds the sparklines and `snapshot.history`.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
@@ -28,7 +28,6 @@ impl Ring {
         self.frames.lock().unwrap().len()
     }
 
-    /// 取最近 window_s 秒的帧（按 ts_ms 过滤）
     fn recent(&self, window_s: u64) -> Vec<Frame> {
         let g = self.frames.lock().unwrap();
         if g.is_empty() {
@@ -38,7 +37,7 @@ impl Ring {
         g.iter().filter(|f| f.ts_ms >= cutoff).cloned().collect()
     }
 
-    /// snapshot.history：指定序列名 → 值数组。序列名与 /api/v1/history 一致。
+    /// Series names are the same as in `/api/v1/history`.
     pub fn series(&self, window_s: u64, names: &[&str]) -> BTreeMap<String, Vec<f64>> {
         let frames = self.recent(window_s);
         let mut out = BTreeMap::new();
@@ -49,7 +48,6 @@ impl Ring {
     }
 }
 
-/// 从帧序列提取一个指标序列
 pub fn extract_series(frames: &[Frame], name: &str) -> Vec<f64> {
     frames
         .iter()
@@ -131,7 +129,7 @@ fn frame_value(f: &Frame, name: &str) -> f64 {
                     return f.cpu.per_core.get(i).copied().unwrap_or(f64::NAN);
                 }
             }
-            // 逐盘：disk.<bsd>.read_mbs / disk.<bsd>.write_mbs（按盘名，不按序号）
+            // Per disk: `disk.<bsd>.read_mbs` / `disk.<bsd>.write_mbs`, by disk name, not by index.
             if let Some((bsd, field)) = disk_series(name) {
                 return f.disk.devices.iter().find(|d| d.name == bsd)
                     .map(|d| if field == "read_mbs" { d.read_mbs } else { d.write_mbs })
@@ -154,7 +152,7 @@ pub fn fan_index(series: &str) -> Option<usize> {
     series.strip_prefix("fan.")?.strip_suffix(".rpm")?.parse::<usize>().ok().filter(|i| *i < 8)
 }
 
-/// snapshot.history 默认序列（sparkline 用）
+/// The series that `snapshot.history` carries (for the sparklines).
 pub const DEFAULT_SERIES: &[&str] = &[
     "cpu.util",
     "cpu.temp_c",
@@ -186,7 +184,7 @@ pub const DEFAULT_SERIES: &[&str] = &[
     "disk.d0_read_mbs",
     "disk.d0_write_mbs",
 ];
-/// "disk.disk4.read_mbs" → ("disk4", "read_mbs")；聚合序列 "disk.read_mbs" 不匹配
+/// "disk.disk4.read_mbs" → ("disk4", "read_mbs"); the aggregate "disk.read_mbs" does not match.
 pub fn disk_series(name: &str) -> Option<(&str, &str)> {
     let rest = name.strip_prefix("disk.")?;
     let (bsd, field) = rest.rsplit_once('.')?;
@@ -205,8 +203,8 @@ mod tests {
     fn per_disk_series_names() {
         assert_eq!(disk_series("disk.disk4.read_mbs"), Some(("disk4", "read_mbs")));
         assert_eq!(disk_series("disk.disk12.write_mbs"), Some(("disk12", "write_mbs")));
-        assert_eq!(disk_series("disk.read_mbs"), None); // 聚合序列
-        assert_eq!(disk_series("disk.d0_read_mbs"), None); // 旧的按序号列
+        assert_eq!(disk_series("disk.read_mbs"), None); // aggregate series
+        assert_eq!(disk_series("disk.d0_read_mbs"), None); // legacy by-index column
         assert_eq!(disk_series("cpu.util"), None);
     }
 }

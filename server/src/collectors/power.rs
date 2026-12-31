@@ -1,8 +1,9 @@
-//! 功耗：powermetrics 子进程（sudo，DESIGN §4 兜底采样器）。
-//! macOS 27 上 IOReport 无值 API、PMGR user client 需 root → powermetrics 是唯一无 sudo 之外路径。
-//! 持久进程 `sudo -n powermetrics --samplers cpu_power,gpu_power -i 1000 -n 999999`，
-//! 逐行解析 "CPU power: X mW" / "GPU power:" / "ANE power:"。
-//! sudo -n 失败（无缓存凭据）→ available=false，60s 后重试（用户可先 `sudo -v`）。
+//! Power: a powermetrics subprocess under sudo.
+//! On macOS 27 IOReport has no value API and the PMGR user client needs root, so powermetrics is the only
+//! source. A persistent `sudo -n powermetrics --samplers cpu_power,gpu_power -i 1000 -n 999999` is parsed
+//! line by line ("CPU power: X mW" / "GPU power:" / "ANE power:").
+//! When `sudo -n` fails (no cached credentials), available = false and we retry after 60 s (the user can
+//! run `sudo -v` first).
 
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -15,27 +16,29 @@ use crate::types::FanMetrics;
 #[derive(Clone, Debug, Default)]
 pub struct PowerState {
     pub cpu_w: Option<f64>,
-    /// 板级功率（SMC PSTR，W；helper {"type":"pwr"} 广播）
+    /// Board power in W (SMC PSTR), from the helper's {"type":"pwr"} broadcast.
     pub board_w: Option<f64>,
     pub gpu_w: Option<f64>,
     pub ane_w: Option<f64>,
-    /// 各簇 HW active frequency（MHz），键 = 簇名首字母（"E-Cluster" → 'E'，"P0-Cluster"/"P1-Cluster"
-    /// → 'P' 取大，"S-Cluster" → 'S'）。不写死 P/E：簇名随机型变。
+    /// HW active frequency (MHz) by cluster letter: "E-Cluster" → 'E'; "P0-Cluster" / "P1-Cluster" → 'P'
+    /// (the higher of the two); "S-Cluster" → 'S'. P/E is not hard-coded: cluster names vary by model.
     pub cluster_freq: std::collections::BTreeMap<char, f64>,
-    /// 当前采样块内已见过的簇（同类型多簇取大用；新块开始时清空）
+    /// Cluster letters already seen in the current sample block, for the max over same-letter clusters.
+    /// Cleared when a block starts.
     block_seen: std::collections::BTreeSet<char>,
-    /// 各簇 HW active frequency（MHz），键 = 簇全名（"E" / "P0" / "P1" / "S"…）
+    /// HW active frequency (MHz) by full cluster name ("E" / "P0" / "P1" / "S"…).
     pub clusters: std::collections::BTreeMap<String, f64>,
-    /// CPU 序号 → 所在簇全名：powermetrics 在每个簇头后面列出该簇的 "CPU n frequency" 行。
-    /// 有了它，簇频率就能按 CPU 序号对到核心类型上，不依赖簇名字母与 sysctl 名字碰巧相同。
+    /// CPU index → full cluster name: powermetrics lists the "CPU n frequency" lines of a cluster after its
+    /// header. This maps cluster frequencies to core types by CPU index, and does not rely on the cluster
+    /// letter happening to match the sysctl name.
     pub cpu_cluster: std::collections::BTreeMap<u32, String>,
-    /// 正在解析的簇（"CPU n" 行归它）
+    /// The cluster being parsed; "CPU n" lines belong to it.
     cur_cluster: Option<String>,
-    /// GPU HW active residency %（= GPU 利用率，macOS 27 唯一路径）
+    /// GPU HW active residency % (= GPU utilisation; the only source on macOS 27).
     pub gpu_util: Option<f64>,
-    /// 当前采样块里已经见过 GPU active residency 行（见过就不再用 idle residency 反推）
+    /// The current sample block had a GPU active residency line, so idle residency is not used to derive it.
     gpu_active_seen: bool,
-    /// CPU Speed Limit 出现 → 正在降频
+    /// "CPU Speed Limit" is present: the CPU is being throttled.
     pub throttled: bool,
     pub updated_ms: i64,
     pub available: bool,
@@ -44,7 +47,7 @@ pub struct PowerState {
 
 pub struct PowerManager {
     pub state: Arc<Mutex<PowerState>>,
-    /// 外部 poke（如刚装好 sudoers）→ 立刻重试而非等 60s
+    /// An external poke (e.g. sudoers was just installed): retry now, not after 60 s.
     pub wake: Arc<tokio::sync::Notify>,
 }
 
@@ -56,7 +59,6 @@ impl PowerManager {
         }
     }
 
-    /// 启动后台功耗采集任务。
     pub fn spawn(self) -> Arc<Mutex<PowerState>> {
         let state_out = self.state.clone();
         let state = self.state;
@@ -70,13 +72,13 @@ impl PowerManager {
                     s.clone()
                 };
                 let _ = st;
-                // 补22：优先 root 特权助手 socket（零弹窗、单实例）；没有/连不上回落 sudo -n 子进程
-                // 补26：helper 广播是同步阻塞写、写失败即丢客户端——app 侧连接会被悄悄踢掉（EOF）。
-                // 以前 EOF 返回 Ok → helper_ok=true → 跳过子进程回落干等 60s 重连 = 功耗冻住盲窗。
-                // 现在短命连接/EOF 一律算失败：立刻落 sudo -n 子进程兜底，60s 后再试 socket。
+                // Prefer the root helper socket (no prompt, single instance); fall back to a `sudo -n` subprocess.
+                // The helper drops a client whose write fails, so this side can be disconnected silently (EOF).
+                // A short-lived connection or an EOF therefore counts as a failure: start the subprocess now and try
+                // the socket again in 60 s. Otherwise power data would freeze for the whole wait.
                 let mut helper_ok = false;
-                // helper 连上了但它的 powermetrics 一行都不出（HelperPmSilent）：把原因留到诊断里，
-                // 不要被下面 sudo 回落的报错盖掉
+                // The helper is connected but its powermetrics prints nothing (HelperPmSilent): keep that reason for the
+                // diagnostics, so the error of the sudo fallback below does not replace it.
                 let mut helper_pm_silent: Option<String> = None;
                 if std::path::Path::new(HELPER_SOCK).exists() {
                     let t0 = std::time::Instant::now();
@@ -92,7 +94,6 @@ impl PowerManager {
                 if !helper_ok {
                     match run_powermetrics(&state).await {
                         Ok(()) => {
-                            // 进程正常结束（被杀等）→ 60s 后重启
                             let mut s = state.lock().unwrap();
                             s.available = false;
                             s.detail = "powermetrics exited; retrying in 60s".into();
@@ -117,13 +118,14 @@ impl PowerManager {
     }
 }
 
-/// 补22：特权助手 unix socket（root LaunchDaemon vitals-helper 广播 powermetrics 行 + SMC 风扇）
+/// Unix socket of the privileged helper (the root LaunchDaemon vitals-helper), which broadcasts powermetrics
+/// lines and SMC fans.
 pub const HELPER_SOCK: &str = "/var/run/vitals-helper.sock";
 
-/// helper 读到的真实风扇（root daemon 读 SMC）。
-/// None = helper 没数据（没装/没连上/断了）→ 走温度推断；
-/// Some(空) = helper 明确报告 FNum=0（无风扇机型）→ 不推断、前端藏卡；
-/// Some(非空) = 真实转速。
+/// The fans read by the helper (the root daemon reads SMC).
+/// None: no data from the helper (not installed, not connected, or disconnected) → infer from temperature.
+/// Some(empty): the helper reports FNum = 0 (a fanless model) → no inference; the front end hides the card.
+/// Some(non-empty): real rpm.
 static HELPER_FANS: OnceLock<Mutex<Option<Vec<FanMetrics>>>> = OnceLock::new();
 
 fn helper_fans_slot() -> &'static Mutex<Option<Vec<FanMetrics>>> {
@@ -134,7 +136,7 @@ pub fn helper_fans() -> Option<Vec<FanMetrics>> {
     helper_fans_slot().lock().unwrap().clone()
 }
 
-/// helper 连接断开 → 清掉它给的数据，免得抱着最后一次读数当实时值
+/// The helper connection closed: clear its data, so the last reading is not shown as live.
 fn helper_data_clear(state: &Arc<Mutex<PowerState>>) {
     *helper_fans_slot().lock().unwrap() = None;
     state.lock().unwrap().board_w = None;
@@ -148,13 +150,13 @@ fn helper_fans_set(v: &serde_json::Value) {
         let rpm = f.get("rpm").and_then(|n| n.as_f64()).unwrap_or(0.0) as u32;
         out.push(FanMetrics { name, rpm, inferred: false });
     }
-    // 补29：空列表也照替——helper 广播 fans:[] = FNum 0 = fanless，推断风扇须让位藏卡
+    // Replace even with an empty list: fans:[] from the helper means FNum = 0 (fanless), and inferred fans must give way.
     {
         *helper_fans_slot().lock().unwrap() = Some(out);
     }
 }
 
-/// 极简 base64（plist 过 osascript 用）
+/// Minimal base64, used to pass the plist through osascript.
 fn b64_encode(data: &[u8]) -> String {
     const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
@@ -169,12 +171,12 @@ fn b64_encode(data: &[u8]) -> String {
     out
 }
 
-/// 装 root LaunchDaemon（补22）：helper 二进制进 /Library/PrivilegedHelperTools +
-/// com.vitals.helper.plist + launchctl bootstrap。一次管理员弹窗，之后零弹窗。
+/// Installs the root LaunchDaemon: the helper binary goes to /Library/PrivilegedHelperTools, plus
+/// com.vitals.helper.plist and `launchctl bootstrap`. One administrator prompt, none afterwards.
 pub fn install_helper() -> anyhow::Result<String> {
     let exe = std::env::current_exe()?;
-    // App bundle：Contents/MacOS/vitalsd → Contents/Resources/…；tauri 对 "../…" 资源保留相对路径
-    // （Resources/_up_/target/release/vitals-helper），dev 树回落 target/release/vitals-helper
+    // App bundle: Contents/MacOS/vitalsd → Contents/Resources/…. Tauri keeps the relative path of "../…"
+    // resources (Resources/_up_/target/release/vitals-helper). A dev tree falls back to target/release/vitals-helper.
     let base = exe.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("/"));
     let candidates = [
         base.join("../Resources/vitals-helper"),
@@ -197,7 +199,7 @@ pub fn install_helper() -> anyhow::Result<String> {
 <key>KeepAlive</key><true/>\n\
 </dict>\n\
 </plist>\n";
-    // plist 走 base64（内含双引号，直接嵌入 osascript do shell script 字符串会破坏语法）
+    // The plist goes through base64: its double quotes would break the osascript `do shell script` string.
     let b64 = b64_encode(plist.as_bytes());
     let script = format!(
         "do shell script \"mkdir -p /Library/PrivilegedHelperTools /Library/LaunchDaemons && cp '{}' /Library/PrivilegedHelperTools/vitals-helper && chown root:wheel /Library/PrivilegedHelperTools/vitals-helper && chmod 755 /Library/PrivilegedHelperTools/vitals-helper && printf '%s' '{}' | base64 -D > /Library/LaunchDaemons/com.vitals.helper.plist && chown root:wheel /Library/LaunchDaemons/com.vitals.helper.plist && chmod 644 /Library/LaunchDaemons/com.vitals.helper.plist && (launchctl bootstrap system /Library/LaunchDaemons/com.vitals.helper.plist 2>/dev/null || launchctl load -w /Library/LaunchDaemons/com.vitals.helper.plist 2>/dev/null || true) && launchctl kickstart -k system/com.vitals.helper\" with administrator privileges with prompt \"Vitals 安装 root 特权助手：功耗/频率/GPU 利用率/ANE + SMC 风扇深度指标，装完零弹窗。\"",
@@ -211,8 +213,8 @@ pub fn install_helper() -> anyhow::Result<String> {
     Ok("特权助手已安装（com.vitals.helper root LaunchDaemon）".into())
 }
 
-/// 装 /etc/sudoers.d/vitals-powermetrics（免密 /usr/bin/powermetrics）。
-/// osascript "with administrator privileges" → macOS 原生密码授权弹窗。同步阻塞，调用方放 spawn_blocking。
+/// Installs /etc/sudoers.d/vitals-powermetrics (passwordless /usr/bin/powermetrics) through the native
+/// administrator prompt (osascript "with administrator privileges"). Blocking: call it from spawn_blocking.
 pub fn install_sudoers() -> anyhow::Result<String> {
     let user = std::env::var("USER")
         .or_else(|_| std::env::var("LOGNAME"))
@@ -228,7 +230,7 @@ pub fn install_sudoers() -> anyhow::Result<String> {
     Ok(format!("{} 已获免密 powermetrics（/etc/sudoers.d/vitals-powermetrics）", user))
 }
 
-/// 撤掉 sudoers 条目（同样走管理员弹窗）。
+/// Removes the sudoers entry, also through the administrator prompt.
 pub fn revoke_sudoers() -> anyhow::Result<String> {
     let script = "do shell script \"rm -f /etc/sudoers.d/vitals-powermetrics\" with administrator privileges with prompt \"Vitals: 移除免密 powermetrics sudo。\"";
     let out = std::process::Command::new("/usr/bin/osascript").arg("-e").arg(script).output()?;
@@ -238,10 +240,10 @@ pub fn revoke_sudoers() -> anyhow::Result<String> {
     Ok("已移除免密 powermetrics sudo".into())
 }
 
-/// helper 的 SMC 广播（fans / pwr）照常在发，但 powermetrics 那一路超过这么久没有任何一行。
-/// helper 里 powermetrics 起不来时会这样（它每 5s 重启一次、stderr 丢弃）：例如某个 sampler
-/// 在这台机器的 macOS 上不认识，整条命令直接退出。以前这种情况连接一直"正常"，诊断显示 ok，
-/// 而 CPU/GPU/ANE 功耗、簇频率、GPU 利用率全是空。
+/// The helper's SMC broadcasts (fans / pwr) keep arriving, but its powermetrics stream has had no line for
+/// this long. This happens when powermetrics cannot start under the helper (it is restarted every 5 s):
+/// for example, one sampler that this macOS does not know makes the whole command exit. Without this check
+/// the connection looks healthy while CPU/GPU/ANE power, cluster frequencies and GPU utilisation are all empty.
 const HELPER_PM_SILENCE: Duration = Duration::from_secs(20);
 
 #[derive(Debug)]
@@ -255,7 +257,7 @@ impl std::fmt::Display for HelperPmSilent {
 
 impl std::error::Error for HelperPmSilent {}
 
-/// 连 root 特权助手 socket（补22）：收 {"pm": line} 喂 parse_line，{"fans": [...]} 存真实风扇。
+/// Connects to the helper socket: {"pm": line} feeds parse_line, {"fans": [...]} stores the real fans.
 async fn run_helper(state: &Arc<Mutex<PowerState>>) -> anyhow::Result<()> {
     let stream = tokio::net::UnixStream::connect(HELPER_SOCK).await?;
     let (rd, mut wr) = stream.into_split();
@@ -266,13 +268,14 @@ async fn run_helper(state: &Arc<Mutex<PowerState>>) -> anyhow::Result<()> {
         s.detail = "vitals-helper root daemon".into();
     }
     let _ = wr.write_all(b"{\"hello\":true}\n").await;
-    // 最近一次收到 powermetrics 行（不论解析出字段没有）的时刻
+    // When the last powermetrics line arrived, whether or not it parsed into a field.
     let mut last_pm = std::time::Instant::now();
     loop {
         if last_pm.elapsed() >= HELPER_PM_SILENCE {
             return Err(HelperPmSilent.into());
         }
-        // 补26：读 watchdog——helper 静默 >10s 视为死连接（被踢/半开），返回 Err 落子进程兜底
+        // Read watchdog: a helper silent for more than 10 s is a dead connection (dropped or half-open).
+        // Return Err so that the subprocess fallback starts.
         let next = match tokio::time::timeout(Duration::from_secs(10), lines.next_line()).await {
             Ok(v) => v,
             Err(_) => anyhow::bail!("helper silent >10s"),
@@ -315,13 +318,12 @@ async fn run_powermetrics(state: &Arc<Mutex<PowerState>>) -> anyhow::Result<()> 
         .kill_on_drop(true)
         .spawn()?;
 
-    // sudo -n 失败时进程立刻退出，stderr 有提示
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
     let mut reader = BufReader::new(stdout).lines();
     let mut err_reader = BufReader::new(stderr).lines();
 
-    // 先探一下进程是否活着（sudo 密码错误会快速失败）
+    // When `sudo -n` fails the process exits at once with a message on stderr: check that it is still alive.
     tokio::time::sleep(Duration::from_millis(300)).await;
     match child.try_wait()? {
         Some(status) if !status.success() => {
@@ -341,7 +343,6 @@ async fn run_powermetrics(state: &Arc<Mutex<PowerState>>) -> anyhow::Result<()> 
         s.detail = "powermetrics running (sudo)".into();
     }
 
-    // 持续读 stdout 解析
     loop {
         match reader.next_line().await {
             Ok(Some(line)) => {
@@ -351,15 +352,15 @@ async fn run_powermetrics(state: &Arc<Mutex<PowerState>>) -> anyhow::Result<()> 
                     s.available = true;
                 }
             }
-            Ok(None) => return Ok(()), // EOF：进程结束
+            Ok(None) => return Ok(()), // EOF: the process ended
             Err(e) => return Err(e.into()),
         }
     }
 }
 
-/// `powermetrics --help` 里 "The following samplers are supported by --samplers:" 下面列的 sampler 名。
-/// `--samplers` 里只要有一个不认识的名字，整条命令就以 "unrecognized sampler" 退出——
-/// 各版本 macOS 支持的 sampler 不一样（bandwidth、smc 都是这样没的）。
+/// The sampler names listed under "The following samplers are supported by --samplers:" in `powermetrics --help`.
+/// One unknown name in `--samplers` makes the whole command exit with "unrecognized sampler", and the
+/// supported set differs between macOS versions (bandwidth and smc were removed that way).
 fn samplers_in_help(help: &str) -> Vec<String> {
     help.lines()
         .skip_while(|l| !l.contains("samplers are supported by --samplers"))
@@ -370,8 +371,8 @@ fn samplers_in_help(help: &str) -> Vec<String> {
         .collect()
 }
 
-/// 诊断输出：这台机器的 powermetrics 认哪些 sampler、特权助手在不在；以 root 运行时再采一个样本，
-/// 列出解析器认出来的字段。不需要 root 也能跑（只是没有样本那一段）。
+/// Diagnostic output: which samplers the powermetrics on this machine supports, and whether the helper is
+/// present. As root it also takes one sample and lists the fields the parser recognised.
 pub fn probe_report() -> String {
     let mut out = String::new();
     out.push_str(&format!("helper socket {}: {}\n", HELPER_SOCK, if std::path::Path::new(HELPER_SOCK).exists() { "present" } else { "absent" }));
@@ -391,7 +392,7 @@ pub fn probe_report() -> String {
         out.push_str("(not root: run this probe with sudo to include a live powermetrics sample)\n");
         return out;
     }
-    // 两组 sampler 都试：特权助手用的那组（带 ane_power）和 sudo 回落用的那组
+    // Try both sampler sets: the helper's (with ane_power) and the sudo fallback's.
     for samplers in ["cpu_power,gpu_power,ane_power", "cpu_power,gpu_power"] {
         match super::command::run("/usr/bin/powermetrics", &["--samplers", samplers, "-i", "500", "-n", "1"], Duration::from_secs(15)) {
             Ok(o) => {
@@ -402,7 +403,7 @@ pub fn probe_report() -> String {
                     "--samplers {}: exit {:?}, {} lines, {} recognised → cpu={:?}W gpu={:?}W ane={:?}W clusters={:?} gpu_util={:?}%\n",
                     samplers, o.status.code(), text.lines().count(), recognised.len(), st.cpu_w, st.gpu_w, st.ane_w, st.clusters, st.gpu_util
                 ));
-                // 原文里与功耗 / 频率 / 占用有关的行（不含进程表），方便对照解析器漏了什么
+                // The raw lines about power / frequency / residency (no process table), to show what the parser missed.
                 for l in text.lines().filter(|l| {
                     let low = l.to_ascii_lowercase();
                     low.contains("power") || low.contains("cluster") || low.contains("gpu") || low.contains("sampled system activity")
@@ -416,7 +417,7 @@ pub fn probe_report() -> String {
     out
 }
 
-/// 冒号后取第一个数（"X: 1234 MHz" / "X:   5.90%" / "X: 3233 mW"）
+/// The first number after the colon ("X: 1234 MHz" / "X:   5.90%" / "X: 3233 mW").
 fn num_after_colon(s: &str) -> Option<f64> {
     let idx = s.find(':')?;
     let rest = &s[idx + 1..];
@@ -428,7 +429,7 @@ fn num_after_colon(s: &str) -> Option<f64> {
     num_str.parse::<f64>().ok()
 }
 
-/// 功率行 → 瓦。单位按行内实际写的认：`mW`（现状）/ `W` / `uW`，不假定一定是 mW。
+/// Power line → watts. The unit is read from the line (`mW` today, `W`, `uW`); mW is not assumed.
 fn watts_after_colon(s: &str) -> Option<f64> {
     let v = num_after_colon(s)?;
     let idx = s.find(':')?;
@@ -441,11 +442,11 @@ fn watts_after_colon(s: &str) -> Option<f64> {
     Some(match unit.to_ascii_lowercase().as_str() {
         "w" => v,
         "uw" => v / 1e6,
-        _ => v / 1000.0, // mW（缺省）
+        _ => v / 1000.0, // mW (the default)
     })
 }
 
-/// "E-Cluster HW active frequency: …" / "P0-Cluster …" / "S-Cluster …" → 簇全名（"E" / "P0" / "S"）
+/// "E-Cluster HW active frequency: …" / "P0-Cluster …" / "S-Cluster …" → the full cluster name ("E" / "P0" / "S").
 fn cluster_name(line: &str) -> Option<String> {
     let lower = line.to_ascii_lowercase();
     let idx = lower.find("-cluster hw active frequency:")?;
@@ -463,8 +464,8 @@ fn cpu_index(lower: &str) -> Option<u32> {
     num.parse().ok()
 }
 
-/// 某一级核心（perflevel）的簇频率：取该级所含 CPU 所在各簇的最大值。
-/// powermetrics 没给 "CPU n" 行时回落到按簇名首字母 = 核心类型标签匹配。
+/// Cluster frequency of one core level (perflevel): the maximum over the clusters that hold its CPUs.
+/// Without "CPU n" lines from powermetrics, falls back to cluster letter = core type label.
 pub fn level_freq(types: &[crate::types::CoreType], ps: &PowerState, level: u32) -> Option<f64> {
     if !ps.cpu_cluster.is_empty() {
         let mut best: Option<f64> = None;
@@ -485,11 +486,11 @@ pub fn level_freq(types: &[crate::types::CoreType], ps: &PowerState, level: u32)
     ps.cluster_freq.get(&label).copied()
 }
 
-/// 解析一行 powermetrics 输出，就地更新 state。返回是否有有效字段被写入。
-/// 实测 macOS 27 输出 "CPU Power: 3233 mW"（大写 P）——全部大小写不敏感。
+/// Parses one line of powermetrics output into `s`. Returns whether a field was written.
+/// macOS 27 prints "CPU Power: 3233 mW" (capital P), so every match is case-insensitive.
 fn parse_line(s: &mut PowerState, line: &str) -> bool {
     let lower = line.to_ascii_lowercase();
-    // 新采样块开始 → 重置节流标志（"CPU Speed Limit" 只在降频时出现）
+    // A new sample block resets the throttle flag ("CPU Speed Limit" appears only while throttled).
     if lower.contains("sampled system activity") {
         s.throttled = false;
         s.block_seen.clear();
@@ -525,14 +526,15 @@ fn parse_line(s: &mut PowerState, line: &str) -> bool {
         return false;
     }
     if lower.contains("combined power") {
-        return false; // 不用聚合值，自己加
+        return false; // the combined value is not used
     }
     if let Some(name) = cluster_name(line) {
         let Some(letter) = name.chars().find(|c| c.is_ascii_alphabetic()) else { return false };
         s.cur_cluster = Some(name.clone());
         if let Some(v) = num_after_colon(line) {
             s.clusters.insert(name, v);
-            // 同一采样块内同类型多簇（P0/P1）取大；新块的第一条直接覆盖（旧代码跨块取 max，频率只升不降）
+            // Same-letter clusters (P0 / P1) in one sample block: take the max. The first line of a new block
+            // overwrites; a max across blocks would only ever rise.
             let cur = if s.block_seen.contains(&letter) { s.cluster_freq.get(&letter).copied() } else { None };
             s.cluster_freq.insert(letter, cur.map_or(v, |old| old.max(v)));
             s.block_seen.insert(letter);
@@ -540,8 +542,8 @@ fn parse_line(s: &mut PowerState, line: &str) -> bool {
         }
         return false;
     }
-    // macOS 14 起是 "GPU HW active residency:"；macOS 13 及更早没有 "HW"（"GPU active residency:"，
-    // Mac13,1 / 22F82 的公开输出）。两种写法都认。
+    // macOS 14 and later print "GPU HW active residency:"; macOS 13 and earlier have no "HW"
+    // ("GPU active residency:", in public output from Mac13,1 / 22F82). Both are accepted.
     if lower.contains("gpu hw active residency:") || lower.contains("gpu active residency:") {
         if let Some(v) = num_after_colon(line) {
             s.gpu_util = Some(v);
@@ -550,8 +552,8 @@ fn parse_line(s: &mut PowerState, line: &str) -> bool {
         }
         return false;
     }
-    // 兜底：这个采样块里没出现 active residency 行时，用 "GPU idle residency: 92.85%" 反推。
-    // 已知各版本里 active 行都排在 idle 行前面，所以有 active 行的机器走不到这里。
+    // Fallback: when the sample block has no active residency line, derive it from "GPU idle residency: 92.85%".
+    // In every known version the active line precedes the idle line, so machines that print it never get here.
     if lower.contains("gpu idle residency:") {
         if !s.gpu_active_seen {
             if let Some(idle) = num_after_colon(line).filter(|v| (0.0..=100.0).contains(v)) {
@@ -575,7 +577,7 @@ mod tests {
     #[test]
     fn parses_power_freq_residency_throttle() {
         let mut s = PowerState::default();
-        // 采样块头只重置节流标志，不算有效字段 → false
+        // A block header only resets state; it is not a field → false.
         assert!(!parse_line(&mut s, "*** Sampled system activity (Mon Dec 28 2026) (1011ms elapsed) ***"));
         assert!(parse_line(&mut s, "E-Cluster HW active frequency: 1806 MHz"));
         assert_eq!(s.cluster_freq.get(&'E'), Some(&1806.0));
@@ -593,10 +595,10 @@ mod tests {
         assert!(!s.throttled);
         assert!(parse_line(&mut s, "CPU Speed Limit: 50% (actual: 45%)"));
         assert!(s.throttled);
-        // 新采样块重置
+        // A new sample block resets it.
         parse_line(&mut s, "*** Sampled system activity ***");
         assert!(!s.throttled);
-        // 新块里频率下降要能跟着降（旧代码跨块取 max，只升不降）
+        // A lower frequency in a new block must be followed (a max across blocks would only rise).
         assert!(parse_line(&mut s, "P0-Cluster HW active frequency: 1200 MHz"));
         assert_eq!(s.cluster_freq.get(&'P'), Some(&1200.0));
     }
@@ -614,33 +616,33 @@ mod tests {
 
     #[test]
     fn real_m5_max_sample_block() {
-        // 本机实采（Mac17,14，macOS 27.2，特权助手转发的 powermetrics 原文）
+        // Captured on this machine (Mac17,14, macOS 27.2): raw powermetrics text forwarded by the helper.
         let s = feed(include_str!("fixtures/powermetrics_m5_max_macos27.txt"));
         assert_eq!(s.cpu_w, Some(17.177));
-        assert_eq!(s.gpu_w, Some(64.409)); // GPU 段里的那一行在后，以它为准
+        assert_eq!(s.gpu_w, Some(64.409)); // the line in the GPU section comes later and wins
         assert_eq!(s.ane_w, Some(0.0));
         assert_eq!(s.gpu_util, Some(99.12));
         assert!(!s.throttled);
         assert_eq!(s.clusters.get("P0"), Some(&2033.0));
         assert_eq!(s.clusters.get("P1"), Some(&1708.0));
         assert_eq!(s.clusters.get("S"), Some(&4290.0));
-        // CPU 0–5 → P0，6–11 → P1，12–17 → S
+        // CPU 0–5 → P0, 6–11 → P1, 12–17 → S
         assert_eq!(s.cpu_cluster.len(), 18);
         assert_eq!(s.cpu_cluster[&0], "P0");
         assert_eq!(s.cpu_cluster[&11], "P1");
         assert_eq!(s.cpu_cluster[&12], "S");
-        // 拓扑：序号 0–11 是 Performance（perflevel1），12–17 是 Super（perflevel0）
+        // Topology: indexes 0–11 are Performance (perflevel1), 12–17 are Super (perflevel0).
         let t = types(&[("P", 12, 1), ("S", 6, 0)]);
         assert_eq!(level_freq(&t, &s, 0), Some(4290.0));
-        assert_eq!(level_freq(&t, &s, 1), Some(2033.0)); // P0 / P1 取大
+        assert_eq!(level_freq(&t, &s, 1), Some(2033.0)); // the higher of P0 / P1
         assert_eq!(level_freq(&t, &s, 2), None);
     }
 
     #[test]
     fn line_shapes_across_chips_and_macos_versions() {
-        // 行的形状照公开贴出的 powermetrics 原文写（数值是编的）。
-        // M1 / macOS 12：多出 "X-Cluster Power"、"DRAM Power"、"Package Power"，没有 "Combined Power"，
-        // idle 行在 active 行前面。
+        // The line shapes follow publicly posted powermetrics output (the values are made up).
+        // M1 / macOS 12: extra "X-Cluster Power", "DRAM Power" and "Package Power" lines, no "Combined Power",
+        // and the idle line precedes the active line.
         let s = feed("*** Sampled system activity (Fri Nov 10 12:37:08 2023 +0100) (104.51ms elapsed) ***\n\
             **** Processor usage ****\n\
             E-Cluster Power: 105 mW\nE-Cluster HW active frequency: 1483 MHz\n\
@@ -655,14 +657,14 @@ mod tests {
         let m1 = types(&[("E", 4, 1), ("P", 4, 0)]);
         assert_eq!((level_freq(&m1, &s, 0), level_freq(&m1, &s, 1)), (Some(2247.0), Some(1483.0)));
 
-        // M3 Max / M2 Pro：多出 "Online" 和 "down residency" 行；Pro/Max 是 E + P0 + P1 三个簇
+        // M3 Max / M2 Pro: extra "Online" and "down residency" lines; Pro / Max have three clusters, E + P0 + P1.
         let s = feed("E-Cluster Online: 100%\nE-Cluster HW active frequency: 1100 MHz\nE-Cluster down residency:   0.00%\n\
             CPU 0 frequency: 1090 MHz\nCPU 0 down residency:   0.00%\nCPU 1 frequency: 1090 MHz\nCPU 2 frequency: 1090 MHz\nCPU 3 frequency: 1090 MHz\n\
             P0-Cluster Online: 100%\nP0-Cluster HW active frequency: 3000 MHz\nCPU 4 frequency: 3000 MHz\nCPU 5 frequency: 3000 MHz\n\
             P1-Cluster HW active frequency: 3600 MHz\nCPU 6 frequency: 3600 MHz\nCPU 7 frequency: 3600 MHz\n");
         assert_eq!((level_freq(&m1, &s, 0), level_freq(&m1, &s, 1)), (Some(3600.0), Some(1100.0)));
 
-        // M1 / M2 Ultra：E0, P0, P1, E1, P2, P3 六个簇，E 核分在 CPU 0–1 和 10–11
+        // M1 / M2 Ultra: six clusters E0, P0, P1, E1, P2, P3; the E cores are CPUs 0–1 and 10–11.
         let s = feed("E0-Cluster HW active frequency: 1000 MHz\nCPU 0 frequency: 1000 MHz\nCPU 1 frequency: 1000 MHz\n\
             P0-Cluster HW active frequency: 2000 MHz\nCPU 2 frequency: 1 MHz\nCPU 3 frequency: 1 MHz\nCPU 4 frequency: 1 MHz\nCPU 5 frequency: 1 MHz\n\
             P1-Cluster HW active frequency: 2100 MHz\nCPU 6 frequency: 1 MHz\nCPU 7 frequency: 1 MHz\nCPU 8 frequency: 1 MHz\nCPU 9 frequency: 1 MHz\n\
@@ -673,21 +675,22 @@ mod tests {
         assert_eq!(s.clusters.len(), 6);
         assert_eq!((level_freq(&ultra, &s, 0), level_freq(&ultra, &s, 1)), (Some(3100.0), Some(1300.0)));
 
-        // 基础款 M5：macOS 26.0/26.1 的簇名是 E + P，26.4 起是 E + S；sysctl 那边的名字是 Super。
-        // 两种簇名都要对到 S 这一级 —— 靠 "CPU n" 行，不靠首字母。
+        // Base M5: the cluster names are E + P on macOS 26.0 / 26.1 and E + S from 26.4; the sysctl name is Super.
+        // Both must map to the S level, through the "CPU n" lines and not through the first letter.
         let m5 = types(&[("E", 6, 1), ("S", 4, 0)]);
         for fast in ["P", "S"] {
             let s = feed(&format!("E-Cluster HW active frequency: 1200 MHz\nCPU 0 frequency: 1 MHz\nCPU 5 frequency: 1 MHz\n\
                 {fast}-Cluster HW active frequency: 4100 MHz\nCPU 6 frequency: 1 MHz\nCPU 9 frequency: 1 MHz\n"));
             assert_eq!((level_freq(&m5, &s, 0), level_freq(&m5, &s, 1)), (Some(4100.0), Some(1200.0)), "{fast}-Cluster");
         }
-        // M5 Pro / Max 刚上市时的簇名据报是 M0 / M1 + P（"P" 是 Super 核！）
+        // M5 Pro / Max at launch reportedly used M0 / M1 + P, where "P" is the Super cores.
         let m5max = types(&[("P", 12, 1), ("S", 6, 0)]);
         let s = feed("M0-Cluster HW active frequency: 2000 MHz\nCPU 0 frequency: 1 MHz\nM1-Cluster HW active frequency: 1700 MHz\nCPU 6 frequency: 1 MHz\n\
             P-Cluster HW active frequency: 4300 MHz\nCPU 12 frequency: 1 MHz\n");
         assert_eq!((level_freq(&m5max, &s, 0), level_freq(&m5max, &s, 1)), (Some(4300.0), Some(2000.0)));
 
-        // M6 三级：E 0–5、S 6–7、P 8–11（文本输出没有公开样本，簇名是按前几代的规律假设的）
+        // M6, three levels: E 0–5, S 6–7, P 8–11. No text sample is public; the cluster names are assumed from
+        // the earlier generations.
         let m6 = types(&[("E", 6, 2), ("S", 2, 0), ("P", 4, 1)]);
         let s = feed("E-Cluster HW active frequency: 1500 MHz\nCPU 0 frequency: 1 MHz\n\
             S-Cluster HW active frequency: 4200 MHz\nCPU 6 frequency: 1 MHz\nP-Cluster HW active frequency: 3100 MHz\nCPU 8 frequency: 1 MHz\n");
@@ -696,13 +699,13 @@ mod tests {
 
     #[test]
     fn real_base_chip_block_on_macos_14() {
-        // 公开贴出的原文（Mac14,2，macOS 14.4 / 23E214，philipturner/applegpuinfo#6 的评论），
-        // 只留了处理器和 GPU 两段。基础款 M2 与 M1 一样是 E + P 两个簇、各 4 核，输出形状相同；
-        // 这是能找到的最接近「M1 + macOS 14」的真实样本。每个 CPU 的三行顺序是
-        // frequency → active residency → idle residency。
+        // Publicly posted output (Mac14,2, macOS 14.4 / 23E214, a comment on philipturner/applegpuinfo#6), cut
+        // down to the processor and GPU sections. The base M2 has the same two clusters as the M1 (E + P, 4 cores
+        // each) and the same output shape; this is the closest real sample to "M1 + macOS 14". The three lines of
+        // each CPU come in the order frequency → active residency → idle residency.
         let s = feed(include_str!("fixtures/powermetrics_m2_macos14.txt"));
         assert_eq!((s.cpu_w, s.gpu_w, s.ane_w), (Some(0.79), Some(0.004), Some(0.0)));
-        assert_eq!(s.gpu_util, Some(7.15)); // 后面的 idle residency 行不能把它改掉
+        assert_eq!(s.gpu_util, Some(7.15)); // the later idle residency line must not change it
         assert!(!s.throttled);
         assert_eq!(s.clusters.get("E"), Some(&1053.0));
         assert_eq!(s.clusters.get("P"), Some(&831.0));
@@ -710,15 +713,15 @@ mod tests {
         assert_eq!(s.cpu_cluster.len(), 8);
         assert_eq!((s.cpu_cluster[&0].as_str(), s.cpu_cluster[&3].as_str()), ("E", "E"));
         assert_eq!((s.cpu_cluster[&4].as_str(), s.cpu_cluster[&7].as_str()), ("P", "P"));
-        // M1 / 基础款 M2 的拓扑：CPU 0–3 是 E（perflevel1），4–7 是 P（perflevel0）
+        // M1 / base M2 topology: CPUs 0–3 are E (perflevel1), 4–7 are P (perflevel0).
         let t = types(&[("E", 4, 1), ("P", 4, 0)]);
         assert_eq!((level_freq(&t, &s, 0), level_freq(&t, &s, 1)), (Some(831.0), Some(1053.0)));
     }
 
     #[test]
     fn sampler_list_from_help_text() {
-        // 本机（macOS 27.2）`powermetrics --help` 的这一段原文；2023 年 12 月公开贴出的一份
-        // （laixintao/mactop#1）列的是同样十个名字，ane_power 那行的说明少了 "dedicated rail"。
+        // This section of `powermetrics --help` on this machine (macOS 27.2). A copy posted publicly in December
+        // 2023 (laixintao/mactop#1) lists the same ten names; its ane_power description lacks "dedicated rail".
         let help = "    SIGINT/SIGTERM/SIGHUP   stop sampling and exit\n\n\
             The following samplers are supported by --samplers:\n\n\
             \x20   tasks             per task cpu usage and wakeup stats\n\
@@ -742,7 +745,7 @@ mod tests {
 
     #[test]
     fn gpu_utilisation_across_wordings() {
-        // macOS 13.4（Mac13,1 / 22F82，ultralytics/ultralytics#2854 里贴的原文）：没有 "HW"
+        // macOS 13.4 (Mac13,1 / 22F82, output posted in ultralytics/ultralytics#2854): no "HW".
         let s = feed("*** Sampled system activity (Sat Jul 15 09:25:35 2023 -0500) (503.21ms elapsed) ***\n\
             **** GPU usage ****\n\
             GPU active frequency: 1197 MHz\n\
@@ -752,15 +755,15 @@ mod tests {
             GPU Power: 12802 mW\n");
         assert_eq!(s.gpu_util, Some(70.74));
         assert_eq!(s.gpu_w, Some(12.802));
-        // 只有 idle 行（没见过的写法）：用 100 − idle 反推
+        // Only an idle line (an unknown wording): derive 100 − idle.
         let mut s = feed("*** Sampled system activity ***\nGPU idle residency:  92.85%\nGPU Power: 4 mW\n");
         assert_eq!(s.gpu_util, Some(7.15));
-        // 下一个采样块有 active 行：以它为准，idle 行不再覆盖
+        // The next sample block has an active line: it wins, and the idle line no longer overrides it.
         for l in ["*** Sampled system activity ***", "GPU HW active residency:  13.05% (338 MHz:  13%)", "GPU idle residency:  86.95%"] {
             parse_line(&mut s, l);
         }
         assert_eq!(s.gpu_util, Some(13.05));
-        // 簇和单核的 idle residency 行与 GPU 无关
+        // The idle residency lines of clusters and single CPUs are not about the GPU.
         let before = s.gpu_util;
         parse_line(&mut s, "*** Sampled system activity ***");
         parse_line(&mut s, "E-Cluster idle residency:  42.15%");
@@ -770,18 +773,18 @@ mod tests {
 
     #[test]
     fn cluster_frequency_follows_cpu_indices_not_names() {
-        // 簇名与核心类型标签对不上也没关系：按 "CPU n" 行归属
+        // Cluster names that do not match the core type labels are fine: the "CPU n" lines decide.
         let s = feed("X0-Cluster HW active frequency: 1000 MHz\nCPU 0 frequency: 990 MHz\nCPU 1 frequency: 990 MHz\n\
                       Y-Cluster HW active frequency: 3000 MHz\nCPU 2 frequency: 2990 MHz\nCPU 3 frequency: 2990 MHz\n");
         let t = types(&[("E", 2, 1), ("P", 2, 0)]);
         assert_eq!(level_freq(&t, &s, 0), Some(3000.0));
         assert_eq!(level_freq(&t, &s, 1), Some(1000.0));
-        // 没有 "CPU n" 行：回落到簇名首字母 = 标签
+        // No "CPU n" lines: fall back to cluster letter = label.
         let s = feed("E-Cluster HW active frequency: 1100 MHz\nP-Cluster HW active frequency: 3200 MHz\n");
         assert!(s.cpu_cluster.is_empty());
         assert_eq!(level_freq(&t, &s, 0), Some(3200.0));
         assert_eq!(level_freq(&t, &s, 1), Some(1100.0));
-        // "CPU n active residency" 之类的行不算
+        // Lines such as "CPU n active residency" do not count.
         assert_eq!(cpu_index("cpu 3 active residency:  12.00%"), None);
         assert_eq!(cpu_index("cpu power: 3233 mw"), None);
         assert_eq!(cpu_index("cpu 17 frequency: 4607 mhz"), Some(17));
@@ -790,18 +793,18 @@ mod tests {
     #[test]
     fn parses_other_cluster_names_and_units() {
         let mut s = PowerState::default();
-        // 无 E 核机型：S 簇 + P 簇，不能被当成 P/E
+        // No E cores: an S cluster and a P cluster must not be taken as P/E.
         assert!(parse_line(&mut s, "S-Cluster HW active frequency: 4100 MHz"));
         assert!(parse_line(&mut s, "P0-Cluster HW active frequency: 2900 MHz"));
         assert_eq!(s.cluster_freq.get(&'S'), Some(&4100.0));
         assert_eq!(s.cluster_freq.get(&'P'), Some(&2900.0));
         assert_eq!(s.cluster_freq.get(&'E'), None);
-        // 单位按行内写的认
+        // The unit is read from the line.
         assert!(parse_line(&mut s, "CPU Power: 12.5 W"));
         assert_eq!(s.cpu_w, Some(12.5));
         assert!(parse_line(&mut s, "GPU Power: 2500 mW"));
         assert_eq!(s.gpu_w, Some(2.5));
-        // 簇功率行不是 CPU 总功率
+        // A cluster power line is not the total CPU power.
         let before = s.cpu_w;
         parse_line(&mut s, "S-Cluster Power: 900 mW");
         assert_eq!(s.cpu_w, before);

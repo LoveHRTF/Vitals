@@ -1,4 +1,4 @@
-/* Vitals — Strata 风格深色主题（DESIGN §6 表面规格） */
+/* Base styles and the default dark palette. */
 :root {
   --bg: #0c0d0f;
   --card: #16181b;
@@ -10,13 +10,12 @@
   --blue: #3b82f6;
   --red: #ef4444;
   --violet: #8b5cf6;
-  /* 强调色（选中态、开关、拖拽提示）和压在它上面的文字色；各界面风格可以换 */
+  /* Accent (selected states, toggles, drag hints) and the text color used on top of it. */
   --accent: var(--green);
   --accent-ink: #06281e;
-  /* 图表：网格线、没有数据的格子 */
+  /* Charts: grid lines, cells with no data. */
   --grid: #232529;
   --track: #1c1e22;
-  /* 补18：--bg2 此前只被引用没被定义 → 菜单/空槽全透明；补半透明毛玻璃菜单底 */
   --bg2: #1d2025;
   --menu-bg: rgba(29, 32, 37, 0.94);
   --radius: 16px;
@@ -24,8 +23,9 @@
   --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-/* 明暗模式看 <html data-scheme>（theme.ts 按配置里的 color_scheme 和系统外观设），不直接用媒体查询：
-   这样设置里选了固定浅色 / 深色，经局域网打开的网页也跟着走。:where() 不加权重，层叠顺序和以前一样。 */
+/* Light or dark follows <html data-scheme> (theme.ts sets it from the color_scheme setting and the system
+   appearance), not a media query, so a fixed choice in Settings also applies to pages opened over the LAN.
+   :where() adds no specificity. */
 :root:where([data-scheme="light"]) {
   --bg: #f5f6f7;
   --card: #ffffff;
@@ -40,7 +40,7 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
 html, body, #root { height: 100%; }
-/* 手机横屏时 iOS 会自作主张放大字号 */
+/* iOS enlarges text in landscape otherwise. */
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
 body {
@@ -51,12 +51,12 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* 100dvh：手机浏览器地址栏收起/展开时跟着变，100% 作旧内核回退 */
+/* 100dvh follows the mobile address bar as it collapses; 100% is the fallback for older engines. */
 .app { display: flex; flex-direction: column; height: 100%; height: 100dvh; }
-/* 左右留白同时让开刘海/圆角（viewport-fit=cover） */
+/* Side padding, widened where needed to clear the notch and rounded corners (viewport-fit=cover). */
 :root { --pad-x: 20px; }
 
-/* ---- 顶栏 ---- */
+/* Top bar */
 .topbar {
   display: flex; align-items: center; gap: 14px;
   padding: max(12px, env(safe-area-inset-top)) max(var(--pad-x), env(safe-area-inset-right)) 12px max(var(--pad-x), env(safe-area-inset-left));
@@ -89,7 +89,7 @@ body {
 .icon-btn.active { color: var(--accent); border-color: var(--accent); }
 .spacer { flex: 1; }
 
-/* ---- 主区 ---- */
+/* Main area */
 .main {
   flex: 1; overflow-y: auto;
   padding: 18px max(var(--pad-x), env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom)) max(var(--pad-x), env(safe-area-inset-left));
@@ -98,14 +98,12 @@ body {
 .grid {
   display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 14px;
 }
-/* 拖拽排序（用户反馈 2026-12-29）：卡片包一层 grid-item，大卡跨 2 列移到这里。
-   指针事件自实现（补11：WKWebView HTML5 DnD 不可靠），user-select:none 防拖时选中文字 */
+/* Each card sits in a .grid-item, which carries the column span. Reordering uses pointer events (HTML5 drag
+   and drop is unreliable in WKWebView); user-select: none stops text selection during a drag. */
 .grid-item { min-width: 0; display: flex; user-select: none; -webkit-user-select: none; }
 .grid-item > .card { flex: 1; }
-/* 大小档位（补14）：小=1列；大=2列；特大=2列×2行。
-   补15：卡高固定（不随内容变高变矮）——小/大/特大三档定高，sub 单行截断，
-   sparkline flex 填充剩余高度，行高一致不再跳动 */
-/* 补16：小卡与矮宽卡（大）同高 202px */
+/* Sizes: small = 1 column, big = 2 columns, tall = 2 columns × 2 rows. Card height is fixed per size and never
+   follows the content: the sub line truncates and the sparkline fills the remaining height. */
 :root { --card-h-sm: 202px; --card-h-big: 202px; --grid-gap: 14px; }
 .grid { gap: var(--grid-gap); }
 .grid-item.size-small > .card { height: var(--card-h-sm); }
@@ -113,16 +111,17 @@ body {
 .grid-item.size-tall { grid-column: span 2; grid-row: span 2; }
 .grid-item.size-tall > .card { height: calc(var(--card-h-big) * 2 + var(--grid-gap)); }
 .grid-item.size-big { grid-column: span 2; }
-/* 拖拽排序：格子留在原位当“落点”（一块淡淡的底 + 虚线框，淡入），里面的卡片浮起来跟着光标——
-   位置、惯性和倾角由 Monitor 每帧算（内联 transform），这里只管“拿起来”的放大和阴影。
-   其他卡片用弹簧动画让位（Monitor + motion.ts），手感由下面两个变量定：stiffness 越大越快，damping 越小回弹越明显。 */
+/* Reordering: the grid item stays in place as the drop slot while the card inside lifts and follows the
+   pointer. Monitor writes position, inertia and tilt as an inline transform every frame; CSS only handles the
+   lift (scale and shadow). The other cards make way with a spring (Monitor + motion.ts) tuned by the two
+   variables below: higher stiffness is faster, lower damping bounces more. */
 :root { --reorder-stiffness: 300; --reorder-damping: 28; }
 :root[data-theme="metal"] { --reorder-stiffness: 380; --reorder-damping: 36; }
 :root[data-theme="frosted"] { --reorder-stiffness: 300; --reorder-damping: 31; }
 :root[data-theme="glass"] { --reorder-stiffness: 230; --reorder-damping: 22; }
 :root[data-theme="skeuo"] { --reorder-stiffness: 290; --reorder-damping: 24; }
 :root[data-theme="pink"] { --reorder-stiffness: 250; --reorder-damping: 17; }
-/* 落点画在格子自己身上（底色 + 虚线框，淡入）；各风格只换 background / outline-color */
+/* The drop slot is drawn on the grid item itself; themes override only background and outline-color. */
 @keyframes slot-in { from { background-color: transparent; outline-color: transparent; } }
 .grid-item.dragging {
   position: relative; z-index: 60; border-radius: var(--radius);
@@ -134,21 +133,21 @@ body {
   scale: 1.035; box-shadow: 0 24px 48px rgba(0,0,0,0.42), 0 6px 14px rgba(0,0,0,0.22); cursor: grabbing;
   transition: scale 0.22s var(--spring, ease-out), box-shadow 0.22s ease-out; will-change: transform;
 }
-/* 拖着的时候别的卡片不响应悬停，免得让位时一路闪 */
+/* During a drag the other cards ignore hover, so they do not flicker as they make way. */
 .grid:has(.grid-item.dragging) .grid-item:not(.dragging) > .card { pointer-events: none; }
 .grid-item.dropping { position: relative; z-index: 60; }
 @media (max-width: 900px) {
   .grid { grid-template-columns: repeat(2, 1fr); }
   .grid-item.size-big, .grid-item.size-tall { grid-column: span 2; }
 }
-/* 手机竖屏：单列，所有档位等宽（特大档仍是两倍高） */
+/* Phone portrait: one column, every size full width (tall stays double height). */
 @media (max-width: 560px) {
   .grid { grid-template-columns: minmax(0, 1fr); }
   .grid-item.size-small, .grid-item.size-big, .grid-item.size-tall { grid-column: auto; }
   .card .card-unit { white-space: nowrap; }
 }
 
-/* ---- 卡片 ---- */
+/* Cards */
 .card {
   background: var(--card);
   border: 1px solid var(--border);
@@ -159,39 +158,38 @@ body {
     scale var(--t) var(--spring), rotate var(--t) var(--spring), translate var(--t) var(--ease);
   display: flex; flex-direction: column; gap: 6px;
   min-width: 0;
-  position: relative; /* 右下角大小调整手柄定位 */
+  position: relative; /* anchors the resize handle */
 }
-/* 大小调整手柄（补14）：右下角 L 形标记，hover 显现，拖拽换档 */
+/* Resize handle: an L-shaped corner mark, shown on hover. */
 .card-resize {
   position: absolute; right: 4px; bottom: 4px; width: 10px; height: 10px;
   cursor: nwse-resize; opacity: 0; transition: opacity 0.15s;
   border-right: 2px solid var(--text2); border-bottom: 2px solid var(--text2);
   border-radius: 0 0 3px 0;
 }
-/* 补18/18b/19：多图模式——卡内上下排独立 sparkline（标签左、图右）。
-   补19：非 compact 图随档位定高 flex 填充（矮宽不溢出、特大自动变高占满）；
-   compact（逐核心·全部 16 行）行高固定、卡高自适应内容 */
+/* Multi-chart cards: sparklines stacked vertically, label left, chart right. Normal rows flex to fill the
+   card's fixed height; compact rows (per-core) have a fixed height. */
 .card-charts { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 3px; }
 .card-chart { flex: 1 1 0; min-height: 0; display: flex; flex-direction: row; align-items: center; gap: 6px; min-width: 0; }
 .card-chart-label { flex: none; width: 30px; text-align: right; font-size: 10px; font-weight: 600; letter-spacing: 0.2px; }
-/* 补25：双图模式（分核心类型/逐核心·分类型）P/E 标签改角标 absolute——不再占 row 空间；
-   spark stretch 撑满整行高（原来 align-items:center + svg viewBox 比例缩到 66px，行 139px 空一半） */
+/* Non-compact rows: the label becomes an absolute corner badge, so it takes no row width, and the sparkline
+   stretches to the full row height. */
 .card-charts:not(.compact) .card-chart { align-items: stretch; position: relative; }
-/* .card .spark 的 margin-top:auto（单图沉底用）在 row 容器里会吃光 cross 自由空间废掉 stretch，清掉 */
+/* .card .spark sets margin-top: auto (to sink a single chart to the bottom); in a row container that eats
+   the free cross-axis space and defeats stretch. */
 .card-charts:not(.compact) .card-chart .spark { margin-top: 0; }
-/* 角标不拦鼠标：压在图的右上角，拦了的话鼠标移到那一块提示框就没了 */
+/* The badge covers the chart's top-right corner: without pointer-events: none the tooltip would vanish there. */
 .card-charts:not(.compact) .card-chart-label { position: absolute; top: 2px; right: 6px; z-index: 1; pointer-events: none; }
 .card-chart .spark { flex: 1 1 auto; min-width: 0; min-height: 0; height: auto !important; }
-/* 单倍高的卡片里（分核心类型 / 逐核心·分类型）版面不变：还是上下排、每张图各带纵坐标，只是每张图矮一些 */
 .card-charts.compact .card-chart { flex: none; }
-/* 补21：细图行 spark 必须 flex 撑满卡宽（flex:none 会缩回 svg  intrinsic 300px → 右边空一大段） */
+/* The sparkline must flex to the card width: with flex: none it shrinks to the SVG's intrinsic 300px. */
 .card-charts.compact .card-chart .spark { flex: 1 1 auto; min-width: 0; height: 18px !important; }
-/* 补20：逐核心·全部 16 行放不下一档卡高 → 卡内可滚动 list（卡高保持档位定高，不撑网格行） */
+/* Per-core rows can exceed the card height: scroll inside the card so the grid row does not grow. */
 .card-charts.compact { overflow-y: auto; scrollbar-width: thin; }
 .card-charts.compact::-webkit-scrollbar { width: 6px; }
 .card-charts.compact::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
 
-/* 补16：缩放占位指导——虚线框=松手落档尺寸，角标=当前档位名 */
+/* Resize guide: the dashed frame is the size the card snaps to on release; the tip names that size. */
 .resize-guide {
   position: fixed; z-index: 70; pointer-events: none; display: none;
   border: 2px dashed var(--accent); border-radius: var(--radius);
@@ -207,7 +205,6 @@ body {
 .card:hover { border-color: var(--text2); }
 .card .card-head { display: flex; align-items: center; gap: 8px; }
 .card .card-icon { width: 18px; height: 18px; flex: none; }
-/* 标题单行截断（逐盘卡标题 = 卷名 · 型号 · 外置，较长）；hover 有 title 提示 */
 .card .card-title { font-size: 13px; color: var(--text2); font-weight: 500; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card .card-value {
   font-size: 40px; font-weight: 700; line-height: 1.05;
@@ -215,15 +212,14 @@ body {
   display: flex; align-items: baseline; gap: 6px;
 }
 .card.small .card-value { font-size: 30px; }
-/* 单位不折行（“GB 可用 / 1.00 TB”折成两行很难看）；挤的时候让后面的健康度 / 温度省略 */
+/* The unit never wraps; when space is tight the trailing meta (health, temperature) shrinks first. */
 .card .card-unit { font-size: 15px; color: var(--text2); font-weight: 500; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
 .card .card-value-meta { flex: 0 100 auto; }
-/* 多项读数按卡片可用宽度缩放，标签与下方曲线同色标记。 */
+/* Multi-value readings size themselves from the card width (cqi units). */
 .card:has(.readings, .cluster-values), .card[data-card="gpu"] { container-type: inline-size; }
 .readings {
   --separator: 0.72em; display: flex; gap: var(--separator); white-space: nowrap; font-size: clamp(17px, 9.6cqi, 30px);
 }
-/* 宽卡的标签和读数共用基线。 */
 .reading { display: flex; position: relative; align-items: baseline; gap: 5px; }
 .reading-label {
   display: flex; align-items: center; gap: 5px;
@@ -240,7 +236,7 @@ body {
 .inline-stats { margin-left: 1.5cqi; }
 .card-value:has(.airflow-values) { gap: clamp(6px, 3cqi, 18px); }
 .airflow-values { flex: 1; container-type: inline-size; }
-/* 只按风道剩余宽度简写标签，单个测点保留全称。 */
+/* Shorten airflow labels only when there are two or more sensors; a single sensor keeps its full name. */
 @container (max-width: 152px) {
   .airflow-values:has(> :nth-child(2)) .airflow-label > span { display: none; }
 }
@@ -250,7 +246,7 @@ body {
 @container (max-width: 96px) {
   .airflow-values > span { word-spacing: -2px; letter-spacing: -0.55px; }
 }
-/* 窄卡将主读数的标签置顶，风道标签始终与数值同行。 */
+/* Narrow cards stack each reading's label above its number; airflow labels stay inline with their values. */
 @container (max-width: 560px) {
   .readings.compact .reading { flex-direction: column; gap: 4px; }
 }
@@ -261,7 +257,6 @@ body {
 }
 @container (max-width: 295px) {
   .card-value:has(.airflow-values) { margin-inline: -10px; gap: 6px; }
-  /* 读数带单位后再挤进风道值：窄卡把主读数略收一号。 */
   .card-value:has(.airflow-values) .readings { --separator: 0.48em; font-size: clamp(15px, 8.2cqi, 30px); }
   .card-value:has(.airflow-values) .reading-unit { margin-left: 2px; }
 }
@@ -270,7 +265,7 @@ body {
   font-size: clamp(12px, 3.2cqi, 17px); color: var(--text2);
   font-weight: 500; letter-spacing: 0; white-space: nowrap;
 }
-/* 功耗沿用 CPU 集群的次要文字。窄卡把分项标签提到各自数字上方。 */
+/* Power card: reuses the CPU cluster text styles; narrow cards stack each label above its number. */
 .card[data-card="power"] .card-value { gap: 0; font-size: clamp(20px, 10cqi, 36px); }
 .card[data-card="power"] .card-unit { margin-left: 3px; font-size: clamp(11px, 5cqi, 15px); }
 .card .power-values {
@@ -288,7 +283,7 @@ body {
 @container (max-width: 450px) {
   .cluster-word { display: none; }
 }
-/* 小卡将单位和集群名放在相应数字上方，保留读数字号。 */
+/* Small cards stack units and cluster names above their numbers so the reading keeps its font size. */
 @container (max-width: 385px) {
   .card-value:has(.inline-stats) { align-items: end; gap: 3px; }
   .card-value:has(.inline-stats) .cluster-values > span { display: flex; flex-direction: column; }
@@ -313,23 +308,23 @@ body {
 @container (max-width: 200px) {
   .card-value:has(.inline-stats) { margin-inline: -10px; }
 }
-/* 大数字行尾部附加信息（逐盘卡：健康/温度与容量同行） */
+/* Trailing meta on the value row (disk cards: health and temperature). */
 .card .card-value-meta { font-size: 13px; color: var(--text2); font-weight: 500; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card .card-value-meta .warn { color: var(--amber); }
 .card .card-value-meta .crit { color: var(--red); font-weight: 600; }
-/* 补15：副行固定单行（超出截断省略号），卡高不随内容变 */
+/* A fixed single line, so the card height never follows the content. */
 .card .card-sub { font-size: 12px; color: var(--text2); line-height: 17px; height: 17px; flex: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card .card-extra { flex: none; height: 8px; display: flex; }
 .card .card-extra .mem-bar { margin-top: 1px; height: 6px; width: 100%; }
 .card .card-sub .warn { color: var(--amber); }
 .card .card-sub .crit { color: var(--red); font-weight: 600; }
 .card.danger .card-value { color: var(--red); }
-/* 补15：sparkline 填充卡片剩余高度（定高卡内 flex），不再固定 44/64 */
+/* The sparkline fills the remaining card height; !important overrides the inline height Sparkline sets. */
 .card .spark { margin-top: auto; flex: 1 1 auto; min-height: 0; height: auto !important; display: flex; gap: 5px; }
 
 .value-dash { color: var(--text2); font-weight: 500; }
 
-/* ---- sparkline（含简单纵坐标：上 max / 下 min）---- */
+/* Sparkline */
 .spark svg { display: block; width: 100%; height: 100%; }
 .spark-yaxis {
   flex: none; width: 36px; display: flex; flex-direction: column; justify-content: space-between;
@@ -338,7 +333,7 @@ body {
 }
 .spark-plot { position: relative; flex: 1; min-width: 0; }
 .spark-tooltip {
-  /* 画在 <body> 下、钉在视口上（Sparkline.tsx::SparkTip），压在所有卡片和图表上面 */
+  /* Rendered under <body> and fixed to the viewport (SparkTip in Sparkline.tsx), above every card and chart. */
   position: fixed; pointer-events: none; z-index: 80; white-space: nowrap;
   background: var(--card); border: 1px solid var(--border); border-radius: 8px;
   padding: 6px 10px; font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.4);
@@ -346,7 +341,7 @@ body {
 }
 .spark-tooltip .t { color: var(--text2); font-size: 11px; }
 
-/* ---- 展开模态 ---- */
+/* Expanded view */
 .modal-backdrop {
   position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 100;
   display: flex; align-items: center; justify-content: center; padding: 24px;
@@ -370,12 +365,12 @@ body {
 .annot-list .annot .ts { font-variant-numeric: tabular-nums; flex: none; }
 .hint { font-size: 11px; color: var(--text2); opacity: 0.75; margin-top: 8px; }
 
-/* ---- 热力图 / timeline ---- */
+/* Heatmap and timeline */
 .heatmap-wrap canvas, .timeline-wrap canvas { width: 100%; border-radius: 8px; display: block; }
 .section-title { font-size: 13px; color: var(--text2); margin: 16px 0 6px; font-weight: 600; }
 
-/* ---- About ---- */
-/* minmax(0, …)：1fr 的下限是内容最小宽度，窄屏上会把卡片撑出视口 */
+/* Settings page */
+/* minmax(0, …): a bare 1fr has a min-content floor, which pushes cards past the viewport on narrow screens. */
 .about-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 @media (max-width: 900px) { .about-grid { grid-template-columns: minmax(0, 1fr); } }
 .about-card {
@@ -400,13 +395,10 @@ body {
 .copy-row button:hover { color: var(--text); }
 .switch-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 7px 0; font-size: 13px; }
 .switch-hint { margin: 0 0 6px; }
-/* 设置页右列：几个分区竖着排 */
 .about-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-/* 一排可点选的小按钮（卡片 / 指标）和它上面的小标题 */
 .chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip-label { margin: 12px 0 6px; color: var(--text2); font-size: 12px; }
 .chip-label:first-of-type { margin-top: 0; }
-/* 附加指标卡：按类别分组，左边一列类别名 */
 .chip-groups { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 12px; align-items: baseline; }
 .chip-group { display: contents; }
 .chip-group-name { color: var(--text3, var(--text2)); font-size: 11.5px; white-space: nowrap; }
@@ -414,7 +406,7 @@ body {
   .chip-groups { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .chip-group-name { margin-top: 6px; }
 }
-/* 二选一的分段控件（浅色 / 深色） */
+/* Segmented control */
 .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--bg2); }
 .seg button {
   border: 0; background: none; color: var(--text2); font: inherit; font-size: 12px; padding: 4px 14px; cursor: pointer;
@@ -445,7 +437,7 @@ body {
 .diag-row .ddetail { color: var(--text2); flex: 1; word-break: break-word; }
 
 button { font-family: var(--font); }
-/* ---- 测试轮新增：ErrorBoundary / 权限按钮 / 应用内注释输入 ---- */
+/* Error screen, link button, annotation prompt */
 .error-screen {
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   height: 100vh; gap: 14px; color: var(--text); font-family: var(--font);
@@ -480,18 +472,18 @@ button { font-family: var(--font); }
 .prompt-box input:focus { border-color: var(--blue); }
 .prompt-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .icon-btn.primary { background: var(--accent); color: var(--accent-ink); border: none; font-weight: 600; }
-/* 注释输入框的按钮带文字，不能沿用图标按钮的固定宽度 */
+/* These buttons hold text, so they cannot keep the icon button's fixed width. */
 .prompt-actions .icon-btn { width: auto; padding: 0 12px; font-size: 13px; }
 
 
-/* ---- R2：卡片菜单 / 内存分解条 / 常驻逐核热力行 ---- */
+/* Card menu, memory bar, per-core strip */
 .card .card-head { position: relative; }
 .card-menu { margin-left: auto; position: relative; }
 .card-menu-btn { opacity: 0; font-size: 14px; line-height: 1; padding: 2px 6px; }
 .card:hover .card-menu-btn { opacity: 0.6; }
 .card-menu-btn:hover, .card-menu-btn.open { opacity: 1 !important; }
-/* 菜单画在 <body> 下（Card.tsx 的 portal），位置由 JS 给 top / right：压在所有卡片和图表上面，不会被盖住或裁掉。
-   底色接近不透明再加背景模糊，后面的曲线不会透上来和文字搅在一起 */
+/* The menu is portalled under <body> (Card.tsx) and positioned by JS (top / right), so nothing covers or clips
+   it. The near-opaque fill plus backdrop blur stops the chart behind from showing through the text. */
 .card-menu-pop {
   position: fixed; z-index: 70;
   background: var(--menu-bg);
@@ -523,14 +515,14 @@ button { font-family: var(--font); }
 }
 .core-cell { flex: 1; border-radius: 2px; min-width: 0; }
 
-/* ---- R2：chip（自定义序列选择）---- */
+/* Chips */
 .chip {
   background: var(--bg); border: 1px solid var(--border); color: var(--text2);
   border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer;
 }
 .chip.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
 
-/* ---- R2：事件列表 ---- */
+/* Event list */
 .events-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
 .event-row {
   display: flex; gap: 10px; align-items: baseline; padding: 8px 12px;
@@ -542,7 +534,7 @@ button { font-family: var(--font); }
 .event-row .kind.service { background: rgba(16,185,129,0.15); color: var(--green); }
 .event-filter { display: flex; gap: 6px; margin-bottom: 4px; }
 
-/* ---- R2：进程/SSD 表 ---- */
+/* Process and SSD tables */
 .proc-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
 .proc-table th { text-align: left; color: var(--text2); font-weight: 500; padding: 4px 8px; border-bottom: 1px solid var(--border); }
 .proc-table td { padding: 4px 8px; border-bottom: 1px solid rgba(255,255,255,0.04); font-variant-numeric: tabular-nums; }
@@ -562,10 +554,10 @@ button { font-family: var(--font); }
   margin-top: 8px; border-radius: 8px; line-height: 1.55; user-select: text; -webkit-user-select: text;
 }
 
-/* ---- 移动端（经局域网用手机 / 平板访问）---- */
+/* Mobile (phones and tablets over the LAN) */
 @media (max-width: 640px) {
   :root { --pad-x: 12px; --grid-gap: 10px; }
-  /* 顶栏两行：品牌 + 设置在上，时间预设独占一行横向滑动 */
+  /* Two-row top bar: brand and settings on top; the time presets get their own horizontally scrolling row. */
   .topbar { gap: 10px; padding-bottom: 10px; }
   .topbar .time-presets, .topbar .custom-range { order: 3; flex: 0 0 100%; }
   .time-presets { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
@@ -586,7 +578,7 @@ button { font-family: var(--font); }
   .proc-table th, .proc-table td { white-space: nowrap; }
 }
 
-/* 展开视图在手机上（含横屏）占满整屏，关闭按钮钉在顶部 */
+/* On phones (landscape included) the expanded view fills the screen and the close row sticks to the top. */
 @media (max-width: 640px), (max-height: 480px) {
   .modal-backdrop { padding: 0; align-items: stretch; }
   .modal {
@@ -601,7 +593,7 @@ button { font-family: var(--font); }
   }
 }
 
-/* 触屏没有悬停：靠 hover 才出现的入口常显，只对鼠标有意义的提示和手柄收起 */
+/* No hover on touch screens: show hover-only controls permanently; hide mouse-only hints and the resize handle. */
 @media (hover: none) {
   .card-menu-btn { opacity: 0.6; }
   .card:hover { border-color: var(--border); }
@@ -616,14 +608,12 @@ button { font-family: var(--font); }
   .copy-row button { padding: 8px 14px; }
   .card-menu-pop button { padding: 10px 12px; font-size: 14px; }
   .switch-row { padding: 10px 0; }
-  /* iOS 在输入框字号 <16px 时聚焦会整页放大 */
+  /* iOS zooms the page when a focused input's font size is below 16px. */
   input, .copy-row input, .custom-range input, .prompt-box input { font-size: 16px; }
 }
 
 
-/* ---- 动效 ----
-   每个操作都有反馈：按下缩一下、切换淡入、弹层从来处放大、开关的圆钮带一点回弹。
-   时长和曲线是变量，各界面风格可以换成自己的性格（粉色更弹，现代 Web 更快）。 */
+/* Motion. Durations and easing curves are variables so each theme can retune them. */
 :root {
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --spring: cubic-bezier(0.3, 1.35, 0.5, 1);
@@ -642,21 +632,18 @@ button { font-family: var(--font); }
 @keyframes pop-in { from { opacity: 0; transform: scale(0.92) translateY(-4px); } }
 @keyframes slide-in { from { opacity: 0; transform: translateX(-8px); } }
 
-/* 按钮、分段、标签：颜色渐变，按下缩一下 */
 .time-presets button, .icon-btn, .chip, .copy-row button, .link-btn, .card-menu-pop button, .error-screen button, input {
   transition: background-color var(--t) var(--ease), color var(--t) var(--ease), border-color var(--t) var(--ease),
     box-shadow var(--t) var(--ease), transform var(--t-fast) var(--ease), opacity var(--t) var(--ease), filter var(--t) var(--ease);
 }
 .time-presets button:active, .icon-btn:active, .chip:active, .copy-row button:active, .error-screen button:active { transform: scale(0.95); }
-/* 设置图标：悬停转一格，进入设置页后停在转过去的位置 */
 .settings-icon { display: block; transition: transform 0.5s var(--spring); }
 .icon-btn:hover .settings-icon { transform: rotate(45deg); }
 .icon-btn.active .settings-icon { transform: rotate(90deg); }
 
-/* 页面切换（监控 ↔ 设置，换界面风格也会重新进场）和卡片进场 */
 .main > div { animation: view-in var(--t-slow) var(--ease); }
 .grid-item > .card, .about-card { animation: card-in 0.36s var(--ease) backwards; }
-/* 进场只播一次：之后卡片换位（DOM 节点被挪动）不能再重播进场动画，否则让位的卡片会闪一下 */
+/* The entrance plays once: a reorder moves card DOM nodes, which would otherwise replay it and make cards flash. */
 .grid.entered > .grid-item > .card, .grid.entered > .grid-item > .card::before, .grid.entered > .grid-item > .card::after { animation: none !important; }
 .grid-item:nth-child(2) > .card, .about-card:nth-child(2) { animation-delay: 30ms; }
 .grid-item:nth-child(3) > .card, .about-card:nth-child(3) { animation-delay: 60ms; }
@@ -668,7 +655,7 @@ button { font-family: var(--font); }
 .grid-item:nth-child(n + 9) > .card { animation-delay: 240ms; }
 .custom-range { animation: slide-in var(--t) var(--ease); }
 
-/* 弹层：菜单从按钮处弹出，提示淡入，展开视图从被点的卡片放大出来（transform-origin 由 ExpandedView 设） */
+/* Overlays. The expanded view grows out of the clicked card: ExpandedView sets its transform-origin. */
 .card-menu-pop { animation: pop-in var(--t-fast) var(--ease); transform-origin: top right; }
 .card-menu-pop.up { transform-origin: bottom right; }
 .spark-tooltip { animation: fade-in 0.1s ease-out; }
@@ -682,12 +669,12 @@ button { font-family: var(--font); }
   .modal-backdrop.closing .modal { animation-name: sheet-out; }
 }
 
-/* 系统设了“减弱动态效果”就全部收掉 */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0s !important; transition-duration: 0.01ms !important; }
 }
 
-/* ---- 登录页：别的设备打开网页时的第一屏。用的都是各风格已有的零件（设置卡片、输入框、按钮），所以每套风格下都是自己的样子 ---- */
+/* Sign-in page: the first screen on other devices. Built from parts every theme already styles (settings card,
+   inputs, buttons). */
 .login {
   flex: 1 1 auto; min-height: 100%; display: flex; align-items: center; justify-content: center;
   padding: max(24px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
@@ -720,7 +707,7 @@ button { font-family: var(--font); }
 .login-submit.chip:disabled { opacity: 0.45; cursor: default; }
 .login-host { font-size: 11px; color: var(--text2); opacity: 0.7; text-align: center; margin-top: 4px; font-variant-numeric: tabular-nums; }
 
-/* ---- 设置页：访问 token 列表 ---- */
+/* Settings: access tokens */
 .tokens { margin-top: 12px; }
 .token-row { padding: 9px 0 8px; border-top: 1px solid var(--border); }
 .token-row.fresh { animation: token-fresh 1.6s var(--ease); }
@@ -738,13 +725,13 @@ button { font-family: var(--font); }
 .token-new input { flex: 1 1 auto; min-width: 0; }
 .token-empty { margin: 0 0 8px; }
 @media (max-width: 560px) {
-  /* iOS 在输入框字号 <16px 时聚焦会整页放大 */
+  /* iOS zooms the page when a focused input's font size is below 16px. */
   .login-field input, .token-new input, .token-row input { font-size: 16px; }
   .token-head { flex-direction: column; align-items: flex-start; gap: 2px; }
   .token-meta { white-space: normal; }
 }
 
-/* ---- 菜单栏面板（点菜单栏图标弹出的小窗）：所有卡片排成一列，底部是“打开 / 退出” ---- */
+/* Menu bar panel: the popover under the menu bar icon; all cards in one column. */
 html.panel, html.panel body { background: transparent; }
 .app.panel { border-radius: 12px; overflow: hidden; border: 1px solid var(--border); background-color: var(--bg); }
 .panel-head, .panel-foot {
@@ -760,11 +747,11 @@ html.panel, html.panel body { background: transparent; }
 .app.panel .main { padding: 10px 10px 12px !important; }
 .app.panel .grid { grid-template-columns: minmax(0, 1fr); gap: 10px; margin-bottom: 0; }
 .app.panel .grid-item { grid-column: auto !important; grid-row: auto !important; }
-/* 列表里的卡片矮一点：一屏能看到三张多 */
+/* Shorter cards, so more than three fit on screen. */
 .app.panel { --card-h-sm: 176px; }
 .app.panel .card { cursor: default; }
-/* 面板里纵向空间金贵：一行放得下的读数（CPU 的 S / P / W / °C，温度、风扇的各项）排成一行，
-   不用窄卡那种“标签在上、数字在下”的两行排法 */
+/* Vertical space is scarce here: readings that fit on one line stay on one line, undoing the narrow-card
+   layout that stacks labels above numbers. */
 .app.panel .card-value:has(.inline-stats) { align-items: baseline; gap: 6px; }
 .app.panel .card-value:has(.inline-stats) .cluster-values > span { display: inline; }
 .app.panel .inline-stats { display: inline; }
@@ -776,7 +763,7 @@ html.panel, html.panel body { background: transparent; }
 .app.panel .power-values > span { display: inline; }
 .app.panel .card .power-values { align-items: baseline; font-size: 12px; gap: 8px; }
 .app.panel .card[data-card="power"] .card-value { align-items: baseline; }
-/* 面板里所有硬盘合成一张卡：高度随盘数走 */
+/* All disks share one card here; its height follows the number of disks. */
 .app.panel .grid-item.auto-height > .card { height: auto; }
 .disk-rows { display: flex; flex-direction: column; gap: 10px; margin-top: 2px; }
 .disk-row { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -791,9 +778,9 @@ html.panel, html.panel body { background: transparent; }
 .disk-row .mem-bar { margin-top: 0; }
 .app.panel .card-menu, .app.panel .card-resize, .app.panel .hint { display: none !important; }
 
-/* ---- 悬浮窗（?gauge=1）：一直在最前面的小窗，几张图上下排（Intel Power Gadget 那种样子）。
-   沿用面板的单列、只读、一行读数；不同的是窗口有自己的标题栏（不画圆角外框），
-   每张卡片压成“一行标题 + 读数、下面一张图”，一屏能放四五张。 ---- */
+/* Floating window (?gauge=1): an always-on-top window of stacked charts. It reuses the panel's single-column,
+   read-only, one-line-reading layout, but the window has its own title bar (so no rounded frame) and each card
+   is squeezed to one line of title and reading above one chart. */
 html.gauge, html.gauge body { overflow: hidden; }
 .app.panel.gauge { border: 0 !important; border-radius: 0 !important; }
 .gauge-head { padding: 5px 8px 5px 12px; }
@@ -808,13 +795,13 @@ html.gauge, html.gauge body { overflow: hidden; }
 }
 .app.gauge .card:not([data-card="proc"]):not(.disks-card) > .card-head { grid-area: 1 / 1; gap: 6px; }
 .app.gauge .card:not([data-card="proc"]):not(.disks-card) > .card-value {
-  /* 靠右；放不下时从右边截（大数字在最左边，先保住它），不是从左边截 */
+  /* Right-aligned; on overflow, clip from the right: the main number is leftmost and must survive. */
   grid-area: 1 / 2; justify-self: end; max-width: 100%; justify-content: flex-start; align-items: baseline; gap: 6px; min-width: 0;
   font-size: 15px; letter-spacing: 0; line-height: 1.25; white-space: nowrap; overflow: hidden;
 }
 .app.gauge .card-value > * { flex: none; }
 .app.gauge .card:not([data-card="proc"]):not(.disks-card) > .card-head { min-width: 0; }
-/* 风道温度是附带信息，这么窄的一行里不放 */
+/* Airflow temperatures are secondary and do not fit this one-line header. */
 .app.gauge .airflow-values { display: none; }
 .app.gauge .spark-yaxis { white-space: nowrap; width: 44px; }
 .app.gauge .card:not([data-card="proc"]):not(.disks-card) > .card-sub,
@@ -830,7 +817,7 @@ html.gauge, html.gauge body { overflow: hidden; }
 .app.gauge .cluster-values, .app.gauge .card .power-values { font-size: 11px; gap: 7px; }
 .app.gauge .card[data-card="proc"] { height: 176px; }
 
-/* ---- 设置 → 卡片：三个界面各一张可拖动排序的列表 ---- */
+/* Settings → Cards: one drag-to-reorder list per surface */
 .card-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px 20px; margin-bottom: 16px; }
 .card-list { min-width: 0; }
 .card-list-title { font-size: 13px; font-weight: 600; }

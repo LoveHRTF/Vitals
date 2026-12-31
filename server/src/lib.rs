@@ -1,8 +1,6 @@
-//! vitalsd — Vitals 采集核心 + axum 服务。
-//!   - 默认 `vitalsd` / `vitalsd --serve`：内嵌服务（Tauri App 进程内也用这条）
-//!   - `vitalsd --install-service` / `--uninstall-service`：LaunchAgent 管理
+//! vitalsd: the Vitals collectors and HTTP server. The Tauri app runs it in-process through [`run_serve`].
 
-/// 构建标识（编译时 VITALS_BUILD_ID 注入；About 页显示，用于确认跑的是哪个 bundle）
+/// Shown on the About page, to tell which bundle is running.
 pub const BUILD_ID: &str = match option_env!("VITALS_BUILD_ID") {
     Some(v) => v,
     None => "dev",
@@ -21,14 +19,13 @@ pub mod types;
 
 pub use config::Config;
 
-/// 内嵌服务模式选项（Tauri shell 直接调 run_serve）
 #[derive(Clone, Debug)]
 pub struct ServeOpts {
     pub port: u16,
     pub lan: bool,
     pub bind: Option<String>,
     pub token: Option<String>,
-    /// 本机的请求也要 token（见 AppState::require_token）
+    /// Loopback requests need a token too (see `AppState::require_token`).
     pub require_token: bool,
 }
 
@@ -38,7 +35,7 @@ impl Default for ServeOpts {
     }
 }
 
-/// 启动内嵌服务（采集 + API + SPA + WS），阻塞直到出错或 ctrl-c。
+/// Blocks until the server fails or Ctrl-C.
 pub fn run_serve(opts: ServeOpts) -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

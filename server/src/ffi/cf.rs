@@ -1,4 +1,4 @@
-//! CoreFoundation 裸指针 FFI（规避 core-foundation crate 版本兼容问题，全部手写 extern）
+//! Raw-pointer CoreFoundation FFI. The externs are written by hand to avoid version conflicts with the core-foundation crate.
 
 use libc::{c_char, c_int, c_void, size_t};
 
@@ -12,7 +12,7 @@ pub type CFAllocatorRef = *mut c_void;
 pub type CFTypeID = u64;
 
 pub const KCF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
-pub const KCF_NUMBER_DOUBLE_TYPE: c_int = 13; // kCFNumberDoubleType
+pub const KCF_NUMBER_DOUBLE_TYPE: c_int = 13;
 pub const KCF_NUMBER_SINT64_TYPE: c_int = 4;
 
 extern "C" {
@@ -21,7 +21,7 @@ extern "C" {
     pub fn CFDataGetBytePtr(data: CFTypeRef) -> *const u8;
 }
 
-/// CFData → 字节拷贝（不是 CFData 则 None）
+/// Copies the bytes of a CFData. None when the value is not a CFData.
 pub fn cf_data_bytes(v: CFTypeRef) -> Option<Vec<u8>> {
     if v.is_null() || unsafe { CFGetTypeID(v) != CFDataGetTypeID() } {
         return None;
@@ -68,13 +68,13 @@ extern "C" {
     pub fn CFRelease(obj: CFTypeRef);
 }
 
-/// 创建 CFString（调用方负责 CFRelease）
+/// The caller must CFRelease the result.
 pub fn cfstr(s: &str) -> CFStringRef {
     let c = std::ffi::CString::new(s).expect("CFString: interior NUL");
     unsafe { CFStringCreateWithCString(std::ptr::null_mut(), c.as_ptr(), KCF_STRING_ENCODING_UTF8) }
 }
 
-/// CFString → Rust String（泄漏的临时 CFString 由调用方管理）
+/// CFString → String. The caller keeps ownership of `s`.
 pub fn cf_to_string(s: CFStringRef) -> String {
     if s.is_null() {
         return String::new();
@@ -96,7 +96,6 @@ pub fn cf_to_string(s: CFStringRef) -> String {
     }
 }
 
-/// 读 CFNumber 为 f64
 pub fn cf_number_f64(n: CFTypeRef) -> Option<f64> {
     if n.is_null() {
         return None;
@@ -110,12 +109,10 @@ pub fn cf_number_f64(n: CFTypeRef) -> Option<f64> {
     }
 }
 
-/// 读 CFNumber 为 u64
 pub fn cf_number_u64(n: CFTypeRef) -> Option<u64> {
     cf_number_f64(n).map(|v| v as u64)
 }
 
-/// 字典取字符串值
 pub fn cf_dict_string(dict: CFDictionaryRef, key: &str) -> Option<String> {
     if dict.is_null() {
         return None;
@@ -129,7 +126,6 @@ pub fn cf_dict_string(dict: CFDictionaryRef, key: &str) -> Option<String> {
     Some(cf_to_string(v))
 }
 
-/// 字典取数字值
 pub fn cf_dict_number(dict: CFDictionaryRef, key: &str) -> Option<f64> {
     if dict.is_null() {
         return None;

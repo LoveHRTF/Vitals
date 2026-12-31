@@ -1,14 +1,15 @@
-// 界面风格：配置里的 theme 决定整套样式。六套都要能切、能记住、图表跟着换色、
-// 卡片在常见宽度下不溢出；不认识的风格名不能写进配置，改名前的旧名字仍然认；
-// 展开视图在任何风格下都只有关闭按钮；每套风格有自己的设置图标和字体；粉色里没有纯白；
-// 没有原生菜单的网页（局域网里的手机 / 浏览器）不用刷新也跟着桌面换风格。
+// Themes: `theme` in the config selects the whole look. All six must switch, persist and recolour the charts, and the
+// cards must not overflow at common widths. An unknown theme name is not written to the config, and the names from
+// before the rename still work. The expanded view has only a close button in every theme. Each theme has its own
+// settings icon and font. Pink has no pure white. A web page without the native menu (a phone or a browser on the
+// LAN) follows the theme of the desktop without a reload.
 import assert from 'node:assert/strict'
 import { menuOnTop, settle, withUi } from './ui_fixture.mjs'
 
-// 每套风格各自的"指纹"：换了风格这些计算样式必须真的变
+// A "fingerprint" for each theme: these computed styles must really change with the theme
 const THEMES = {
   classic: { radius: '16px', valueFont: /apple-system|system-ui/i, green: '#10b981' },
-  // 字体跟各自的年代走：Lion = Lucida Grande，Yosemite = Helvetica Neue，液态玻璃 = 系统的 SF Pro
+  // Each font follows its era: Lion = Lucida Grande, Yosemite = Helvetica Neue, Liquid Glass = the system's SF Pro
   metal: { radius: '5px', valueFont: /^"?Lucida Grande/i, bodyFont: /^"?Lucida Grande/i, green: '#62c44e' },
   frosted: { radius: '8px', valueFont: /^"?Helvetica Neue/i, bodyFont: /^"?Helvetica Neue/i, green: '#4cd964' },
   glass: { radius: '24px', valueFont: /^-apple-system/i, bodyFont: /^-apple-system/i, green: '#30d158' },
@@ -33,8 +34,8 @@ async function fingerprint(page) {
       green: root.getPropertyValue('--green').trim(),
       line: document.querySelector('.card[data-card="cpu"] .spark-line')?.getAttribute('stroke'),
       scheme: root.colorScheme,
-      // 实际画出来的底色和字色（0 = 黑，1 = 白）：深色 / 浅色模式是不是真的换了。
-      // 底色从 <html> 一层层往上叠（半透明的卡片要算上它后面的东西）
+      // Luminance of the painted background and text (0 = black, 1 = white): shows that dark / light mode really changed.
+      // The background is composited layer by layer from <html> up (a translucent card includes what is behind it)
       luma: (() => {
         const parse = c => { const [r, g, b, a = 1] = c.match(/[\d.]+/g).map(Number); return [r, g, b, a] }
         const luma = ([r, g, b]) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
@@ -58,7 +59,7 @@ async function fingerprint(page) {
   })
 }
 
-// 卡片里任何一行都不能超出卡片，页面不能出现横向滚动
+// No row in a card may stick out of the card, and the page must not scroll sideways
 async function overflow(page) {
   return page.evaluate(() => {
     const out = []
@@ -90,7 +91,7 @@ await withUi(async page => {
       await page.setViewportSize({ width: 1180, height: 760 })
       await page.goto('/')
       await page.locator('[data-card="cpu"] .spark-line').first().waitFor()
-      // 刚起的测试服务头一两秒只有一个采样点，曲线会短暂画不出来：等它回来再取
+      // A test server that has just started has one sample for a second or two, and the line is briefly not drawn: wait for it
       let got = await fingerprint(page)
       for (let i = 0; i < 20 && !got.line; i++) { await page.waitForTimeout(200); got = await fingerprint(page) }
       assert.equal(got.theme, theme, `${theme}: <html data-theme>`)
@@ -99,8 +100,8 @@ await withUi(async page => {
       if (want.bodyFont) assert.match(got.bodyFont, want.bodyFont, `${theme}: body font`)
       icons[theme] = got.icon
       if (scheme === 'dark') assert.equal(got.green, want.green, `${theme}: series colour`)
-      // 颜色主题（樱花粉）只有一种配色，系统是深色时也保持浅色；
-      // 其余风格都有明暗两套，跟着系统走：深色下底是深的、字是浅的，浅色下反过来
+      // The colour theme (Sakura Pink) has one palette and stays light under a dark system.
+      // The other themes have a dark and a light palette and follow the system: dark background with light text, or the reverse
       if (want.scheme) assert.equal(got.scheme, want.scheme, `${theme}: colour scheme under ${scheme}`)
       const dark = (want.scheme ?? scheme) === 'dark'
       for (const surface of ['page', 'card']) {
@@ -109,8 +110,8 @@ await withUi(async page => {
       assert.ok(dark ? got.luma.text > 0.75 : got.luma.text < 0.3, `${theme} ${scheme}: number colour luminance ${got.luma.text.toFixed(2)}`)
       assert.equal(got.line, 'var(--green)', 'card sparkline follows the theme colour')
 
-      // 卡片右上角的“⋯”菜单：每种风格、明暗两套下都完整地压在最上面（图表、别的卡片都盖不住它），
-      // 看得清，长相跟着风格走（六种风格各不相同），按 Esc 收起
+      // The "⋯" card menu: in every theme and both schemes it is fully on top (no chart or other card covers it), is
+      // readable, takes its look from the theme (all six differ), and closes on Esc
       {
         const cpu = page.locator('[data-card="cpu"]')
         await cpu.hover()
@@ -141,13 +142,13 @@ await withUi(async page => {
     }
   }
 
-  // 六种风格的菜单长得各不相同（同一明暗下两两比较）
+  // The menus of the six themes all differ (compared within one scheme)
   for (const scheme of ['dark', 'light']) {
     const looks = Object.entries(menus).filter(([k]) => k.endsWith(scheme)).map(([, v]) => v)
     assert.equal(new Set(looks).size, looks.length, `card menus differ between themes (${scheme})`)
   }
 
-  // 展开图（uPlot / canvas）的颜色取自当前风格，而不是写死
+  // The expanded chart (uPlot / canvas) takes its colours from the current theme; they are not hard-coded
   await page.setViewportSize({ width: 1180, height: 760 })
   await page.emulateMedia({ colorScheme: 'dark' })
   for (const theme of ['classic', 'glass']) {
@@ -163,11 +164,11 @@ await withUi(async page => {
     await page.locator('.modal').waitFor({ state: 'detached' })
   }
 
-  // 每套风格有自己的设置图标（都是齿轮 / 小花，不再是太阳那样的一圈短线）
+  // Each theme has its own settings icon (a gear or flower outline, not a ring of short strokes)
   assert.equal(new Set(Object.values(icons)).size, Object.keys(THEMES).length, 'each theme draws its own settings icon')
   for (const [theme, d] of Object.entries(icons)) assert.ok(d.length > 200, `${theme}: settings icon is a real gear outline`)
 
-  // 展开视图不能最小化、不能放大：任何风格的标题栏上都只有关闭按钮
+  // The expanded view cannot be minimised or zoomed: the title bar has only a close button in every theme
   for (const theme of Object.keys(THEMES)) {
     await setTheme(page, theme)
     await page.goto('/')
@@ -176,7 +177,7 @@ await withUi(async page => {
     assert.equal(await page.locator('.modal .close-row button').count(), 1, `${theme}: only the close button`)
     assert.equal(await page.locator('.win-min, .win-zoom, .win-btn').count(), 0, `${theme}: no minimise / zoom buttons`)
     if (theme === 'pink') {
-      // 粉色里没有纯白：这些元素的底色都带一点粉
+      // Pink has no pure white: the background of each of these elements has a pink tint
       await page.locator('.modal').evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)))
       const whites = await page.evaluate(() => {
         const white = c => /^rgba?\(255, 255, 255(, 1)?\)$/.test(c)
@@ -203,14 +204,14 @@ await withUi(async page => {
       .filter(sel => { const el = document.querySelector(sel); return !el || white(getComputedStyle(el).backgroundColor) })
   }), [], 'pink settings page has no pure white')
 
-  // 没有原生菜单的网页：桌面那边换了风格（这里用 API 代替菜单），页面不刷新、不收任何事件，
-  // 靠每秒快照里的配置版本号自己跟上
+  // A web page without the native menu: the desktop changes the theme (the API stands in for the menu here). The page
+  // does not reload and gets no event; it follows through the config revision in the once-a-second snapshot
   await page.goto('/')
   await page.locator('[data-card="cpu"] .spark-line').first().waitFor()
   await setTheme(page, 'frosted')
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'frosted', null, { timeout: 5000 })
-  // 旧的回包晚到（这里伪造一份版本号更小、风格是粉色的配置）：不能把界面带回旧风格，
-  // 而且下一秒的快照会再触发一次取配置，最终落在桌面刚选的风格上
+  // A stale response arrives late (faked here: a config with a lower revision and the pink theme). It must not take the
+  // UI back to the old theme, and the next snapshot starts another config fetch that ends on the theme the desktop chose
   await page.evaluate(() => {
     window.__seen = []
     new MutationObserver(() => window.__seen.push(document.documentElement.dataset.theme))
@@ -229,26 +230,24 @@ await withUi(async page => {
   assert.deepEqual(await page.evaluate(() => window.__seen), ['metal'], 'a stale config response never shows through')
   assert.ok((await config(page)).rev > current.rev, 'saving bumps the config revision')
 
-  // 原生菜单切换后只发一个事件，页面不刷新就换风格
+  // After a change in the native menu only an event is sent; the page changes theme without a reload
   await setTheme(page, 'skeuo')
   await page.evaluate(() => window.dispatchEvent(new Event('vitals-config')))
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'skeuo')
   await page.locator('[data-card="cpu"] .spark-line').first().waitFor()
   assert.equal((await fingerprint(page)).radius, '9px', 'live switch restyles the cards')
 
-  // 上次的风格记在浏览器里，首帧前就套上（不先闪一下默认风格）
+  // The last theme is remembered in the browser and applied before the first frame (no flash of the default theme)
   await page.reload()
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'skeuo')
 
-  // 不认识的名字不改配置
   await setTheme(page, 'windows-xp')
   assert.equal((await config(page)).theme, 'skeuo', 'unknown theme names are ignored')
 
-  // 删掉的“现代 Web”风格：存着它的配置回到默认风格
   await setTheme(page, 'web')
   assert.equal((await config(page)).theme, 'classic', 'the removed "web" theme falls back to classic')
 
-  // 改名前按系统版本起的名字仍然认，存下来的是新名字
+  // The names from before the rename (after OS versions) still work, and the new name is what is saved
   await setTheme(page, 'aqua')
   assert.equal((await config(page)).theme, 'metal', 'the old name "aqua" maps to metal')
   await setTheme(page, 'macos27')
@@ -257,7 +256,7 @@ await withUi(async page => {
   await setTheme(page, 'ios5')
   assert.equal((await config(page)).theme, 'skeuo', '"ios5" maps to skeuo')
 
-  // 明暗模式：默认跟随系统；设成浅色 / 深色后不管系统是什么都用设定的那一套
+  // Colour scheme: follows the system by default; set to light or dark, that one is used whatever the system says
   const setScheme = color_scheme => page.request.post('/api/v1/config', { data: { color_scheme } })
   assert.equal((await config(page)).color_scheme, 'auto', 'a fresh config follows the system appearance')
   for (const theme of ['classic', 'metal', 'frosted', 'glass', 'skeuo']) {
@@ -276,7 +275,6 @@ await withUi(async page => {
       assert.ok(want === 'dark' ? got.luma.text > 0.75 : got.luma.text < 0.3, `${label}: number colour luminance ${got.luma.text.toFixed(2)}`)
     }
   }
-  // 颜色主题只有一套配色，设成深色也不变
   await setTheme(page, 'pink')
   await setScheme('dark')
   await page.goto('/')
@@ -285,7 +283,7 @@ await withUi(async page => {
   await setScheme('sepia')
   assert.equal((await config(page)).color_scheme, 'dark', 'unknown colour scheme values are ignored')
 
-  // 设置页里的开关：关掉“跟随系统”后出现浅色 / 深色选择，选了马上生效，不用刷新
+  // The switch in Settings: with "follow system" off, a light / dark choice appears and applies at once, without a reload
   await setTheme(page, 'glass')
   await setScheme('auto')
   await page.emulateMedia({ colorScheme: 'dark' })

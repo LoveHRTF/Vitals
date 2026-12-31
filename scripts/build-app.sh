@@ -1,23 +1,23 @@
 #!/bin/sh
-# 一条命令打出能拷到别的 Mac 上用的 Vitals.app，并压成 zip。
+# Builds a Vitals.app that runs on other Macs, and zips it.
 #
 #   scripts/build-app.sh
 #
-# 产物：
-#   target/release/bundle/macos/Vitals.app      整包签名、校验通过的 App
-#   dist/Vitals-<版本>-macos-arm64.zip          发给别人的就是这个文件
+# Output:
+#   target/release/bundle/macos/Vitals.app      the signed and verified app
+#   dist/Vitals-<version>-macos-arm64.zip       the file to distribute
 #
-# 为什么需要这个脚本：只跑 cargo build 得到的可执行文件带的是链接器自动加的临时签名，
-# 没有把 Info.plist 和 Resources 封进去；这样的 .app 在本机能跑，拷到别的 Mac 上（带隔离
-# 标记）会被 Gatekeeper 判为"已损坏，无法打开"。这里把助手和整个 bundle 都签好再打包。
+# A plain cargo build carries only the linker's ad-hoc signature, which does not seal Info.plist
+# and Resources. On another Mac, Gatekeeper reports such an app as "damaged". This script signs
+# the helper and the whole bundle before it packs them.
 #
-# 环境变量（都可不设）：
-#   VITALS_BUILD_ID        显示在 About 里的构建号；默认 日期-提交短哈希
-#   VITALS_SIGN_IDENTITY   签名身份。默认 "-"（ad-hoc，不需要开发者账号）。
-#                          有 Developer ID 证书时填证书名，例如
+# Environment variables (all optional):
+#   VITALS_BUILD_ID        build id shown in About; the default is <date>-<short commit hash>
+#   VITALS_SIGN_IDENTITY   signing identity; the default is "-" (ad-hoc, no developer account).
+#                          With a Developer ID certificate, give its name, for example
 #                          "Developer ID Application: Your Name (TEAMID)"
 #   APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID
-#                          与 Developer ID 一起设置时，tauri 会顺带做公证（notarization）
+#                          when set together with a Developer ID, tauri also notarizes the app
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -39,8 +39,8 @@ if [ -z "${VITALS_BUILD_ID:-}" ]; then
 fi
 export VITALS_BUILD_ID
 
-# 二进制里会嵌进依赖库源文件的绝对路径（panic 信息用），其中带着本机用户名。
-# 发给别人的包里不留这个。
+# The binary embeds the absolute source paths of its dependencies (for panic messages), and those
+# contain the local user name. Remap them so the distributed package does not carry it.
 export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=~"
 
 echo "==> 前端"
@@ -50,7 +50,7 @@ npm run build --prefix web
 echo "==> vitalsd + vitals-helper"
 cargo build --locked -p vitalsd --release
 
-# 助手是作为资源拷进 bundle 的，tauri 不会给它签名，所以在打包之前先签。
+# The helper is copied into the bundle as a resource and tauri does not sign it, so sign it first.
 echo "==> 签名 vitals-helper，身份 ${IDENTITY}"
 if [ "$IDENTITY" = "-" ]; then
   codesign --force --sign - --identifier dev.vitals.helper "$HELPER"
@@ -73,7 +73,7 @@ VERSION=$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.pli
 ZIP="$ROOT/dist/Vitals-$VERSION-macos-arm64.zip"
 mkdir -p "$ROOT/dist"
 rm -f "$ZIP"
-# ditto 保留签名需要的扩展属性；用 Finder 的"压缩"也可以，不要用 zip -r。
+# ditto keeps the extended attributes that the signature needs. Finder's "Compress" also works; `zip -r` does not.
 ditto -c -k --keepParent "$APP" "$ZIP"
 
 echo

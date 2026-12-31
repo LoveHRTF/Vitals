@@ -1,4 +1,4 @@
-//! 设备静态信息：sysctl + IORegistry + statfs + CGDisplay（About 页「本机配置」面板）。
+//! Static device information: sysctl, IORegistry, statfs and CGDisplay.
 
 use crate::ffi::cf::*;
 use crate::ffi::iokit::*;
@@ -15,10 +15,10 @@ extern "C" {
 }
 use libc::c_void;
 
-/// 启动路径上的那一半：只读 sysctl / IORegistry / statfs，毫秒级。
-/// 要起子进程的那几项（序列号、FileVault、系统版本号、电脑名）在 `device_details()` 里，
-/// 由采集器放到后台线程去取——它们以前在这里同步执行、不带超时，而服务要等这个函数返回才开始监听端口：
-/// 新机器上 system_profiler / tmutil 第一次跑得慢（或卡住）时，App 就是“打开后很久没反应，窗口是黑的”。
+/// The half that runs on the startup path: sysctl, IORegistry and statfs only (milliseconds).
+/// Everything that needs a subprocess (serial number, FileVault, OS build, computer name) is in
+/// `device_details()` and runs on a background thread: the server does not listen until this function
+/// returns, and system_profiler / tmutil can be slow or hang the first time they run on a new machine.
 pub fn device_info() -> DeviceInfo {
     let model = sysctl_str("hw.model").unwrap_or_else(|| "Unknown".into());
     let chip = sysctl_str("machdep.cpu.brand_string").unwrap_or_else(|| "Unknown chip".into());
@@ -36,7 +36,7 @@ pub fn device_info() -> DeviceInfo {
         chip,
         cores: Cores { p, e },
         core_types,
-        ram_gb: ram as f64 / 1073741824.0, // GiB，对齐 macOS 64 GB 约定
+        ram_gb: ram as f64 / 1073741824.0, // GiB, to match the "64 GB" that macOS shows
         os: format!("macOS {}", os_ver),
         uptime_s,
         serial: String::new(),
@@ -54,7 +54,7 @@ pub fn device_info() -> DeviceInfo {
     }
 }
 
-/// 要起子进程才拿得到的那一半。每条命令最多等 `SLOW_CMD`，超时就当没有。
+/// The half that needs subprocesses. Each command gets at most `SLOW_CMD`; a timeout counts as no value.
 #[derive(Clone, Debug, Default)]
 pub struct DeviceDetails {
     pub serial: Option<String>,
@@ -99,7 +99,7 @@ pub fn device_details() -> DeviceDetails {
 }
 
 impl DeviceDetails {
-    /// 取到的才覆盖：超时 / 失败的项保留启动时的值
+    /// Overwrites only what was read: items that timed out or failed keep their startup values.
     pub fn merge_into(self, device: &mut DeviceInfo) {
         if let Some(v) = self.serial { device.serial = v; }
         if let Some(v) = self.computer_name { device.computer_name = v; }
@@ -118,7 +118,7 @@ impl DeviceDetails {
     }
 }
 
-/// `system_profiler <类型> -json` 里那个类型的条目数组
+/// The entry array for `kind` in the output of `system_profiler <kind> -json`.
 fn profiler(kind: &str) -> Option<Vec<serde_json::Value>> {
     let out = run_capture(&["/usr/sbin/system_profiler", kind, "-json"])?;
     let mut root: serde_json::Value = serde_json::from_str(&out).ok()?;
@@ -161,7 +161,7 @@ struct Graphics {
     displays: Vec<crate::types::DisplayInfo>,
 }
 
-/// GPU 核心数、Metal 版本，以及每块显示器的名字、物理分辨率、刷新率
+/// GPU core count, Metal version, and the name, pixel resolution and refresh rate of every display.
 fn parse_displays(items: &Vec<serde_json::Value>) -> Graphics {
     let mut out = Graphics::default();
     for gpu in items {
@@ -198,13 +198,13 @@ fn parse_displays(items: &Vec<serde_json::Value>) -> Graphics {
     out
 }
 
-/// 内存类型和厂商（Apple 芯片上只有一条：{"dimm_type": "LPDDR5", "dimm_manufacturer": "Samsung"}）
+/// Memory type and vendor. Apple silicon has one entry: {"dimm_type": "LPDDR5", "dimm_manufacturer": "Samsung"}.
 fn parse_memory(items: &Vec<serde_json::Value>) -> (String, String) {
     let Some(m) = items.first() else { return Default::default() };
     (text(m, "dimm_type"), text(m, "dimm_manufacturer"))
 }
 
-/// 系统完整性保护（csrutil status："System Integrity Protection status: enabled."）
+/// System Integrity Protection, from `csrutil status` ("System Integrity Protection status: enabled.").
 fn sip_status() -> String {
     match run_capture(&["/usr/bin/csrutil", "status"]) {
         Some(s) if s.contains("status: enabled") => "On".into(),
@@ -213,7 +213,7 @@ fn sip_status() -> String {
     }
 }
 
-/// Bonjour 主机名（scutil --get LocalHostName）加上 .local
+/// Bonjour host name (`scutil --get LocalHostName`) plus ".local".
 fn local_hostname() -> String {
     run_capture(&["/usr/sbin/scutil", "--get", "LocalHostName"])
         .map(|s| s.trim().to_string())
@@ -222,8 +222,8 @@ fn local_hostname() -> String {
         .unwrap_or_default()
 }
 
-/// 产品名：设备树 `/product` 的 `product-name`（M1 起都有）。机型标识从 M2 开始不再带产品线
-/// （"Mac14,2"），要区分 Air / Pro / mini 只能看这个。
+/// Product name: `product-name` under `/product` in the device tree (present since M1). From M2 on, the model
+/// identifier no longer names the product line ("Mac14,2"), so only this tells Air / Pro / mini apart.
 pub fn product_name() -> String {
     let entry = io_entry_from_path("IODeviceTree:/product");
     if entry == 0 {
@@ -234,7 +234,6 @@ pub fn product_name() -> String {
     name
 }
 
-/// 主显刷新率（R2.3）：CGDisplayCopyDisplayMode → GetRefreshRate
 fn display_refresh() -> Option<f64> {
     unsafe {
         let mode = CGDisplayCopyDisplayMode(CGMainDisplayID());
@@ -247,7 +246,7 @@ fn display_refresh() -> Option<f64> {
     }
 }
 
-/// FileVault（fdesetup status："FileVault is On."）
+/// FileVault, from `fdesetup status` ("FileVault is On.").
 fn filevault_status() -> String {
     match run_capture(&[ "/usr/bin/fdesetup", "status" ]) {
         Some(s) if s.contains("On") => "On".into(),
@@ -276,9 +275,8 @@ fn boottime() -> Option<u64> {
     }
 }
 
-/// 序列号：system_profiler SPHardwareDataType（Apple Silicon macOS 27 上 IOPlatform
-/// 注册表的 IOPlatformSerialNumber 为空，system_profiler 才是可靠源）。回退 IORegistry。
-/// 序列号的兜底来源：IORegistry（system_profiler 没给时用）
+/// Fallback source for the serial number. On Apple Silicon with macOS 27 the IOPlatformSerialNumber
+/// registry property is empty, so system_profiler SPHardwareDataType is the primary source.
 fn platform_serial() -> Option<String> {
     unsafe {
         let svc = IOServiceGetMatchingService(K_IO_MAIN_PORT_DEFAULT, io_service_matching("IOPlatform"));
@@ -298,7 +296,6 @@ fn platform_serial() -> Option<String> {
     }
 }
 
-/// 电脑名称：scutil --get ComputerName（回退 kern.hostname）
 fn computer_name() -> Option<String> {
     if let Some(s) = run_capture(&[ "/usr/sbin/scutil", "--get", "ComputerName" ]) {
         let t = s.trim().to_string();
@@ -307,7 +304,7 @@ fn computer_name() -> Option<String> {
     sysctl_str("kern.hostname")
 }
 
-/// macOS build（sw_vers -buildVersion，如 26C91）
+/// macOS build, e.g. "26C91".
 fn os_build() -> Option<String> {
     run_capture(&[ "/usr/bin/sw_vers", "-buildVersion" ]).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
@@ -321,7 +318,7 @@ fn run_capture(args: &[&str]) -> Option<String> {
     }
 }
 
-/// 根卷容量/可用（statfs），字节
+/// Root volume (total, available) in bytes, from statfs.
 fn statfs_root() -> Option<(u64, u64)> {
     unsafe {
         let mut buf: libc::statfs = std::mem::zeroed();
@@ -334,8 +331,9 @@ fn statfs_root() -> Option<(u64, u64)> {
     }
 }
 
-/// 可用空间取访达口径：statfs 的 f_bavail 不含可清除空间（本地快照、缓存……），
-/// 访达 / 「关于本机」显示的是含可清除空间的数。只信「比 statfs 大、又不超过总容量」的值。
+/// Free space as Finder shows it. statfs f_bavail excludes purgeable space (local snapshots, caches…);
+/// Finder and "About This Mac" include it. The value is trusted only when it is above the statfs figure
+/// and not above the total.
 fn pick_free(total: u64, statfs_free: u64, important: Option<u64>) -> u64 {
     match important {
         Some(v) if v > statfs_free && v <= total => v,
@@ -343,15 +341,14 @@ fn pick_free(total: u64, statfs_free: u64, important: Option<u64>) -> u64 {
     }
 }
 
-/// 根卷 (总容量 GB, 可用 GB)。会做一次可能较慢的系统查询，别在 1Hz tick 里调——
-/// 启动时调一次，之后由磁盘元数据扫描线程每 60s 调一次（`DiskCollector::root_storage`）。
+/// Root volume (total GB, available GB). Makes a system query that can be slow: do not call it from the 1 Hz tick.
+/// Called once at startup, then every 60 s by the disk metadata scan thread (`DiskCollector::root_storage`).
 pub(super) fn root_storage() -> Option<(f64, f64)> {
     let (total, free) = statfs_root()?;
     let important = super::disk::important_available("/", std::time::Duration::from_secs(5));
     Some((total as f64 / 1e9, pick_free(total, free, important) as f64 / 1e9))
 }
 
-/// 开机至今的秒数（kern.boottime）
 pub(super) fn uptime_s() -> Option<u64> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
     boottime().map(|bt| now.saturating_sub(bt))
@@ -376,7 +373,7 @@ mod tests {
             firmware: "20457.41.3".into(),
             activation_lock: "On".into(),
         });
-        // 老系统没有这些键：都留空，不编
+        // Older systems lack these keys: every field stays empty, nothing is invented.
         assert_eq!(parse_hardware(&items(r#"[{"machine_model":"Macmini9,1"}]"#)), Hardware::default());
         assert_eq!(parse_hardware(&items("[]")), Hardware::default());
     }
@@ -395,9 +392,9 @@ mod tests {
         assert_eq!(g.displays.len(), 3);
         assert_eq!(g.displays[0], crate::types::DisplayInfo { name: "Color LCD".into(), pixels: "2560 × 1664".into(), hz: Some(60.0), main: true, builtin: true });
         assert_eq!(g.displays[1], crate::types::DisplayInfo { name: "DELL U2723QE".into(), pixels: "3840 × 2160".into(), hz: Some(59.94), main: false, builtin: false });
-        // 没给分辨率的显示器：名字照列，分辨率留空
+        // A display that reports no resolution is still listed, with an empty resolution.
         assert_eq!((g.displays[2].pixels.as_str(), g.displays[2].hz), ("", None));
-        // 没接显示器的 Mac mini / Studio
+        // A Mac mini / Studio with no display attached.
         let none = parse_displays(&items(r#"[{"_name":"Apple M4","sppci_cores":"10"}]"#));
         assert_eq!((none.cores, none.metal.as_str(), none.displays.len()), (Some(10), "", 0));
     }
@@ -410,10 +407,10 @@ mod tests {
 
     #[test]
     fn root_free_space_prefers_finder_figure_when_plausible() {
-        // 256 GB 机型的容器 245.1 GB；statfs 说剩 18.2 GB，访达口径（含可清除）41.9 GB
+        // 256 GB model with a 245.1 GB container: statfs says 18.2 GB free, Finder (purgeable included) 41.9 GB.
         let total = 245_107_195_904;
         assert_eq!(pick_free(total, 18_200_000_000, Some(41_900_000_000)), 41_900_000_000);
-        // 查不到 / 返回 0 / 比 statfs 还小 / 比整个容器还大：都用 statfs 的数
+        // Missing, 0, below statfs, or above the whole container: use the statfs figure.
         assert_eq!(pick_free(total, 18_200_000_000, None), 18_200_000_000);
         assert_eq!(pick_free(total, 18_200_000_000, Some(0)), 18_200_000_000);
         assert_eq!(pick_free(total, 18_200_000_000, Some(17_000_000_000)), 18_200_000_000);

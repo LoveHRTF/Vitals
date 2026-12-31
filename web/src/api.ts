@@ -1,12 +1,10 @@
-// vitalsd API 客户端。
 import type {
   Annotation, ConfigResponse, Frame, HistoryResponse, Snapshot,
 } from './types'
 
-// ---- 访问 token ----
-// 这台 Mac 上打开（loopback）不需要 token。别的设备第一次打开会看到登录页，在那里输入 token；
-// 也可以直接打开带 ?token= 的链接。token 记在浏览器里（勾了“保持登录”存 localStorage，否则只存这个标签页），
-// 地址栏里的 ?token= 读完就去掉，不留在历史记录和截图里。
+// Access token. Loopback on this Mac needs none. Other devices enter it on the login page or
+// open a link with ?token=. It is kept in localStorage ("stay signed in") or sessionStorage.
+// ?token= is removed from the address bar once read, so it stays out of history and screenshots.
 const TOKEN_KEY = 'vitals.token'
 let currentToken: string | null = null
 
@@ -14,14 +12,14 @@ function readStored(): string | null {
   try { return sessionStorage.getItem(TOKEN_KEY) ?? localStorage.getItem(TOKEN_KEY) } catch { return null }
 }
 
-/** 记下 token（null = 退出登录）。remember=false 时关掉标签页就忘 */
+/** null signs out. With remember=false the token lasts only as long as the tab. */
 export function setToken(value: string | null, remember = true) {
   currentToken = value
   try {
     sessionStorage.removeItem(TOKEN_KEY)
     localStorage.removeItem(TOKEN_KEY)
     if (value) (remember ? localStorage : sessionStorage).setItem(TOKEN_KEY, value)
-  } catch { /* 隐私模式下存不了：这次会话里还在内存里 */ }
+  } catch { /* storage can fail in private mode: the token then lives in memory for this session */ }
 }
 
 ;(() => {
@@ -49,7 +47,7 @@ function authUrl(path: string): string {
 
 const authHeaders = (): Record<string, string> => (token() ? { Authorization: `Bearer ${token()}` } : {})
 
-// 任何请求被拒（401）= token 被删掉或轮换了：交给界面回到登录页
+// A 401 on any request means the token was deleted or rotated: the UI goes back to the login page
 let onUnauthorized: (() => void) | null = null
 export function setUnauthorizedHandler(fn: (() => void) | null) { onUnauthorized = fn }
 
@@ -64,19 +62,19 @@ const jget = <T,>(path: string) => request<T>(path, {})
 const jpost = <T,>(path: string, body: unknown) =>
   request<T>(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 
-/** GET /api/v1/auth 的回答：登录了没有，以及登录页该长什么样 */
+/** Answer of GET /api/v1/auth: whether we are signed in, and how the login page should look. */
 export interface AuthInfo {
   ok: boolean
-  /** 请求来自这台 Mac 本机 */
+  /** The request came from this Mac */
   local: boolean
-  /** 局域网访问开着 */
+  /** LAN access is on */
   lan: boolean
   theme: string
   color_scheme: string
   language: 'en' | 'zh'
 }
 
-/** 设置页里的一个访问 token（只有本机能取到） */
+/** An access token as listed in Settings. Only this Mac can read them. */
 export interface AccessToken {
   id: string
   name: string
@@ -86,7 +84,7 @@ export interface AccessToken {
 }
 
 export const api = {
-  /** 问服务端：带着这个 token（缺省用记住的那个）算不算已登录。不抛 401，回答里有 ok */
+  /** Asks whether this token (default: the stored one) is signed in. A refusal does not throw: the answer carries `ok`. */
   auth: async (candidate?: string): Promise<AuthInfo> => {
     const t = candidate ?? token()
     const r = await fetch('/api/v1/auth', { headers: t ? { Authorization: `Bearer ${t}` } : {}, cache: 'no-store' })
@@ -102,7 +100,7 @@ export const api = {
   config: () => jget<ConfigResponse>('/api/v1/config'),
   setConfig: (patch: Record<string, unknown>) => jpost<ConfigResponse>('/api/v1/config', patch),
   powerSudo: (enable: boolean) => jpost<{ ok: boolean; detail: string }>('/api/v1/power/sudo', { enable }),
-  // 补22：root 特权助手（LaunchDaemon + unix socket）
+  // Root helper (LaunchDaemon + Unix socket)
   helperInstall: () => jpost<{ ok: boolean; detail: string }>('/api/v1/helper/install', {}),
   helperStatus: () => jget<{ installed: boolean; socket: boolean }>('/api/v1/helper/status'),
   clientLog: (obj: unknown) => {
@@ -121,7 +119,7 @@ export const api = {
   addAnnotation: (ts: number, text: string, tags: string[], region_from?: number | null, region_to?: number | null) =>
     jpost<Annotation>('/api/v1/annotations', { ts, text, tags, region_from: region_from ?? null, region_to: region_to ?? null }),
   smart: (bsd: string) => jget<Record<string, unknown> | null>(`/api/v1/smart/${encodeURIComponent(bsd)}`),
-  /// 导出下载 URL（R2.3 功能 #4）：<a href> 直接下载 CSV/JSON
+  // URL for an <a href> download
   exportUrl: (series: string[], from: number, to: number, format: 'csv' | 'json', filename?: string) =>
     authUrl(`/api/v1/export?series=${encodeURIComponent(series.join(','))}&from=${from}&to=${to}&format=${format}${filename ? `&filename=${encodeURIComponent(filename)}` : ''}`),
 }

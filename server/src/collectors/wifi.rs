@@ -1,6 +1,6 @@
-//! Wi-Fi 链路信息（FEATURE-ROADMAP R2.3 #15）：CoreWLAN CWWiFiClient，objc 裸 msg_send。
-//! macOS 14+ SSID 需定位权限；无权限时 ssid=None（RSSI/速率/信道仍可读，实测 en0 可用）。
-//! 5s 慢 tick（链路信息变化慢）。
+//! Wi-Fi link information: CoreWLAN CWWiFiClient through raw objc msg_send.
+//! From macOS 14 the SSID needs the Location permission; without it the SSID is empty, while RSSI, rate and
+//! channel stay readable. Refreshed every 5 s (link information changes slowly).
 
 use std::time::{Duration, Instant};
 
@@ -24,7 +24,7 @@ pub struct WifiCollector {
 
 impl WifiCollector {
     pub fn new() -> Self {
-        // CoreWLAN 类存在性探测（framework 静态链接进二进制，恒可用；保留标志位以防降级）
+        // CoreWLAN is linked into the binary, so the class always exists; the flag stays as a guard.
         let ok = unsafe { !objc_getClass(b"CWWiFiClient\0".as_ptr() as *const c_char).is_null() };
         Self { cached: None, last: None, corewlan: ok }
     }
@@ -45,7 +45,7 @@ impl WifiCollector {
         if !self.corewlan {
             return None;
         }
-        // 对象返回值统一转 *mut c_void（objc_msgSend 声明返回 isize）
+        // objc_msgSend is declared to return isize; object results are cast to *mut c_void.
         unsafe fn send(receiver: *mut c_void, name: &[u8]) -> *mut c_void {
             let sel = sel_registerName(name.as_ptr() as *const c_char);
             objc_msgSend(receiver, sel) as *mut c_void
@@ -73,7 +73,7 @@ impl WifiCollector {
             if first.is_null() {
                 return None;
             }
-            // ssid -> NSString*（可能 nil：无定位权限 → 空串）
+            // ssid -> NSString*; nil without the Location permission → empty string.
             let ssid_ptr = send(first, b"ssid\0");
             if trace { eprintln!("[wifi] ssid={:p}", ssid_ptr); }
             let ssid = if ssid_ptr.is_null() {
@@ -86,20 +86,21 @@ impl WifiCollector {
                     std::ffi::CStr::from_ptr(cstr).to_string_lossy().into_owned()
                 }
             };
-            // rssiValue -> NSInteger（整数返回，isize 直读）
+            // rssiValue -> NSInteger
             if trace { eprintln!("[wifi] rssi…"); }
             let rssi = objc_msgSend(first, sel_registerName(b"rssiValue\0".as_ptr() as *const c_char));
             if rssi == 0 {
-                return None; // 无接口/未连接
+                return None; // no interface, or not connected
             }
-            // transmitRate -> double：arm64 浮点返回在 d0，isize 读法会拿垃圾 → 同符号 transmute 成 f64 返回
+            // transmitRate -> double. On arm64 a float result is in d0, so reading it as isize gives garbage:
+            // call the same symbol through a pointer typed to return f64.
             if trace { eprintln!("[wifi] txrate…"); }
             let txrate: f64 = {
                 let addr = objc_msgSend as *const ();
                 let f: extern "C" fn(*mut c_void, *mut c_void, ...) -> f64 = std::mem::transmute(addr);
                 f(first, sel_registerName(b"transmitRate\0".as_ptr() as *const c_char))
             };
-            // wlanChannel -> CWChannel*，channelNumber -> NSInteger
+            // wlanChannel -> CWChannel*, channelNumber -> NSInteger
             if trace { eprintln!("[wifi] chan…"); }
             let chan = send(first, b"wlanChannel\0");
             let channel = if chan.is_null() {

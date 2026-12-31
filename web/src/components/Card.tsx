@@ -1,6 +1,4 @@
 import { tr } from '../i18n'
-// stat tile + sparkline（DESIGN §6 卡片规格：大数字 40-48px/700，单位灰字，副行 min/max/avg 或说明）
-// R2.1 功能 #2：卡片菜单 ⋯（隐藏）；排序改为整卡拖拽（用户反馈 2026-12-29，上移/下移按钮移除）。
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Sparkline, type SparkPoint, type SparkSeries } from './Sparkline'
@@ -9,48 +7,48 @@ export interface CardProps {
   id: string
   title: string
   icon: ReactNode
-  value: ReactNode        // null → 显示 "—"
+  value: ReactNode        // null shows "—"
   unit?: string
-  /// 大数字行尾部的附加信息（用户反馈 2026-12-29：逐盘卡的健康/温度与容量同行）
+  /** Shown at the end of the value row */
   valueMeta?: ReactNode
   sub?: ReactNode
-  /// sub 与 sparkline 之间的固定高度附加行（内存分解条用；补15 固定卡高）
+  /** Fixed-height row between sub and the sparkline (the memory breakdown bar) */
   extra?: ReactNode
   points?: SparkPoint[]
-  color: string               // green | amber | blue 语义色
-  /// 状态着色（红）：设备自身报告的异常——内存压力 critical、SMART 自检失败等。不是告警，没有阈值、不发通知
+  color: string
+  /** Red state color for a fault the device itself reports (critical memory pressure, a failed SMART self-test). Not an alert: no threshold, no notification. */
   danger?: boolean
   big?: boolean
   formatValue?: (v: number) => string
   xDomain?: [number, number]
   onClick?: () => void
-  /// 卡片菜单回调（R2.1 功能 #2；排序走拖拽，菜单只剩隐藏 + 附加项）
   onMenu?: MenuCb
-  /// 右下角大小调整拖拽起点（用户反馈 2026-12-29：档位 小/大/特大）
+  /** Mouse-down on the resize grip in the bottom-right corner */
   onResizeStart?: (e: React.MouseEvent) => void
-  /// 补17：多序列 sparkline（CPU 分类型/逐核心模式）+ 固定纵轴
+  /** Several lines in one sparkline (CPU by type or by core) */
   multi?: SparkSeries[]
   yDomain?: [number, number]
-  /// 用户反馈 2026-12-29：纵轴下限（风扇 rpm/硬盘速率 idle 全 0 时自动轴退化出负数）
+  /** Lower bound of the y axis. Without it an all-zero series (idle fans, idle disks) gets an axis with negative values. */
   yFloor?: number
-  /// 补18：多图模式——卡内上下排多张独立 sparkline（各带标签），>1 项时替代单图
+  /** With more than one entry, the card stacks one labelled sparkline per entry in place of the single chart */
   charts?: { label: string; color: string; series: SparkSeries[] }[]
-  /// 补18b：逐核心·全部——16 行细图（无纵坐标列），卡高自适应内容
+  /** Thin chart rows without a y-axis column (one per core); the card height follows the content */
   chartsCompact?: boolean
 }
 
-// 卡片右上角的菜单：只放这张卡自己的显示选项（CPU 的显示模式）。显示 / 不显示哪些卡片在设置页的“卡片”里管
+// The card's own display options (the CPU display mode). Which cards are shown is set in Settings → Cards.
 type MenuCb = { items: { label: string; active?: boolean; onClick: () => void }[] }
 
-// ⋯ 按钮和它弹出的菜单。菜单画在 <body> 下面（portal + position: fixed），不在卡片里面：
-// 卡片里后面的图表、别的卡片、卡片自己的裁切（overflow）都盖不住它，也不会被挤出卡片边界。
+// The menu is portaled to <body> with position: fixed, so that the charts below it, other
+// cards and the card's own overflow clipping cannot cover or cut it.
 function CardMenu({ id, menu }: { id: string; menu: MenuCb }) {
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState<{ top: number; right: number; up: boolean } | null>(null)
   const btn = useRef<HTMLButtonElement>(null)
   const pop = useRef<HTMLDivElement>(null)
 
-  // 贴着按钮的右下角展开；下面放不下就往上翻。按钮被滚出视野就收起
+  // Opens below the button, right-aligned, and flips up when there is no room below.
+  // Closes when the button scrolls out of view.
   const place = () => {
     const b = btn.current?.getBoundingClientRect()
     if (!b) return
@@ -65,7 +63,6 @@ function CardMenu({ id, menu }: { id: string; menu: MenuCb }) {
     if (open) place()
     else setPos(null)
   }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
-  // 点别处、按 Esc 收起；页面滚动、窗口改大小时菜单跟着按钮走
   useEffect(() => {
     if (!open) return
     const close = () => setOpen(false)
@@ -88,7 +85,8 @@ function CardMenu({ id, menu }: { id: string; menu: MenuCb }) {
     }
   }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // React 的事件会顺着组件树冒泡（即使 DOM 上菜单在 <body> 下）：拦住，别触发卡片的展开和拖拽
+  // React events bubble through the component tree even though the menu's DOM is under <body>:
+  // stop them, or they expand or drag the card
   const stop = (e: React.SyntheticEvent) => e.stopPropagation()
   return (
     <span className="card-menu" onClick={stop} onMouseDown={stop}>
@@ -154,7 +152,6 @@ export function Card({ id, title, icon, value, unit, valueMeta, sub, extra, poin
   )
 }
 
-/// 磁盘占用条：已用 / 总容量
 export function UsageBar({ used, total }: { used: number; total: number }) {
   const pct = total > 0 ? Math.min(100, Math.max(0, (used / total) * 100)) : 0
   const color = pct >= 95 ? 'var(--red)' : pct >= 85 ? 'var(--amber)' : 'var(--blue)'
@@ -166,7 +163,6 @@ export function UsageBar({ used, total }: { used: number; total: number }) {
   )
 }
 
-/// 内存分解堆叠条（R2.1 #13 / R2.2）：app / wired / compressed / cache（+ swap 独立行）
 export function MemBreakdownBar({ app, wired, compressed, cache, total }: {
   app: number; wired: number; compressed: number; cache: number; total: number
 }) {

@@ -1,11 +1,11 @@
-// 局域网开关（About 页）与手机 / 平板布局。
-// 测试实例只绑回环地址：开关的请求在浏览器侧拦截，不让它真的去绑 0.0.0.0。
+// The local network switch (About page) and the phone / tablet layouts.
+// The test instance binds only the loopback address: the switch's request is intercepted in the browser, so it never binds 0.0.0.0.
 import assert from 'node:assert/strict'
 import { settle, withUi } from './ui_fixture.mjs'
 
 await withUi(async page => {
   console.log('LAN toggle in About')
-  // null = 透传真实配置；否则覆盖返回值，模拟服务端处于该状态
+  // null = pass the real config through; otherwise override the response as if the server were in that state
   let lan = null
   const posted = []
   await page.route('**/api/v1/config', async route => {
@@ -26,16 +26,16 @@ await withUi(async page => {
   const toggle = row.locator('.toggle')
   const pressed = value => page.waitForFunction(
     v => document.querySelector('[data-section="service"] .switch-row .toggle')?.getAttribute('aria-pressed') === v, value)
-  // 地址类的只读框（访问地址、mDNS 名字）；token 列表里的框另算
+  // Read-only address fields (access URL, mDNS name); the fields in the token list are not counted
   const fields = () => page.locator('.copy-row input').evaluateAll(els => els.filter(el => !el.closest('.tokens')).map(el => el.value))
   await pressed('false')
   assert.equal(await page.locator('.switch-hint').count(), 0)
   assert.match((await fields())[0], /^http:\/\/127\.0\.0\.1:\d+$/)
   assert.equal((await fields()).length, 1, 'mDNS name is only shown while LAN access is on')
-  // token 不再是一个孤零零的只读框：是一张列表，默认有一个，值不直接露出来
+  // Tokens are a list with one entry by default, and the value is masked
   assert.equal(await page.locator('[data-section="tokens"] .token-row').count(), 1)
   assert.doesNotMatch(await page.locator('[data-section="tokens"] .token-row input').first().inputValue(), /^[A-Za-z0-9_-]{20,}$/)
-  // 开关排在第一位：页面上没有“开机自启”，托盘菜单里的两项也不回来
+  // The switch comes first; the page has no "launch at login"
   assert.equal(await page.locator('[data-section="service"] .switch-row').first().textContent(), 'Local network access')
   assert.doesNotMatch(await page.locator('.about-grid').textContent(), /autostart|Launch at login/i)
 
@@ -45,7 +45,7 @@ await withUi(async page => {
   assert.match(await page.locator('.switch-hint').textContent(), /not encrypted/)
   assert.match((await fields())[0], /^http:\/\/192\.0\.2\.10:\d+$/)
   assert.equal((await fields())[1], 'vitals.local')
-  // 本机页面关闭时不弹确认框
+  // Switching off from a page on this Mac asks for no confirmation
   let dialogs = 0
   page.on('dialog', d => { dialogs++; d.dismiss() })
   await toggle.click()
@@ -53,7 +53,7 @@ await withUi(async page => {
   assert.deepEqual(posted[1], { lan_enabled: false })
   assert.equal(dialogs, 0)
 
-  // --lan 启动参数：生效但没持久化，开关关不掉它
+  // --lan flag: in effect but not persisted, so the switch cannot turn it off
   lan = { lan_enabled: true, lan_persisted: false }
   await page.reload()
   await page.getByTitle('About', { exact: true }).click()
@@ -75,8 +75,8 @@ await withUi(async page => {
     await p.locator('[data-card="cpu"] .spark-plot path').first().waitFor()
     return { p, ctx, errors }
   }
-  // 页面不横向滚动，主区里也没有伸出视口的元素（允许自带横向滚动的表格 / 预设条，
-  // 以及单行截断的副行——它里面的文字本来就被省略号裁掉）
+  // The page does not scroll sideways and nothing in the main area sticks out of the viewport. Exceptions: tables and
+  // the preset bar, which scroll sideways themselves, and single-line sub-rows, whose text an ellipsis cuts anyway.
   const fits = (p, what) => p.evaluate(() => {
     const out = [...document.querySelectorAll('.topbar, .topbar > *, .main *, .modal > *')]
       .filter(el => !el.closest('.time-presets, .proc-table-wrap, .smart-attributes, pre, svg') && !el.parentElement.closest('.card-sub, .card-title'))
@@ -92,18 +92,18 @@ await withUi(async page => {
     const widths = await p.locator('.grid-item').evaluateAll(els => els.map(el => Math.round(el.getBoundingClientRect().width)))
     assert.equal(new Set(widths).size, 1, 'every card tier has the same width in one column')
     await fits(p, `monitor @${width}`)
-    // 主行读数不折行、不溢出
+    // Main-row readings do not wrap or overflow
     for (const id of ['cpu', 'power', 'temp']) {
       assert.ok(await p.locator(`[data-card="${id}"] .card-value`).evaluate(el => el.scrollWidth <= el.clientWidth), id + ' main row fits')
     }
     assert.ok(await p.locator('[data-card^="disk-"] .card-unit').first().evaluate(el => el.getClientRects().length === 1), 'disk capacity stays on one line')
-    // 触屏没有悬停：菜单入口常显，缩放手柄与鼠标提示收起
+    // Touch has no hover: the menu button is always visible; the resize handle and the pointer hint are hidden
     assert.ok(await p.locator('[data-card="cpu"] .card-menu-btn').evaluate(el => parseFloat(getComputedStyle(el).opacity) > 0.5))
     assert.equal(await p.locator('[data-card="cpu"] .card-resize').evaluate(el => getComputedStyle(el).display), 'none')
     await p.locator('[data-card="cpu"] .card-menu-btn').tap()
     await p.locator('.card-menu-pop').waitFor()
     await p.locator('[data-card="cpu"] .card-menu-btn').tap()
-    // 时间预设单行横向滑动，设置按钮留在首行
+    // The time presets scroll sideways on one line; the settings button stays on the first row
     const bar = await p.evaluate(() => {
       const rect = s => document.querySelector(s).getBoundingClientRect()
       const presets = document.querySelector('.time-presets')
@@ -116,11 +116,11 @@ await withUi(async page => {
     await p.locator('.time-presets .active', { hasText: '1h' }).waitFor()
     await p.locator('.time-presets').getByText('5m', { exact: true }).tap()
 
-    // 展开视图占满屏幕；滚到底关闭按钮仍在视口内
+    // The expanded view fills the screen; scrolled to the end, the close button is still in the viewport
     await p.locator('[data-card="cpu"] .card-title').tap()
     const modal = p.locator('.modal')
     await modal.locator('.u-over').first().waitFor()
-    await settle(p) // 全屏面板是从下面滑上来的
+    await settle(p) // the full-screen sheet slides up from below
     assert.deepEqual(await modal.evaluate(el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height] }), [0, 0, width, width === 390 ? 844 : 568])
     await fits(p, `modal @${width}`)
     assert.equal(await modal.locator('.pointer-hint').evaluateAll(els => els.filter(el => getComputedStyle(el).display !== 'none').length), 0)

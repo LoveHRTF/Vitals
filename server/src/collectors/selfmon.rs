@@ -1,5 +1,4 @@
-//! 自监控：proc_pid_rusage（RUSAGE_INFO_V6）→ vitalsd 自身 CPU% / RSS。
-//! DESIGN §9："M1 起就带占用自监控卡"——落位 About 诊断卡（IMPLEMENTATION_PUZZLE P9）。
+//! Self-monitoring: proc_pid_rusage (RUSAGE_INFO_V6) gives the CPU % and RSS of vitalsd itself.
 
 use crate::ffi::mach::*;
 use crate::types::SelfMetrics;

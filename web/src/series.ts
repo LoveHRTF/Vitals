@@ -1,5 +1,5 @@
-// 附加指标卡能选的全部指标：名字、单位、分组、怎么显示。设置页的选择器和主界面的卡片共用这一张表。
-// id 就是服务端的序列名（/api/v1/history?series=…）。
+// Every metric an extra-metric card can show. The picker in Settings and the dashboard cards
+// share this table. An id is the server's series name (/api/v1/history?series=…).
 import type { Snapshot } from './types'
 
 export type SeriesGroup = 'cpu' | 'gpu' | 'mem' | 'disk' | 'net' | 'power' | 'temp' | 'fan' | 'batt' | 'sys'
@@ -10,15 +10,15 @@ export interface SeriesInfo {
   zh: string
   group: SeriesGroup
   unit?: string
-  /** 显示前乘的系数（利用率在服务端是 0–1） */
+  /** Multiplier applied before display (utilization is 0–1 on the server) */
   scale?: number
-  /** 小数位数；缺省按数值大小定 */
+  /** Decimal places; by default chosen from the magnitude */
   digits?: number
-  /** 纵轴固定范围（百分比类） */
+  /** Fixed y-axis range, for percentages */
   domain?: [number, number]
-  /** 状态类指标：数值 → 文字 */
+  /** State metrics: the value indexes [English, Chinese] names */
   states?: [string, string][]
-  /** 服务端序列按核心层级命名（p = 第 0 级，e = 第 1 级，l2 = 第 2 级），名字按本机的核心类型现取 */
+  /** Server series are named by core level (p = 0, e = 1, l2 = 2); the display name comes from this Mac's core types */
   level?: number
 }
 
@@ -95,7 +95,7 @@ export const SERIES: SeriesInfo[] = [
 
 const BY_ID = new Map(SERIES.map((s) => [s.id, s]))
 
-/** "fan.2.rpm" → 2；"fan.rpm"（老名字，第一把风扇）→ 0 */
+/** "fan.2.rpm" → 2; "fan.rpm" (legacy name of the first fan) → 0 */
 export function fanIndexOf(id: string): number | null {
   if (id === 'fan.rpm') return 0
   const m = /^fan\.(\d)\.rpm$/.exec(id)
@@ -112,7 +112,7 @@ export function seriesInfo(id: string): SeriesInfo | null {
 
 type Device = Snapshot['device'] | undefined
 
-/** 显示用的名字。按核心层级命名的指标换成本机的叫法（Super / Performance / Efficiency） */
+/** Display name. A per-level metric takes this Mac's name for the level (Super / Performance / Efficiency). */
 export function seriesLabel(info: SeriesInfo, device: Device, zh: boolean): string {
   if (info.level == null) return zh ? info.zh : info.en
   const types = device?.core_types ?? []
@@ -121,7 +121,7 @@ export function seriesLabel(info: SeriesInfo, device: Device, zh: boolean): stri
   return name + (zh ? info.zh : info.en)
 }
 
-/** 本机有没有这项指标对应的硬件（没有的不列出来，选过的也不出卡） */
+/** Whether this Mac has the hardware for the metric. Without it the metric is not listed and gets no card. */
 export function seriesAvailable(id: string, snapshot: Snapshot | null | undefined): boolean {
   if (!snapshot) return true
   const fan = fanIndexOf(id)
@@ -135,17 +135,17 @@ export function seriesAvailable(id: string, snapshot: Snapshot | null | undefine
   return true
 }
 
-/** 设置页列出来的全部选项：固定的那些，加上每把风扇一项 */
+/** The options listed in Settings: the fixed ones plus one per fan. */
 export function seriesOptions(snapshot: Snapshot | null | undefined): SeriesInfo[] {
   const fans = (snapshot?.fans ?? [])
     .map((f) => /^Fan (\d)$/.exec(f.name)?.[1])
     .filter((n): n is string => n != null)
-    // 第一把风扇沿用老名字 fan.rpm（以前选过的配置继续有效）
+    // The first fan keeps the legacy name fan.rpm, so saved configs stay valid
     .map((n) => seriesInfo(n === '0' ? 'fan.rpm' : `fan.${n}.rpm`)!)
   return [...SERIES, ...fans].filter((s) => seriesAvailable(s.id, snapshot))
 }
 
-/** 卡片上的大数字和单位 */
+/** The large number on the card, and its unit. */
 export function seriesValue(info: SeriesInfo, raw: number | null | undefined, zh: boolean): { value: string | null; unit?: string } {
   if (raw == null || !isFinite(raw)) return { value: null }
   if (info.states) {

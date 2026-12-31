@@ -1,7 +1,6 @@
 import { CardLists } from './CardLists'
 import { isZh, tr } from '../i18n'
-// 设置页：本机配置 / 外观与菜单栏 / 服务与访问 / 卡片 / 采集器诊断。
-// 开关的名字只写名词（“局域网访问”“菜单栏面板”），不写整句；macOS 顶上那一条统一叫“菜单栏 / Menu bar”。
+// Settings page. Toggle labels are nouns ("Local network access", "Menu bar panel"), not sentences.
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { api, setToken, token, type AccessToken } from '../api'
 import { coresSummary } from '../cores'
@@ -16,14 +15,15 @@ function CopyField({ value }: { value: string }) {
     <div className="copy-row">
       <input readOnly value={value} onFocus={(e) => e.target.select()} />
       <button onClick={async (e) => {
-        // 经局域网访问是明文 HTTP，不是安全上下文，navigator.clipboard 不存在——退回选中 + execCommand
+        // Over the LAN the page is plain HTTP, which is not a secure context, so navigator.clipboard
+        // does not exist: fall back to select + execCommand
         let ok = false
         try { await navigator.clipboard.writeText(value); ok = true } catch {
           const input = e.currentTarget.parentElement?.querySelector('input')
           if (input) {
             input.focus()
             input.setSelectionRange(0, value.length)
-            try { ok = document.execCommand('copy') } catch { /* 留给用户手动复制已选中的文本 */ }
+            try { ok = document.execCommand('copy') } catch { /* the text stays selected for a manual copy */ }
           }
         }
         if (!ok) return
@@ -34,12 +34,12 @@ function CopyField({ value }: { value: string }) {
   )
 }
 
-// 访问 token：别的设备在登录页输入其中一个。可以有多个（一台设备一个），各自轮换、删除。只在这台 Mac 上能看到和管理。
+// Access tokens for other devices. Only this Mac can see and manage them.
 function Tokens({ lanUrl, lanOn }: { lanUrl: string; lanOn: boolean }) {
   const [list, setList] = useState<AccessToken[] | null>(null)
   const [name, setName] = useState('')
   const [shown, setShown] = useState<Record<string, boolean>>({})
-  // 轮换 / 删除要点两次：第一次变成“确认”，几秒不点就恢复
+  // Rotate and delete take two clicks: the first arms a confirmation, which resets after a few seconds
   const [armed, setArmed] = useState<string | null>(null)
   const [copied, setCopied] = useState<string | null>(null)
   const [fresh, setFresh] = useState<string | null>(null)
@@ -61,7 +61,7 @@ function Tokens({ lanUrl, lanOn }: { lanUrl: string; lanOn: boolean }) {
       area.value = text
       document.body.appendChild(area)
       area.select()
-      try { document.execCommand('copy') } catch { /* 复制不了就算了 */ }
+      try { document.execCommand('copy') } catch { /* no other way to copy */ }
       area.remove()
     }
     setCopied(key)
@@ -139,7 +139,7 @@ function Toggle({ on, onChange, disabled }: { on: boolean; onChange: (v: boolean
   )
 }
 
-// 页面是否从这台 Mac 本机打开（否则是经局域网访问的另一台设备）
+// True when the page is open on the Mac itself; otherwise it is another device on the LAN
 const IS_LOCAL = ['127.0.0.1', 'localhost', '[::1]', '::1'].includes(window.location.hostname)
 
 const inputStyle: CSSProperties = {
@@ -147,13 +147,12 @@ const inputStyle: CSSProperties = {
   color: 'var(--text)', borderRadius: 6, padding: '3px 6px',
 }
 
-// 只有一种配色的颜色主题：明暗模式的设置对它不起作用
+// Themes with a single color scheme: the light / dark setting has no effect on them
 const SINGLE_SCHEME = ['pink']
 
-// 附加指标卡可选的序列
 const onOff = (v: string | undefined) => (v === 'On' ? tr('On', '已开启') : v === 'Off' ? tr('Off', '已关闭') : '')
 
-/** “本机配置”的每一行。读不到的项不列（不留一排“—”）；笔记本才有的（电池）、要等后台取的，到了才出现 */
+/** Rows of "This Mac". A value that cannot be read gets no row; laptop-only rows (battery) and values fetched in the background appear when they arrive. */
 function macRows(d: Snapshot['device'] | undefined, snapshot: Snapshot | null, uptime: string): [string, string][] {
   if (!d) return [[tr('Name', '名称'), '—']]
   const rows: [string, string | null | undefined | false][] = [
@@ -183,7 +182,7 @@ function macRows(d: Snapshot['device'] | undefined, snapshot: Snapshot | null, u
   return rows.filter((r): r is [string, string] => !!r[1])
 }
 
-/** 显示器：一块一行（名字 · 物理分辨率 · 刷新率）。后台那份还没到时先用主显示器的分辨率 */
+/** One row per display: name · native resolution · refresh rate. Until the background list arrives, the main display's resolution is used. */
 function displayRows(d: Snapshot['device']): [string, string][] {
   const list = d.displays ?? []
   if (!list.length) {
@@ -196,7 +195,7 @@ function displayRows(d: Snapshot['device']): [string, string][] {
   ])
 }
 
-/** 内置硬盘的型号（来自 SMART） */
+/** Model of the internal disk, from SMART. */
 function internalDisk(snapshot: Snapshot | null): string {
   const internal = (snapshot?.disk.devices ?? []).find((x) => !x.external)
   const ssd = (snapshot?.ssds ?? []).find((x) => x.bsd === internal?.name) ?? null
@@ -213,11 +212,9 @@ function batteryRows(snapshot: Snapshot | null): [string, string][] {
 }
 
 export function About() {
-  const { snapshot, config, setConfig, setView } = useStore()
+  const { snapshot, config, setConfig } = useStore()
   const [busy, setBusy] = useState(false)
-  // 日志保留天数（补15：默认 7 天，过期采样删除）
   const [retDays, setRetDays] = useState<number | null>(null)
-  // 补22：特权助手状态
   const [helper, setHelper] = useState<{ installed: boolean; socket: boolean } | null>(null)
   useEffect(() => {
     const load = () => api.helperStatus().then(setHelper).catch(() => {})
@@ -228,7 +225,6 @@ export function About() {
   useEffect(() => {
     if (config) setRetDays(config.log_retention_days ?? 7)
   }, [config?.log_retention_days])
-  // config 轮询（LAN 状态等）
   useEffect(() => {
     const load = () => api.config().then(setConfig).catch(() => {})
     load()
@@ -252,10 +248,9 @@ export function About() {
     } finally { setBusy(false) }
   }
 
-  // --lan 启动参数只对本次进程生效，开关关不掉它
+  // The --lan flag applies to this process only; the toggle cannot turn it off
   const lanByFlag = !!cfg?.lan_enabled && cfg.lan_persisted === false
   const setLan = (on: boolean) => {
-    // 从另一台设备关掉局域网访问 = 把自己踢下线，只能回到 Mac 上重新打开
     if (!on && !IS_LOCAL && !window.confirm(tr(
       'This device is connected over the local network. Turning this off disconnects it, and it can only be turned back on from the Mac itself. Continue?',
       '当前设备正通过局域网访问。关闭后本设备会立即断开，且只能回到这台 Mac 上重新打开。确定关闭？',
@@ -273,7 +268,6 @@ export function About() {
 
   return (
     <div className="about-grid">
-      {/* 本机配置 */}
       <div className="about-card" data-section="mac">
         <h3>{tr('This Mac', '本机配置')}</h3>
         {macRows(d, snapshot, uptime).map(([k, v]) => (
@@ -282,7 +276,7 @@ export function About() {
       </div>
 
       <div className="about-col">
-      {/* 外观与菜单栏：只在这台 Mac 上能改（经局域网打开的页面跟着桌面的设置走，自己不能设） */}
+      {/* Editable only on this Mac: a page opened over the LAN follows the Mac's settings */}
       {IS_LOCAL && (
         <div className="about-card" data-section="appearance">
           <h3>{tr('Appearance and menu bar', '外观与菜单栏')}</h3>
@@ -316,7 +310,6 @@ export function About() {
         </div>
       )}
 
-      {/* 服务与访问 */}
       <div className="about-card" data-section="service">
         <h3>{tr('Service and access', '服务与访问')}</h3>
         <div className="kv">
@@ -326,7 +319,6 @@ export function About() {
         <div className="kv">
           <span className="k">{tr('Data retention', '日志保留时长')}</span>
           <span className="v">
-            {/* 补15：最大记录天数，过期采样删除；默认 7 天 */}
             <input
               type="number" min={1} value={retDays ?? ''} style={inputStyle}
               onChange={(e) => setRetDays(e.target.value === '' ? null : parseInt(e.target.value, 10))}
@@ -334,8 +326,6 @@ export function About() {
             /> {tr('days (older samples are deleted automatically)', '天（更久的采样自动删除）')}
           </span>
         </div>
-        {/* 局域网开关（2026-12-29 恢复）：补28 用户要删的是菜单栏托盘里的那两项，About 里的是误删。
-            开机自启仍只走命令行。 */}
         <div className="switch-row">
           <span>{tr('Local network access', '局域网访问')}</span>
           <Toggle on={cfg?.lan_enabled ?? false} disabled={!cfg || busy || lanByFlag} onChange={setLan} />
@@ -377,13 +367,10 @@ export function About() {
       </div>
       </div>
 
-      {/* 卡片：每个界面显示哪些卡片、什么顺序，加上“附加指标卡”里选要哪些指标 */}
       <div className="about-card" data-section="cards" style={{ gridColumn: '1 / -1' }}>
         <h3>{tr('Cards', '卡片')}</h3>
-        {/* 三个界面各一张列表：拖动排序，开关显示。附加指标卡选中后也出现在这三张列表里 */}
         <CardLists />
         <div className="chip-label">{tr('Extra metric cards', '附加指标卡')}</div>
-        {/* 按类别分组；本机没有的硬件不列出来（与主界面不显示风扇卡 / 电池卡一致） */}
         <div className="chip-groups" data-cards="metrics">
           {SERIES_GROUPS.map(([group, en, zh]) => {
             const options = metricOptions.filter((o) => o.group === group)
@@ -413,7 +400,6 @@ export function About() {
           })}
         </div>
       </div>
-      {/* 采集器诊断 */}
       <div className="about-card" data-section="diagnostics" style={{ gridColumn: '1 / -1' }}>
         <h3>{tr('Collector diagnostics', '采集器诊断')}</h3>
         <div className="diag-grid">
@@ -435,13 +421,13 @@ export function About() {
         <div className="kv">
           <span className="k">{tr('Privileged helper', '特权助手（root daemon）')}</span>
           <span className="v">
-            {/* 补22：功耗/频率/GPU/ANE + SMC 风扇深度指标，装完零弹窗 */}
+            {/* The helper reads power, frequency, GPU, ANE and SMC fan metrics without password prompts */}
             {helper == null ? '—' : helper.installed ? (helper.socket ? tr('Running · no prompts', '运行中 · 零弹窗') : tr('Installed · socket unavailable', '已安装 · socket 未起')) : tr('Not installed', '未安装')}
-            {/* 已安装也给按钮：升级 Vitals 后需要重装助手换成新二进制（脚本会 kickstart 重启它） */}
+            {/* The button stays when the helper is installed: after a Vitals upgrade a reinstall puts the new binary in place */}
             {helper != null && (
               <button className="link-btn" style={{ marginLeft: 8 }} disabled={busy} onClick={async () => {
                 setBusy(true)
-                try { await api.helperInstall() } catch { /* 弹窗取消 */ }
+                try { await api.helperInstall() } catch { /* the password prompt was cancelled */ }
                 setBusy(false)
                 api.helperStatus().then(setHelper).catch(() => {})
               }}>{helper.installed ? tr('Reinstall', '重新安装') : tr('Install', '安装')}</button>

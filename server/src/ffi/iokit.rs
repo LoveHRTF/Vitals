@@ -1,4 +1,4 @@
-//! IOKit FFI：IOService、IOConnectCallStructMethod、IOPS 电池、IOHID 事件系统、proc_pid_rusage
+//! IOKit FFI: IOService, IOConnectCallStructMethod, IOReport, IOPS (battery), the IOHID event system.
 
 use libc::{c_char, c_void, size_t};
 
@@ -10,7 +10,7 @@ pub type IoConnect = u32;
 pub type IoIterator = u32;
 pub type IoService = u32;
 
-/// kIOMainPortDefault（macOS 12+；旧名 kIOMasterPortDefault = MACH_PORT_NULL = 0）
+/// kIOMainPortDefault (macOS 12+; formerly kIOMasterPortDefault) = MACH_PORT_NULL = 0.
 pub const K_IO_MAIN_PORT_DEFAULT: u32 = 0;
 
 extern "C" {
@@ -46,7 +46,6 @@ extern "C" {
     pub fn IORegistryEntryGetParentEntry(entry: IoObject, plane: *const c_char, parent: *mut IoObject) -> KernReturn;
     pub fn IORegistryEntryGetChildIterator(entry: IoObject, plane: *const c_char, iter: *mut IoIterator) -> KernReturn;
 
-    // IOReport（Apple Silicon 传感器/风扇通道）
     pub fn IOReportCreateSubscription(
         service: IoService,
         matching: CFTypeRef,
@@ -66,12 +65,10 @@ extern "C" {
         options: u32,
     ) -> CFTypeRef; // CFArrayRef
 
-    // IOPowerSources（电池）
     pub fn IOPSCopyPowerSourcesInfo() -> CFTypeRef;
     pub fn IOPSCopyPowerSourcesList(blob: CFTypeRef) -> CFTypeRef; // CFArrayRef
     pub fn IOPSGetPowerSourceDescription(blob: CFTypeRef, ps: CFTypeRef) -> CFDictionaryRef;
 
-    // IOHID 事件系统（Apple Vendor 温度/电电流传感器）
     pub fn IOHIDEventSystemClientCreate(alloc: CFTypeRef) -> CFTypeRef;
     pub fn IOHIDEventSystemClientSetMatching(client: CFTypeRef, matching: CFDictionaryRef);
     pub fn IOHIDEventSystemClientCopyServices(client: CFTypeRef) -> CFTypeRef; // CFArrayRef
@@ -87,10 +84,9 @@ extern "C" {
     pub fn mach_task_self() -> u32;
 }
 
-/// IOServiceMatching("Class") → CFDictionary（调用方 CFRelease）
+/// IOServiceMatching(class) → CFDictionary. The caller owns it; IOServiceGetMatchingService(s) consume it.
 pub fn io_service_matching(class: &str) -> CFTypeRef {
-    // IOServiceMatching 在 IOKitLib.h：CFMutableDictionaryRef IOServiceMatching(const char *name)
-    // 注意必须 NUL 结尾（&str 的 as_ptr 不带 NUL！）
+    // The name must be NUL-terminated, and `&str::as_ptr` is not.
     let c = std::ffi::CString::new(class).expect("IOServiceMatching: interior NUL");
     unsafe { IOServiceMatching(c.as_ptr()) }
 }
@@ -99,7 +95,6 @@ extern "C" {
     fn IOServiceMatching(name: *const c_char) -> CFTypeRef;
 }
 
-/// 迭代器收集服务列表
 pub fn io_matching_services(class: &str) -> Vec<IoObject> {
     unsafe {
         let mut it: IoIterator = 0;
@@ -124,13 +119,13 @@ extern "C" {
     pub fn IORegistryEntryFromPath(port: u32, path: *const c_char) -> IoObject;
 }
 
-/// 按路径取注册表条目（如 "IODeviceTree:/cpus"）；0 = 不存在。调用方 IOObjectRelease。
+/// The registry entry at a path (e.g. "IODeviceTree:/cpus"); 0 when it does not exist. The caller must IOObjectRelease it.
 pub fn io_entry_from_path(path: &str) -> IoObject {
     let c = std::ffi::CString::new(path).expect("registry path: interior NUL");
     unsafe { IORegistryEntryFromPath(K_IO_MAIN_PORT_DEFAULT, c.as_ptr()) }
 }
 
-/// 某个 plane 下的直接子条目（调用方逐个 IOObjectRelease）
+/// The direct children of an entry in a plane. The caller must IOObjectRelease each one.
 pub fn io_entry_children(entry: IoObject, plane: &str) -> Vec<IoObject> {
     let c = std::ffi::CString::new(plane).expect("plane: interior NUL");
     let mut it: IoIterator = 0;
@@ -156,7 +151,7 @@ fn io_entry_property(entry: IoObject, key: &str) -> CFTypeRef {
     v
 }
 
-/// 属性读成字符串。设备树里的字符串是 CFData（NUL 结尾的字节），其他 plane 多是 CFString。
+/// A property as a string. Device tree strings are CFData (NUL-terminated bytes); other planes mostly use CFString.
 pub fn io_entry_string(entry: IoObject, key: &str) -> Option<String> {
     use super::cf::*;
     let v = io_entry_property(entry, key);
@@ -175,7 +170,7 @@ pub fn io_entry_string(entry: IoObject, key: &str) -> Option<String> {
     out.filter(|s| !s.is_empty())
 }
 
-/// 属性读成整数：CFNumber，或设备树的小端字节（1–8 字节）。
+/// A property as an integer: a CFNumber, or little-endian bytes (1–8 of them) in the device tree.
 pub fn io_entry_u64(entry: IoObject, key: &str) -> Option<u64> {
     use super::cf::*;
     let v = io_entry_property(entry, key);
@@ -199,7 +194,6 @@ pub fn io_entry_u64(entry: IoObject, key: &str) -> Option<u64> {
     out
 }
 
-/// 注册表服务名
 pub fn io_entry_name(obj: IoObject) -> String {
     let mut buf = [0u8; 128];
     let rc = unsafe { IORegistryEntryGetName(obj, buf.as_mut_ptr() as *mut c_char) };

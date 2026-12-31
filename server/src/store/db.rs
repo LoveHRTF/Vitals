@@ -1,5 +1,6 @@
-//! SQLite 分级保留存储：raw 1s×24h → 1min×90d → 5min×1y（DESIGN §3/§8 M4）。
-//! 宽表 + per_core/temps JSON blob。compaction 幂等（INSERT OR REPLACE + ts 主键）。
+//! SQLite store with tiered retention: 1 s rows for 24 h, then 1 min and 5 min averages.
+//! Wide tables plus JSON blobs for the per-core, temperature and per-disk values. Compaction is idempotent
+//! (`INSERT OR REPLACE` on the `ts` primary key).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -78,8 +79,8 @@ CREATE TABLE IF NOT EXISTS annotations (
 CREATE INDEX IF NOT EXISTS idx_annotations_ts ON annotations(ts);
 ";
 
-/// R2 新增列 → 已存在的旧库走 ALTER（CREATE TABLE IF NOT EXISTS 不会补列）。
-/// "duplicate column" 错误忽略（幂等）。
+/// Columns added after the first schema. `CREATE TABLE IF NOT EXISTS` does not add columns to an existing
+/// table, so old databases get them through ALTER; the "duplicate column" error is ignored.
 const MIGRATIONS: &[&str] = &[
     "ALTER TABLE samples_1s ADD COLUMN disks BLOB",
     "ALTER TABLE samples_1m ADD COLUMN disks BLOB",
@@ -158,10 +159,11 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE samples_5m ADD COLUMN disk_d1_w_mbs REAL",
 ];
 
-// Fan 0 复用原列，老数据仍可查。其余风扇只从实际采集之时开始记录。
+// Fan 0 reuses the original column, so old data stays queryable. The other fans have data only from
+// when they were first recorded.
 const FAN_COLS: [&str; 8] = ["fan_rpm", "fan1_rpm", "fan2_rpm", "fan3_rpm", "fan4_rpm", "fan5_rpm", "fan6_rpm", "fan7_rpm"];
 
-// 第三级核心（perflevel2，M6 的 Efficiency）。两级机型上恒为 NULL。
+// Third core tier (perflevel2; Efficiency on M6). Always NULL on two-tier machines.
 const LEVEL2_COLS: [&str; 2] = ["cpu_l2_res", "cpu_freq_l2"];
 
 const SAMPLE_COLS: &[&str] = &[
@@ -182,7 +184,6 @@ const SAMPLE_COLS: &[&str] = &[
     "board_w", "mem_wired_gb", "disk_d0_r_mbs", "disk_d0_w_mbs", "disk_d1_r_mbs", "disk_d1_w_mbs",
 ];
 
-/// series 名 → 列名
 fn col_for(series: &str) -> Option<&'static str> {
     Some(match series {
         "cpu.util" => "cpu_util",
@@ -248,7 +249,7 @@ impl Db {
         let conn = Connection::open(path)?;
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
         conn.execute_batch(SCHEMA)?;
-        // 旧库补列（新库列已存在 → duplicate column 错误忽略）
+        // A current database already has these columns and answers "duplicate column".
         for m in MIGRATIONS {
             let _ = conn.execute(m, []);
         }
@@ -267,7 +268,8 @@ impl Db {
         let conn = self.conn.lock().unwrap();
         let per_core = serde_json::to_string(&f.cpu.per_core)?;
         let temps = serde_json::to_string(&f.temps)?;
-        // 逐盘 IO：{"disk0":[读,写],…}，按盘名存（盘数不限、插拔不串盘）
+        // Per-disk I/O as {"disk0":[read,write],…}, keyed by disk name: any number of disks, and
+        // hot-plugging does not shift them.
         let disks = serde_json::to_string(
             &f.disk.devices.iter().map(|d| (d.name.clone(), [d.read_mbs, d.write_mbs])).collect::<BTreeMap<_, _>>(),
         )?;
@@ -343,12 +345,12 @@ impl Db {
         Ok(())
     }
 
-    /// 范围查询。step=auto → 目标 ~600 点/序列，按范围选档（1s/1min/5min）。
-    /// 返回 series → [(ts, value)]。
+    /// Range query. With no `step_req` it aims at about 600 points per series and picks the tier
+    /// (1 s / 1 min / 5 min) from the range. Returns `(step_s, series → [(ts, value)])`.
     pub fn query_history(&self, series: &[String], from: i64, to: i64, step_req: Option<u32>) -> anyhow::Result<(u32, BTreeMap<String, Vec<(i64, f64)>>)> {
         let range = to.saturating_sub(from).max(1);
-        // 档位选择：既看范围长度也看窗口新旧——
-        // 旧 bug：只按 range 选档，查"一天前的 6h 窗"会打只有最近 24h 的 1s 档 → 空。
+        // Pick the tier by the age of the window as well as its length: the 1 s tier holds only the last 24 h,
+        // so a 6 h window from a day ago must not use it.
         let now = chrono::Utc::now().timestamp();
         let (tier, tier_step): (&str, i64) = if range <= 86400 && to > now - 86400 {
             ("samples_1s", 1)
@@ -359,7 +361,6 @@ impl Db {
         };
         let step = step_req.unwrap_or_else(|| {
             let auto = (range / 600).max(1) as u32;
-            // 对齐到档位粒度
             auto.max(tier_step as u32)
         });
         let step = step.max(tier_step as u32) as i64;
@@ -406,14 +407,14 @@ impl Db {
         }
 
         if !blob_series.is_empty() {
-            // per-core / temp blob：拉原始行在 Rust 侧提取
             let mut stmt = conn.prepare(&format!(
                 "SELECT ts, per_core, temps, disks FROM {} WHERE ts >= ?1 AND ts <= ?2 ORDER BY ts",
                 tier
             ))?;
             let mut rows = stmt.query(params![from, to])?;
-            // blob 列可能是 NULL（加列前的旧行）——必须按 Option 读，否则一行 NULL 就让整个查询报错
-            // 首个时间戳没有前驱。边读边降采样，避免保留整个查询窗口的 JSON。
+            // Blob columns can be NULL (rows older than the column), so read them as Option; otherwise one NULL row
+            // fails the whole query. Downsample while reading, so that the JSON of the whole window is not held in
+            // memory; the first row has no predecessor and is always kept.
             let mut sampled = Vec::new();
             let mut last = None;
             while let Some(row) = rows.next()? {
@@ -456,8 +457,8 @@ impl Db {
         Ok((step as u32, out))
     }
 
-    /// compaction：1s→1m（>24h）降采样；然后按配置保留天数（补15，默认 7d）删掉
-    /// 三张采样表的过期数据。幂等。
+    /// Downsamples 1 s rows older than 24 h into 1 min rows, then removes everything older than the retention
+    /// period from the three sample tables. Idempotent.
     pub fn compact(&self, retention_days: i64) -> anyhow::Result<()> {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().timestamp();
@@ -467,27 +468,22 @@ impl Db {
         let cols = [SAMPLE_COLS, &FAN_COLS, &LEVEL2_COLS].concat();
         let names = cols.join(", ");
         let averages = cols.iter().map(|c| format!("AVG({c})")).collect::<Vec<_>>().join(", ");
-        // 1s → 1m
         conn.execute(&format!(
             "INSERT OR REPLACE INTO samples_1m (ts, {}, per_core, temps, disks) SELECT ts/60*60, {}, per_core, temps, disks FROM samples_1s WHERE ts < ?1 GROUP BY ts/60*60",
             names, averages
         ), params![cut_1s])?;
         conn.execute("DELETE FROM samples_1s WHERE ts < ?1", params![cut_1s])?;
 
-        // 1m → 5m（保留期内也降采样，省空间）
         conn.execute(&format!(
             "INSERT OR REPLACE INTO samples_5m (ts, {}, per_core, temps, disks) SELECT ts/300*300, {}, per_core, temps, disks FROM samples_1m WHERE ts < ?1 GROUP BY ts/300*300",
             names, averages
         ), params![cut_all])?;
         conn.execute("DELETE FROM samples_1m WHERE ts < ?1", params![cut_all])?;
 
-        // 超过保留天数全删（用户反馈 2026-12-29：设置里可配，默认 7 天）
         conn.execute("DELETE FROM samples_1s WHERE ts < ?1", params![cut_all])?;
         conn.execute("DELETE FROM samples_5m WHERE ts < ?1", params![cut_all])?;
         Ok(())
     }
-
-    // ---- annotations ----
 
     pub fn add_annotation(&self, ts: i64, text: &str, tags: &[String], region_from: Option<i64>, region_to: Option<i64>, kind: &str) -> anyhow::Result<i64> {
         let conn = self.conn.lock().unwrap();
@@ -500,7 +496,8 @@ impl Db {
 
     pub fn list_annotations(&self, from: i64, to: i64) -> anyhow::Result<Vec<Annotation>> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT id, ts, text, tags, region_from, region_to, kind FROM annotations WHERE ts >= ?1 AND ts <= ?2 AND kind != 'alert' ORDER BY ts")?; // 告警功能已删：旧库里遗留的告警注释不再返回（不删数据）
+        // Alerts no longer exist. Old databases may still hold alert annotations: hide them, keep the rows.
+        let mut stmt = conn.prepare("SELECT id, ts, text, tags, region_from, region_to, kind FROM annotations WHERE ts >= ?1 AND ts <= ?2 AND kind != 'alert' ORDER BY ts")?;
         let rows = stmt.query_map(params![from, to], |row| {
             Ok(Annotation {
                 id: row.get(0)?,

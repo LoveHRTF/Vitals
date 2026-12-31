@@ -83,8 +83,9 @@ impl TrayIcon {
         let tray_target = unsafe {
             let button = ns_status_item.button(mtm).unwrap();
 
-            // vitals fork: variable-length status item 创建时还没 layout，button.frame() 可能是
-            // 零宽/陈旧值 → tray_target 只盖住一小块 → 图标区点击落在裸 button 上无事发生。
+            // vitals fork: a variable-length status item has no layout yet when it is created, so button.frame() can be
+            // zero-width or stale. tray_target would then cover only a small part, and clicks on the rest of the icon
+            // would land on the bare button and do nothing.
             let mut frame = button.frame();
             if frame.size.width < 4.0 || frame.size.height < 4.0 {
                 frame.size.width = 28.0;
@@ -107,7 +108,7 @@ impl TrayIcon {
             tray_target.setWantsLayer(true);
 
             button.addSubview(&tray_target);
-            // 随 button 尺寸变化自动拉伸
+            // Resize with the button
             tray_target.setAutoresizingMask(
                 objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable
                     | objc2_app_kit::NSAutoresizingMaskOptions::ViewHeightSizable,
@@ -550,8 +551,8 @@ impl TrayTarget {
     }
 }
 
-/// vitals fork: 把 tray_target 的 frame 同步到 superview(button) 当前值——
-/// status item 的 layout 发生在创建之后，创建时读的 frame 是陈旧的。
+/// vitals fork: syncs the frame of tray_target to the current frame of its superview (the button). The status item
+/// is laid out after creation, so the frame read at creation is stale.
 fn sync_tray_frame(this: &TrayTarget) {
     unsafe {
         if let Some(sv) = this.superview() {

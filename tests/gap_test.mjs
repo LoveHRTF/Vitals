@@ -1,10 +1,10 @@
-// 缺数据的地方不连线：卡片小图（SVG）和展开图（uPlot canvas）在缺口处都要断开，缺口里什么都不画。
-// 做法：把历史接口的回包抠掉中间三分之一（相当于那段时间 App 没在运行），再看画出来的东西。
+// Missing data is not joined up: the card sparkline (SVG) and the expanded chart (uPlot canvas) both break at a gap and
+// draw nothing in it. The middle third of the history response is cut out (as if the app was not running then).
 import assert from 'node:assert/strict'
 import { settle, withUi } from './ui_fixture.mjs'
 
 await withUi(async page => {
-  // 换到 1 小时窗口：缺口足够宽，位置好量
+  // 1-hour window: the gap is wide enough to locate
   let gap = null
   await page.route('**/api/v1/history*', async route => {
     const res = await route.fetch()
@@ -23,7 +23,7 @@ await withUi(async page => {
   })
   await settle(page)
 
-  // 卡片小图：线分成两段；没有任何一笔横跨缺口（viewBox 宽 300，缺口是 100–200）
+  // Card sparkline: two runs, and no stroke crosses the gap (the viewBox is 300 wide, the gap is 100–200)
   const spark = await page.evaluate(() => {
     const line = document.querySelector('[data-card="cpu"] .spark-line').getAttribute('d')
     const area = document.querySelector('[data-card="cpu"] .spark-area').getAttribute('d')
@@ -39,7 +39,7 @@ await withUi(async page => {
   assert.equal(spark.areaMoves, 2, 'the fill is two separate areas')
   assert.equal(spark.areaCloses, 2)
 
-  // 展开图：缺口那一列没有任何线或填充的颜色，缺口两边有
+  // Expanded chart: the columns in the gap have no line or fill colour; the columns on both sides do
   await page.locator('[data-card="cpu"] .card-value').click()
   await page.locator('.modal .u-over').first().waitFor()
   await settle(page)
@@ -50,7 +50,7 @@ await withUi(async page => {
     const box = canvas.getBoundingClientRect()
     const scale = canvas.width / box.width
     const ctx = canvas.getContext('2d')
-    // 一列里带颜色（绿色序列）的像素数
+    // Number of coloured (green series) pixels in one column
     const coloured = fraction => {
       const x = Math.round((over.left - box.left + over.width * fraction) * scale)
       const y0 = Math.round((over.top - box.top) * scale), h = Math.round(over.height * scale)

@@ -2,9 +2,8 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
 import './styles.css'
-// 樱花粉风格的字体（Fredoka，OFL 许可，随包内嵌；只有用到它的风格才会去取字体文件）
+// Font of the pink theme (Fredoka, OFL, bundled). The font file is fetched only when a theme uses it.
 import '@fontsource-variable/fredoka/wght.css'
-// 默认风格在 styles.css 的基础上再加的质感和动效
 import './themes/classic.css'
 import './themes/metal.css'
 import './themes/frosted.css'

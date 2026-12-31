@@ -7,17 +7,17 @@
     <meta name="theme-color" content="#f5f6f7" media="(prefers-color-scheme: light)" />
     <title>Vitals</title>
     <script>
-      // 首帧前套上次用的界面风格，免得先闪一下默认风格
+      // Apply the last theme before the first frame, so the default theme does not flash first
       try {
         var t = localStorage.getItem('vitals.theme')
         if (t) document.documentElement.dataset.theme = t
-        // 明暗模式同理：设置里固定了浅色 / 深色就用它，否则跟随系统
+        // The same for the colour scheme: a fixed light / dark setting wins, otherwise follow the system
         var s = localStorage.getItem('vitals.scheme')
         if (s !== 'light' && s !== 'dark') s = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
         document.documentElement.dataset.scheme = s
-        // 菜单栏面板（?panel=1）的窗口是透明的，圆角由页面自己画
+        // The menu bar panel (?panel=1) has a transparent window; the page draws the rounded corners
         if (/[?&]panel\b/.test(location.search)) document.documentElement.classList.add('panel')
-        // 悬浮窗（?gauge=1）：一列图的小窗
+        // Floating window (?gauge=1): a small window with one column of charts
         if (/[?&]gauge\b/.test(location.search)) document.documentElement.classList.add('gauge')
       } catch (e) {}
     </script>

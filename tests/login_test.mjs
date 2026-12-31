@@ -1,6 +1,8 @@
-// 登录流程和访问 token：没登录的设备只看到登录页（不加载卡片、不连数据流），输入 token 后进入；
-// 多个 token 并存，各自轮换、删除；被删 / 被轮换的 token 立刻失效，用着它的页面回到登录页。
-// 服务用 --require-token 启动：本机的请求也要 token，这样在回环地址上就能走完“远程设备”的全部流程。
+// Sign-in flow and access tokens. A device that is not signed in sees only the login page (no cards, no data stream)
+// and gets in with a token. Several tokens can exist, and each is rotated or deleted on its own. A deleted or rotated
+// token stops working at once, and a page that uses it goes back to the login page.
+// The server runs with --require-token, so local requests need a token too and the full "remote device" flow can run
+// on the loopback address.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { settle, withServer } from './ui_fixture.mjs'
@@ -70,7 +72,7 @@ await withServer(['--require-token'], async ({ baseURL, browser, env, daemon }) 
   assert.ok(sockets >= 1, 'the data stream starts after signing in')
   assert.equal(await page.evaluate(() => localStorage.getItem('vitals.token')), token, 'remembered on this device')
 
-  // 刷新后还在；地址栏里不留 token
+  // Still signed in after a reload; no token stays in the address bar
   await page.reload()
   await page.locator('[data-card="cpu"] .spark-plot path').first().waitFor()
   assert.equal(new URL(page.url()).search, '')
@@ -99,11 +101,11 @@ await withServer(['--require-token'], async ({ baseURL, browser, env, daemon }) 
   assert.deepEqual(listed.map(t => t.name), ['Default', 'iPhone'])
   assert.equal(listed[1].token, phone)
   assert.ok(listed[0].last_used > 0 && listed[1].last_used == null, 'last use is tracked per token')
-  // 两个 token 同时有效
+  // Both tokens work at the same time
   assert.equal((await api('/api/v1/snapshot', {}, phone)).status, 200)
   assert.equal((await api('/api/v1/snapshot', {}, token)).status, 200)
 
-  // 第二台设备用 iPhone 这个 token，通过登录链接进来
+  // A second device signs in with the iPhone token through a login link
   const other = await browser.newContext({ baseURL, viewport: { width: 390, height: 780 } })
   const phonePage = await other.newPage()
   phonePage.setDefaultTimeout(10000)
@@ -112,7 +114,7 @@ await withServer(['--require-token'], async ({ baseURL, browser, env, daemon }) 
   assert.equal(new URL(phonePage.url()).search, '', 'the token is removed from the address bar')
   assert.equal(await phonePage.locator('.login').count(), 0)
 
-  // 轮换要点两次；轮换后旧密钥失效，那台设备回到登录页，别的 token 不受影响
+  // Rotation takes two clicks. After it the old secret fails, that device is back on the login page, and other tokens still work
   const rotate = rows.nth(1).locator('[data-action="rotate"]')
   await rotate.click()
   assert.match(await rotate.textContent(), /Rotate now\?/)
@@ -130,7 +132,7 @@ await withServer(['--require-token'], async ({ baseURL, browser, env, daemon }) 
   assert.match(await phonePage.locator('.login-error').textContent(), /no longer works/)
   assert.equal(await phonePage.locator('.card').count(), 0)
   assert.equal(await phonePage.evaluate(() => localStorage.getItem('vitals.token')), null)
-  // 登录页在手机宽度下不溢出
+  // The login page does not overflow at phone width
   assert.equal(await phonePage.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true)
   await phonePage.locator('#login-token').fill(rotated.token)
   await phonePage.locator('.login-remember input').uncheck()
@@ -139,7 +141,7 @@ await withServer(['--require-token'], async ({ baseURL, browser, env, daemon }) 
   assert.deepEqual(await phonePage.evaluate(() => [localStorage.getItem('vitals.token'), sessionStorage.getItem('vitals.token') != null]), [null, true],
     'without "stay signed in" the token lives only in this tab')
 
-  // 删除：也要点两次；删掉后用它的设备被登出
+  // Deletion also takes two clicks; the device that used the token is signed out
   const del = rows.nth(1).locator('[data-action="delete"]')
   await del.click()
   await del.click()
@@ -155,14 +157,14 @@ await withServer(['--require-token'], async ({ baseURL, browser, env, daemon }) 
   assert.equal(await page.evaluate(() => localStorage.getItem('vitals.token')), null)
   assert.equal(await page.locator('.card, .about-grid').count(), 0)
 
-  // 登录页跟着桌面上的界面风格和语言走（登录前就知道）
+  // The login page follows the theme and language of the desktop (known before sign-in)
   await json('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ theme: 'skeuo', language: 'zh', color_scheme: 'light' }) })
   await page.reload()
   await login.waitFor()
   assert.deepEqual(await page.evaluate(() => [document.documentElement.dataset.theme, document.documentElement.dataset.scheme, document.documentElement.lang]), ['skeuo', 'light', 'zh-CN'])
   assert.match(await login.textContent(), /登录/)
 
-  // 每种界面风格（明 / 暗）下登录页都完整：卡片在视口里、不横向滚动、输入框和按钮看得见，手机宽度也一样
+  // The login page in every theme, light and dark, at desktop and phone width
   for (const theme of ['classic', 'metal', 'frosted', 'glass', 'skeuo', 'pink']) {
     for (const color_scheme of ['light', 'dark']) {
       await json('/api/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ theme, color_scheme }) })
@@ -177,7 +179,7 @@ await withServer(['--require-token'], async ({ baseURL, browser, env, daemon }) 
           const field = document.querySelector('#login-token')
           const style = getComputedStyle(field)
           const luma = c => { const [r, g, b] = c.match(/[\d.]+/g).map(Number); return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 }
-          // 实际看到的底色亮度：半透明的底要叠上它后面的每一层（从 <html> 往上）
+          // Luminance of the background as seen: a translucent background is blended over every layer behind it (from <html> up)
           const behind = el => {
             const chain = []
             for (let node = el; node; node = node.parentElement) chain.unshift(node)
@@ -192,7 +194,7 @@ await withServer(['--require-token'], async ({ baseURL, browser, env, daemon }) 
             theme: document.documentElement.dataset.theme,
             fits: ['.login-card', '#login-token', '.login-submit', '.login-remember'].every(sel => inside(box(sel))),
             sideways: document.documentElement.scrollWidth > innerWidth + 1,
-            // 输入框里的字和它的底色分得开
+            // The text in the field stands out from its background
             contrast: Math.abs(luma(style.color) - behind(field)),
             font: parseFloat(style.fontSize),
           }
@@ -208,7 +210,7 @@ await withServer(['--require-token'], async ({ baseURL, browser, env, daemon }) 
   }
   await page.setViewportSize({ width: 1180, height: 760 })
 
-  // 一个 token 都没有：谁也登录不了（不是谁都能进）
+  // With no tokens at all, nobody can sign in (it does not mean that everybody can)
   const all = await json('/api/v1/tokens')
   await api('/api/v1/tokens/' + all[0].id, { method: 'DELETE' })
   assert.equal((await api('/api/v1/snapshot')).status, 401)

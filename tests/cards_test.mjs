@@ -1,7 +1,6 @@
-// 三个界面各自的卡片清单，和悬浮窗。
-//   · 设置 → 卡片 里有三张列表：主界面 / 菜单栏面板 / 悬浮窗。拖一行改那个界面的顺序，开关管显示；互不影响。
-//   · 主界面的列表和主界面上直接拖卡片是同一份顺序：哪边改了另一边都跟着变。
-//   · 悬浮窗（?gauge=1）：一列图，默认是功耗 / 频率 / 温度 / CPU；顶栏设置按钮旁边的按钮打开。
+// The card lists of the three surfaces (Settings → Cards: dashboard / menu bar panel / floating window), and the
+// floating window. The lists are independent. The dashboard list and the cards dragged on the dashboard are one order.
+// Floating window (?gauge=1): one column of charts, by default power / frequency / temperature / CPU.
 import assert from 'node:assert/strict'
 import { settle, withUi } from './ui_fixture.mjs'
 
@@ -25,7 +24,6 @@ await withUi(async page => {
   const rows = surface => list(surface).locator('.card-row').evaluateAll(els => els.map(el => el.dataset.cardId))
   const on = surface => list(surface).locator('.card-row[data-on="true"]').evaluateAll(els => els.map(el => el.dataset.cardId))
   const cards = () => page.locator('.grid .grid-item .card').evaluateAll(els => els.map(el => el.dataset.card))
-  // 拖列表里的一行到另一行的位置
   const dragRow = async (surface, from, to) => {
     const a = await row(surface, from).boundingBox()
     const b = await row(surface, to).boundingBox()
@@ -48,7 +46,7 @@ await withUi(async page => {
     assert.equal(await buttons.first().getAttribute('aria-label'), 'Floating window')
     const [gauge, gear] = [await buttons.first().boundingBox(), await buttons.last().boundingBox()]
     assert.ok(gear.x - (gauge.x + gauge.width) < 16 && Math.abs(gauge.y - gear.y) < 2, 'the two buttons are side by side')
-    // 浏览器里（没有“文档画中画”的）：开一个小窗
+    // In a browser without Document Picture-in-Picture, a small window opens
     await page.evaluate(() => { delete window.documentPictureInPicture; Object.defineProperty(window, 'documentPictureInPicture', { value: undefined, configurable: true }) })
     const [popup] = await Promise.all([page.waitForEvent('popup'), buttons.first().click()])
     await popup.waitForURL(/[?&]gauge=1/)
@@ -58,7 +56,7 @@ await withUi(async page => {
 
   console.log('Three lists, their defaults')
   await openSettings()
-  // 频率要等采样器有了第一个读数才有（服务刚起来的头一两秒没有）
+  // The frequency row appears only after the sampler has its first reading (a second or two after the server starts)
   if (hasFreq) await row('main', 'freq').waitFor()
   assert.deepEqual(await page.locator('.card-list').evaluateAll(els => els.map(el => el.dataset.surface)), ['main', 'panel', 'gauge'])
   assert.deepEqual(await page.locator('.card-list-title').allTextContents(), ['Dashboard', 'Menu bar panel', 'Floating window'])
@@ -67,7 +65,7 @@ await withUi(async page => {
     const fixed = ['cpu', 'mem', 'gpu', 'power', 'temp', ...(hasFans ? ['fan'] : []), ...disks, 'net', 'proc', ...(hasFreq ? ['freq'] : [])]
     assert.deepEqual(main.filter(id => id !== 'battery'), fixed, 'the dashboard list is the built-in order, one row per disk')
     assert.deepEqual((await on('main')).filter(id => id !== 'battery'), fixed.filter(id => id !== 'freq'), 'everything but the frequency card is on')
-    // 面板和悬浮窗里硬盘是合在一张卡里的
+    // In the panel and the floating window the disks share one card
     const panel = await rows('panel')
     assert.ok(panel.includes('disks') && !panel.some(id => id.startsWith('disk-')))
     assert.deepEqual((await on('panel')).includes('freq'), false)
@@ -77,7 +75,6 @@ await withUi(async page => {
     assert.deepEqual(await on('gauge'), first, 'and shows only those')
     assert.ok(gauge.includes('disks') && gauge.includes('mem') && gauge.includes('net'))
   }
-  // 行里：把手、名字、开关；名字不溢出
   for (const surface of ['main', 'panel', 'gauge']) {
     const first = list(surface).locator('.card-row').first()
     assert.equal(await first.locator('.card-row-grip').count(), 1)
@@ -87,7 +84,7 @@ await withUi(async page => {
 
   console.log('Each list is independent')
   {
-    // 面板里关掉 GPU：只动面板的清单
+    // GPU off in the panel: only the panel's list changes
     const body = await saved(() => row('panel', 'gpu').locator('.toggle').click())
     assert.deepEqual(Object.keys(body).sort(), ['panel_hidden', 'panel_order'])
     assert.ok(body.panel_hidden.includes('gpu'))
@@ -97,11 +94,11 @@ await withUi(async page => {
     assert.deepEqual([cfg.hidden_cards, cfg.card_order, cfg.gauge_order, cfg.gauge_hidden], [[], [], [], []], 'the other two lists are untouched')
   }
   {
-    // 悬浮窗里把内存打开、拖到最前面
+    // Floating window: switch Memory on and drag it to the top
     await saved(() => row('gauge', 'mem').locator('.toggle').click())
     assert.equal(await row('gauge', 'mem').getAttribute('data-on'), 'true')
     await dragRow('gauge', 'mem', 'power')
-    // 拖的过程中：这一行跟着指针，别的行让出位置，还没保存
+    // Mid-drag: the row follows the pointer, the other rows make room, nothing is saved yet
     assert.ok(await row('gauge', 'mem').evaluate(el => el.classList.contains('dragging') && /translateY\(-\d/.test(el.style.transform)))
     assert.match(await row('gauge', 'power').evaluate(el => el.style.transform), /translateY\(\d/)
     const body = await saved(() => page.mouse.up())
@@ -113,12 +110,12 @@ await withUi(async page => {
     assert.equal((await rows('panel'))[0], 'cpu', 'nor did the panel list')
   }
   {
-    // 键盘：把手上按方向键
+    // Keyboard: arrow keys on the grip
     await row('panel', 'mem').locator('.card-row-grip').focus()
     const body = await saved(() => page.keyboard.press('ArrowUp'))
     assert.deepEqual(body.panel_order.slice(0, 2), ['mem', 'cpu'])
     assert.deepEqual((await rows('panel')).slice(0, 2), ['mem', 'cpu'])
-    // 第一行再往上没有地方去：不保存
+    // The first row cannot go further up: nothing is saved
     await row('panel', 'mem').locator('.card-row-grip').focus()
     await page.keyboard.press('ArrowUp')
     await page.waitForTimeout(200)
@@ -127,14 +124,15 @@ await withUi(async page => {
 
   console.log('Dashboard list <-> dashboard, both ways')
   {
-    // 列表里把“网络”拖到“内存”的位置 → 主界面上网络排到内存前面
+    // Network dragged to Memory's place in the list → Network comes before Memory on the dashboard
     await row('main', 'net').scrollIntoViewIfNeeded()
     await dragRow('main', 'net', 'mem')
     const body = await saved(() => page.mouse.up())
     assert.deepEqual(body.card_order.slice(0, 3), ['cpu', 'net', 'mem'])
     await openDashboard()
     assert.deepEqual((await cards()).slice(0, 3), ['cpu', 'net', 'mem'])
-    // 主界面上把温度卡拖到功耗卡前面 → 列表里温度也排到功耗前面；没显示的频率卡留在原位
+    // Temperature card dragged before the power card on the dashboard → the same order in the list; the hidden
+    // frequency card keeps its place
     const temp = page.locator('[data-card="temp"]')
     await temp.scrollIntoViewIfNeeded()
     const [src, dst] = [await temp.boundingBox(), await page.locator('[data-card="power"]').boundingBox()]
@@ -154,7 +152,7 @@ await withUi(async page => {
     }
     await page.locator('.grid-item.dragging').waitFor({ state: 'detached' })
     await settle(page)
-    await page.waitForTimeout(450) // 拖完 400ms 内的点击会被吞掉
+    await page.waitForTimeout(450) // a click within 400 ms after a drag is swallowed
     const dashboard = await cards()
     await openSettings()
     assert.deepEqual((await on('main')), dashboard, 'the list shows the cards in the order they are on the dashboard')
@@ -169,7 +167,7 @@ await withUi(async page => {
     assert.equal(await row('panel', 'custom-cpu.load1').getAttribute('data-on'), 'true')
     assert.equal(await row('gauge', 'custom-cpu.load1').getAttribute('data-on'), 'false', 'new cards are off in the floating window')
     assert.match(await row('main', 'custom-cpu.load1').locator('.card-row-name').textContent(), /Load average/)
-    // 主界面上它和别的卡片一样在格子里、能排序：拖到列表最前面
+    // On the dashboard it is in the grid and can be sorted like any other card: move it to the top of the list
     await row('main', 'custom-cpu.load1').scrollIntoViewIfNeeded()
     await row('main', 'custom-cpu.load1').locator('.card-row-grip').focus()
     for (let i = (await rows('main')).indexOf('custom-cpu.load1'); i > 0; i--) await saved(() => page.keyboard.press('ArrowUp'))
@@ -222,7 +220,7 @@ await withUi(async page => {
         stacked: items.every((r, i) => i === 0 || r.top >= items[i - 1].bottom),
         heights: items.map(r => Math.round(r.height)),
         overflow: document.documentElement.scrollWidth - innerWidth,
-        // 一行里：标题在左、读数在右，不叠在一起；下面是图
+        // In a row: title on the left, reading on the right, no overlap; the chart is below
         rows: [...document.querySelectorAll('.grid-item .card')].map(card => {
           const [title, value, chart] = [box(card.querySelector('.card-head')), box(card.querySelector('.card-value')), box(card.querySelector('.spark, .card-charts'))]
           return { id: card.dataset.card, apart: title.right <= value.left + 1, sameRow: Math.abs((title.top + title.bottom) / 2 - (value.top + value.bottom) / 2) < 18, chartBelow: chart.top >= value.bottom - 1, chartHeight: Math.round(chart.height), inside: value.right <= box(card).right }
@@ -240,15 +238,15 @@ await withUi(async page => {
       assert.ok(r.chartBelow && r.chartHeight >= 40, `${theme}: ${r.id} chart fills the rest of the card (${r.chartHeight}px)`)
     }
     assert.deepEqual([layout.readOnly, layout.foot], [0, 0])
-    // 只读：点卡片不展开
+    // Read-only: a click on a card does not expand it
     await page.locator('[data-card="power"]').click()
     assert.equal(await page.locator('.modal').count(), 0)
-    // 顶上一行：名字、一句话概况、回到完整界面
+    // Top row: name, one-line summary, back to the full window
     assert.match(await page.locator('.gauge-head .panel-summary').textContent(), /CPU \d+% · MEM [\d.]+ GB/)
     assert.equal(await page.locator('.gauge-head .gauge-full').getAttribute('aria-label'), 'Full window')
   }
   {
-    // 浏览器里“完整界面”回到主界面
+    // In a browser, "Full window" goes back to the dashboard
     await Promise.all([page.waitForURL(url => !url.search.includes('gauge')), page.locator('.gauge-full').click()])
     await page.locator('.topbar').waitFor()
   }
@@ -256,7 +254,8 @@ await withUi(async page => {
   console.log('Inside the app the buttons hand over to the native side')
   {
     const actions = []
-    // App 里这些导航被原生一侧拦下、页面留在原地；这里用 204 模拟（浏览器收到 204 也留在原地）
+    // In the app the native side intercepts these navigations and the page stays where it is. A 204 imitates that
+    // (a browser also stays on the page after a 204).
     await page.route('**/__panel/**', route => { actions.push(new URL(route.request().url()).pathname); return route.fulfill({ status: 204 }) })
     await page.setViewportSize({ width: 1180, height: 820 })
     await page.goto('/?app=1')
@@ -265,7 +264,7 @@ await withUi(async page => {
     assert.equal(await page.locator('.topbar').count(), 1, 'the page stays where it is')
     await page.goto('/?gauge=1&app=1')
     await page.locator('[data-card="power"] .spark-line').first().waitFor()
-    // 悬浮窗把内容高度报给原生一侧（窗口高度跟着卡片数走）
+    // The floating window reports its content height to the native side (the window height follows the card count)
     await page.waitForTimeout(700)
     const wanted = await page.evaluate(() => {
       const main = document.querySelector('.app.gauge .main')

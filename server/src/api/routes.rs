@@ -1,6 +1,7 @@
-//! 路由：/api/v1/* + WS /api/v1/stream + /metrics + SPA。
-//! 鉴权：loopback 豁免；远程需出示任意一个访问 token（?token= / Authorization: Bearer / X-Vitals-Token）。
-//! /api/v1/auth 不鉴权（登录页用它问“我登录了吗”）；/api/v1/tokens* 只有本机能用。
+//! Routes: `/api/v1/*`, the WebSocket `/api/v1/stream`, `/metrics` and the SPA.
+//! Auth: loopback is exempt; a remote request must present an access token (`?token=`,
+//! `Authorization: Bearer` or `X-Vitals-Token`). `/api/v1/auth` needs no auth (the sign-in page asks it
+//! whether it is signed in); `/api/v1/tokens*` is loopback only.
 
 use std::sync::Arc;
 
@@ -44,13 +45,9 @@ pub fn router(state: Arc<AppState>) -> Router {
         .with_state(state)
 }
 
-// ---- token 鉴权 ----
-
-/// 统一鉴权中间件：/api/v1/* 与 /metrics 全部走这里（SPA 静态资源不走）。
-/// loopback 豁免；远程需 token（?token= / Authorization: Bearer / X-Vitals-Token）。
-/// 以前各 handler 自查，漏了 GET /config（响应含 token）、/device、/collectors、/metrics，
-/// 且 /history、POST /config 不认 ?token=。handler 内的自查保留作纵深防御。
-/// 例外：POST /api/v1/annotations 允许 token 放在 JSON body 里，中间件读不到 body，交给 handler 自查。
+/// Auth for all of `/api/v1/*` and `/metrics` (not the SPA's static files). Handlers that check again do
+/// so as defence in depth. Exception: `POST /api/v1/annotations` may carry the token in its JSON body,
+/// which the middleware cannot read, so that handler checks for itself.
 async fn require_auth(
     State(state): State<Arc<AppState>>,
     axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
@@ -74,7 +71,7 @@ async fn require_auth(
     }
 }
 
-/// 从原始 query string 取一个参数（含 %XX 解码；token 是 hex，解码只为稳妥）
+/// Reads one parameter from the raw query string and percent-decodes it.
 fn query_param(query: &str, key: &str) -> Option<String> {
     for pair in query.split('&') {
         let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
@@ -100,7 +97,7 @@ fn query_param(query: &str, key: &str) -> Option<String> {
     None
 }
 
-/// 请求里出示的密钥：`?token=` / `Authorization: Bearer` / `X-Vitals-Token`，按这个顺序取第一个
+/// The secret a request presents: `?token=`, then `Authorization: Bearer`, then `X-Vitals-Token`; the first one found wins.
 fn presented_token(headers: &HeaderMap, query_token: Option<&str>) -> Option<String> {
     if let Some(t) = query_token.filter(|t| !t.is_empty()) {
         return Some(t.to_string());
@@ -111,16 +108,15 @@ fn presented_token(headers: &HeaderMap, query_token: Option<&str>) -> Option<Str
     headers.get("x-vitals-token").and_then(|v| v.to_str().ok()).map(|t| t.trim().to_string())
 }
 
-/// 远程请求带的密钥是不是某个访问 token。一个 token 都没有时谁也过不了（不是“谁都能过”）。
+/// Whether the presented secret is an access token. With no tokens configured nobody passes (not everybody).
 fn token_ok(state: &AppState, headers: &HeaderMap, query_token: Option<&str>) -> bool {
-    // loopback 由调用方判断；这里只验 token
+    // Loopback is the caller's business; only the token is checked here.
     presented_token(headers, query_token).is_some_and(|t| state.check_token(&t).is_some())
 }
 
-// ---- 登录页用的自检 + 访问 token 的管理 ----
-
-/// 登录页的第一问：这个请求算不算已登录。不在鉴权中间件后面——没登录的设备也要能问。
-/// 回答里带着界面风格、明暗和语言，登录页在登录前就能长得和桌面上一样；不带任何别的信息。
+/// The sign-in page's first question: is this request signed in? Not behind the auth middleware, because a
+/// device that is not signed in must be able to ask. The answer carries the theme, colour scheme and
+/// language so that the sign-in page can match the desktop, and nothing else.
 async fn auth_check(
     State(state): State<Arc<AppState>>,
     axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
@@ -128,12 +124,13 @@ async fn auth_check(
     Query(q): Query<TokenQuery>,
 ) -> Response {
     let local = addr.ip().is_loopback();
-    // 本机的连接不受局域网开关管（--require-token 时本机也要 token，但总是够得着）
+    // The LAN switch does not apply to a loopback connection (under --require-token it still needs a token).
     let lan = local || state.remote_allowed();
     let presented = presented_token(&headers, q.token.as_deref());
     let ok = state.trusted(&addr) || (lan && presented.as_deref().is_some_and(|t| state.check_token(t).is_some()));
     if !ok && presented.is_some() {
-        // 猜错了慢一点回答。256 位的密钥本来就猜不动，这只是不给人白白刷接口。
+        // Answer a wrong guess slowly. A 256-bit secret cannot be guessed anyway; this only discourages
+        // hammering the endpoint.
         tokio::time::sleep(tokio::time::Duration::from_millis(400)).await;
     }
     let cfg = state.config.read().unwrap();
@@ -148,7 +145,8 @@ async fn auth_check(
     .into_response()
 }
 
-/// token 的管理只在这台 Mac 上做：远程设备即使登录了也看不到别的 token，更不能生成、轮换、删除。
+/// Tokens are managed on this Mac only: a signed-in remote device cannot see the other tokens, or create,
+/// rotate or delete any.
 fn tokens_local_only(addr: &std::net::SocketAddr) -> Option<Response> {
     (!addr.ip().is_loopback()).then(|| (StatusCode::FORBIDDEN, "tokens are managed on the Mac itself").into_response())
 }
@@ -233,8 +231,6 @@ async fn delete_token(
     save_tokens(&state).unwrap_or_else(|| tokens_response(&state))
 }
 
-// ---- handlers ----
-
 async fn snapshot(
     State(state): State<Arc<AppState>>,
     axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
@@ -246,7 +242,8 @@ async fn snapshot(
     }
     let mut snap = state.snapshot();
     snap.config_rev = state.config_rev.load(std::sync::atomic::Ordering::Relaxed);
-    // 固定序列 + 当前每块盘的读/写（按盘名；前端在 WS 帧停更时靠这份数据画逐盘图）
+    // The default series plus read/write for each current disk, by disk name: the front end draws the
+    // per-disk charts from this when WebSocket frames stop arriving.
     let disk_names: Vec<String> = snap
         .disk
         .devices
@@ -279,7 +276,7 @@ async fn smart_report(
 }
 
 async fn device(State(state): State<Arc<AppState>>) -> Json<crate::types::DeviceInfo> {
-    // 最近一次采样里的那份会刷新（可用空间、运行时间）；还没采到第一轮就用启动时的
+    // The copy in the latest sample is refreshed (free space, uptime); before the first sample, use the startup copy.
     let latest = state.last_snapshot.lock().unwrap().device.clone();
     Json(if latest.model.is_empty() { state.device.clone() } else { latest })
 }
@@ -295,7 +292,7 @@ struct HistoryQuery {
     from: i64,
     to: i64,
     #[serde(default)]
-    step: Option<String>, // "auto" 或数字
+    step: Option<String>, // "auto" or a number of seconds
 }
 
 async fn history(
@@ -304,7 +301,7 @@ async fn history(
     headers: HeaderMap,
     Query(q): Query<HistoryQuery>,
 ) -> Response {
-    // 鉴权由 require_auth 中间件统一做（这里旧的自查不认 ?token=，已移除）
+    // Auth is done by the require_auth middleware.
     let _ = (&addr, &headers);
     let series: Vec<String> = q.series.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
     if series.is_empty() {
@@ -323,14 +320,13 @@ async fn history(
     }
 }
 
-/// 导出（R2.3 Feature #4）：?series=a,b&from&to&format=csv|json&filename=
 #[derive(Deserialize)]
 struct ExportQuery {
     series: String,
     from: i64,
     to: i64,
     #[serde(default)]
-    format: Option<String>, // csv（默认）| json
+    format: Option<String>, // "csv" (default) or "json"
     #[serde(default)]
     step: Option<String>,
     #[serde(default)]
@@ -361,7 +357,6 @@ async fn export(
     let (ctype, body): (&str, String) = if fmt == "json" {
         ("application/json", serde_json::to_string_pretty(&serde_json::json!({ "step_s": step_s, "series": data })).unwrap_or_default())
     } else {
-        // CSV：ts 列 + 每序列一列（按序列名排序，时间轴取并集首序列）
         let mut names: Vec<&String> = data.keys().collect();
         names.sort();
         let mut csv = String::from("ts");
@@ -370,7 +365,7 @@ async fn export(
             csv.push_str(n);
         }
         csv.push('\n');
-        // 以最长序列为时间轴
+        // The longest series sets the number of rows.
         let longest = names.iter().map(|n| data.get(*n).map_or(0, |v| v.len())).max().unwrap_or(0);
         for i in 0..longest {
             csv.push_str(&format!("{}", q.from + (i as i64) * step_s as i64));
@@ -473,7 +468,7 @@ struct ConfigPatch {
     dock_icon: Option<bool>,
 }
 
-/// config 富化响应（get/post 共用）：About 页 "服务与访问" 卡数据（DESIGN §5）
+/// The config plus live service facts (LAN URL, start time, build); shared by GET and POST.
 fn config_response(state: &Arc<AppState>) -> axum::response::Response {
     let cfg = state.config.read().unwrap().clone();
     let lan_ip = local_lan_ip().unwrap_or_else(|| "127.0.0.1".to_string());
@@ -535,7 +530,7 @@ async fn post_config(
     headers: HeaderMap,
     Json(patch): Json<ConfigPatch>,
 ) -> Response {
-    // 鉴权由 require_auth 中间件统一做（这里旧的自查不认 ?token=，已移除）
+    // Auth is done by the require_auth middleware.
     let _ = (&addr, &headers);
     {
         let mut cfg = state.config.write().unwrap();
@@ -607,10 +602,10 @@ async fn post_config(
         if let Err(e) = cfg.save() {
             return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
         }
-        // 还握着写锁时加版本号：读到新版本号的一定读得到新内容
+        // Bump the revision while still holding the write lock: whoever reads the new revision is sure to
+        // read the new content.
         state.config_rev.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-    // LaunchAgent 开关（DESIGN §5 开机自启）
     if let Some(on) = patch.autostart {
         let lan = state.lan_effective();
         let r = if on { crate::service::install(lan) } else { crate::service::uninstall() };
@@ -625,8 +620,6 @@ async fn collectors(State(state): State<Arc<AppState>>) -> Json<Vec<crate::types
     Json(state.snapshot().collectors)
 }
 
-// ---- WS ----
-
 async fn ws_stream(
     ws: WebSocketUpgrade,
     State(state): State<Arc<AppState>>,
@@ -634,7 +627,7 @@ async fn ws_stream(
     headers: HeaderMap,
     Query(q): Query<TokenQuery>,
 ) -> Response {
-    // 远程连接记下它是凭哪个 token 进来的：这个 token 被删掉或轮换后，流也跟着断
+    // Remember which token a remote connection came in with: when that token is removed or rotated, the stream ends too.
     let remote = !addr.ip().is_loopback();
     let session = presented_token(&headers, q.token.as_deref()).and_then(|t| state.check_token(&t).map(|id| (id, t)));
     if !state.trusted(&addr) && session.is_none() {
@@ -648,7 +641,6 @@ async fn handle_ws(mut socket: axum::extract::ws::WebSocket, state: Arc<AppState
     use axum::extract::ws::Message;
     use futures::StreamExt;
     let mut rx = state.tx.subscribe();
-    // 首帧：当前快照
     if let Ok(f) = rx.recv().await {
         if socket.send(Message::Text(serde_json::to_string(&f).unwrap_or_default().into())).await.is_err() {
             return;
@@ -659,7 +651,7 @@ async fn handle_ws(mut socket: axum::extract::ws::WebSocket, state: Arc<AppState
             r = rx.recv() => {
                 match r {
                     Ok(f) => {
-                        // LAN 关掉后，远程客户端已升级的流到此为止
+                        // Once LAN access is turned off, a remote client's open stream ends here.
                         if remote && !state.remote_allowed() { break; }
                         if let Some((id, secret)) = &session {
                             if !state.token_alive(id, secret) { break; }
@@ -683,8 +675,6 @@ async fn handle_ws(mut socket: axum::extract::ws::WebSocket, state: Arc<AppState
         }
     }
 }
-
-// ---- Prometheus ----
 
 async fn metrics(State(state): State<Arc<AppState>>) -> Response {
     let snap = state.snapshot();
@@ -726,15 +716,13 @@ async fn metrics(State(state): State<Arc<AppState>>) -> Response {
     (StatusCode::OK, headers, out).into_response()
 }
 
-// ---- SPA ----
-
 async fn spa(uri: axum::http::Uri, State(state): State<Arc<AppState>>) -> Response {
     let path = uri.path().trim_start_matches('/');
     let path = if path.is_empty() { "index.html" } else { path };
     if path.starts_with("api/") {
         return StatusCode::NOT_FOUND.into_response();
     }
-    // SPA fallback：非资产路径回 index.html
+    // SPA fallback: a path that is not an asset gets index.html.
     let resp = build_spa_response(path);
     if resp.status() == StatusCode::NOT_FOUND && !path.contains('.') {
         return build_spa_response("index.html");
@@ -742,9 +730,7 @@ async fn spa(uri: axum::http::Uri, State(state): State<Arc<AppState>>) -> Respon
     let _ = state;
     resp
 }
-// ---- powermetrics sudo 授权（osascript 管理员弹窗 → sudoers.d 免密）----
 
-/// 特权助手状态（补22）：plist 装了没 / socket 活着没
 async fn helper_status(
     State(state): State<Arc<AppState>>,
     axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
@@ -759,8 +745,8 @@ async fn helper_status(
     Json(serde_json::json!({ "installed": installed, "socket": socket })).into_response()
 }
 
-/// 安装 root LaunchDaemon（补22）：helper 二进制从 App Resources 拷到
-/// /Library/PrivilegedHelperTools + plist + launchctl bootstrap；一次管理员弹窗。
+/// Installs the root LaunchDaemon: copies the helper binary from the app's Resources to
+/// /Library/PrivilegedHelperTools, writes the plist and runs `launchctl bootstrap`. One administrator prompt.
 async fn helper_install(
     State(state): State<Arc<AppState>>,
     axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
@@ -818,9 +804,6 @@ async fn power_sudo(
     }
 }
 
-
-// ---- 前端 JS 错误遥测（白屏排查：window.onerror/ErrorBoundary 都打到这里）----
-
 async fn client_log(
     State(state): State<Arc<AppState>>,
     axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
@@ -831,7 +814,7 @@ async fn client_log(
     if !state.trusted(&addr) && !token_ok(&state, &headers, q.token.as_deref()) {
         return (StatusCode::UNAUTHORIZED, "token required").into_response();
     }
-    // 追加到 client-errors.log（限长 512KB，超了截断重写）
+    // Errors reported by the front end (window.onerror, ErrorBoundary) go to client-errors.log, rotated at 512 KB.
     let path = match crate::app_support_dir() {
         Ok(d) => d.join("client-errors.log"),
         Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, "no support dir").into_response(),
@@ -862,10 +845,10 @@ mod tests {
         assert_eq!(query_param("token=a%2Fb&x=1", "token").as_deref(), Some("a/b"));
         assert_eq!(query_param("series=cpu.util&from=1", "token"), None);
         assert_eq!(query_param("", "token"), None);
-        // 残缺的 % 序列原样保留，不 panic
+        // A broken % sequence is kept as is, without a panic.
         assert_eq!(query_param("token=ab%", "token").as_deref(), Some("ab%"));
         assert_eq!(query_param("token=%zz", "token").as_deref(), Some("%zz"));
-        // 前缀相同的键不误匹配
+        // A key that only shares a prefix does not match.
         assert_eq!(query_param("token2=x", "token"), None);
     }
 }

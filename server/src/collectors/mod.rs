@@ -1,4 +1,4 @@
-//! 采集器集合：1Hz tick，各采集器独立降级（任一失败只影响对应卡片，DESIGN §4）。
+//! The collector set, sampled on a 1 Hz tick. Each collector degrades on its own: a failure affects only its card.
 
 pub mod batt;
 mod command;
@@ -36,7 +36,6 @@ pub use temp::TempCollector;
 pub use thermal::thermal_state;
 pub use wifi::WifiCollector;
 
-/// 负载平均 1/5/15（getloadavg，libc）
 fn load_avg() -> [f64; 3] {
     unsafe {
         let mut l = [0.0f64; 3];
@@ -48,9 +47,10 @@ fn load_avg() -> [f64; 3] {
     }
 }
 
-/// 完整诊断文本：机型 / 系统版本、HID 温度传感器及分组、SMC 键、逐盘容量与可用空间、powermetrics
-/// 支持的 sampler（以 root 运行时再带一个样本）。在没验证过的机型或系统版本上跑一遍、把输出贴回来，
-/// 就能看出哪条路径没走通。只读，不需要 root，不起服务。
+/// The full diagnostic text: model / OS version, HID temperature sensors and their groups, SMC keys,
+/// per-disk size and free space, and the samplers powermetrics supports (plus one sample when run as root).
+/// Run it on an unverified model or OS version to see which path failed. Read-only: it needs no root and
+/// starts no server.
 pub fn probe_report() -> String {
     use crate::ffi::mach::sysctl_str;
     let mut out = String::new();
@@ -76,8 +76,9 @@ pub fn probe_report() -> String {
     out
 }
 
-/// 已知的无风扇机型标识（exelban/stats SystemKit 的机型表）：MacBook Air M1–M5、MacBook Neo。
-/// 只有 M1 的 Air 带 "MacBookAir" 前缀，M2 起统一成 "MacNN,M"，看不出产品线。
+/// Model identifiers known to be fanless (from the model table in exelban/stats SystemKit): MacBook Air
+/// M1–M5 and MacBook Neo. Only the M1 Air has the "MacBookAir" prefix; from M2 on the identifier is
+/// "MacNN,M" and does not name the product line.
 const FANLESS_MODELS: &[&str] = &[
     "MacBookAir10,1", // Air M1
     "Mac14,2", "Mac14,15", // Air M2 13" / 15"
@@ -87,9 +88,10 @@ const FANLESS_MODELS: &[&str] = &[
     "Mac17,5", // MacBook Neo (A18 Pro)
 ];
 
-/// 无风扇判定。正路是 SMC：没有 FNum 键或 FNum=0（`smc_fanless`）。SMC 整个读不到时才退到
-/// 产品名（设备树 product-name，如 "MacBook Air (13-inch, M2, 2022)"）和机型名单——名单管不到
-/// 以后的新机型，产品名能管到新的 Air。
+/// Whether the machine is fanless. The primary source is SMC: no FNum key, or FNum = 0 (`smc_fanless`).
+/// Only when SMC is unreadable do the product name (device tree product-name, e.g.
+/// "MacBook Air (13-inch, M2, 2022)") and the model list decide. The list cannot cover future models;
+/// the product name covers new Airs.
 fn fans_fanless(smc_fanless: bool, model: &str, product_name: &str) -> bool {
     smc_fanless
         || model.starts_with("MacBookAir")
@@ -98,7 +100,6 @@ fn fans_fanless(smc_fanless: bool, model: &str, product_name: &str) -> bool {
         || product_name.contains("MacBook Neo")
 }
 
-/// 一次 tick 的全部采集结果
 #[derive(Debug, Default)]
 pub struct SampledParts {
     pub cpu: CpuMetrics,
@@ -119,8 +120,8 @@ pub struct SampledParts {
     pub proc_count: u32,
     pub thread_count: u32,
     pub tcp: u32,
-    /// 设备信息的当前副本：静态字段同启动时，根卷容量 / 可用空间随磁盘扫描每 60s 刷新，
-    /// uptime 每轮刷新。（`CollectorSet::device` 也是这一份。）
+    /// The current device information. Static fields are as at startup; root volume size / free space
+    /// refresh with the disk scan every 60 s, and uptime every tick. Same data as `CollectorSet::device`.
     pub device: DeviceInfo,
 }
 
@@ -137,7 +138,8 @@ pub struct CollectorSet {
     pub ssd: SsdCollector,
     pub wifi: WifiCollector,
     pub device: DeviceInfo,
-    /// 要起子进程的那一半设备信息，后台线程取完从这里送回来；并进 `device` 后置 None
+    /// The half of the device information that needs subprocesses arrives here from a background thread.
+    /// None once it is merged into `device`.
     device_details: Option<std::sync::mpsc::Receiver<device::DeviceDetails>>,
 }
 
@@ -166,12 +168,11 @@ impl CollectorSet {
         }
     }
 
-    /// 采样一轮。dt = 距上轮秒数；power_state = powermetrics 共享状态。
+    /// Samples one tick. `dt` is the time since the previous tick in seconds; `power_state` is the shared powermetrics state.
     pub fn sample(&mut self, dt: f64, power_state: &Mutex<PowerState>) -> SampledParts {
         let mut diags = Vec::new();
         let trace = std::env::var("VITALS_TRACE").is_ok();
 
-        // CPU（总 + 逐核 + P/E 推导）
         if trace { eprintln!("[trace] cpu.sample"); }
         let (util, per_core, p_res, e_res, cpu_ok) = self.cpu.sample();
         diags.push(if cpu_ok {
@@ -180,7 +181,6 @@ impl CollectorSet {
             CollectorDiag { name: "cpu".into(), status: "missing".into(), detail: "host_processor_info failed".into() }
         });
 
-        // 温度（HID AppleVendor）
         if trace { eprintln!("[trace] temp.sample"); }
         let temps = self.temp.sample();
         let group_max = |g: &str| temps.iter().filter(|t| t.group == g).map(|t| t.temp_c).fold(None, |a: Option<f64>, v| Some(a.map_or(v, |x| x.max(v))));
@@ -193,16 +193,16 @@ impl CollectorSet {
             CollectorDiag { name: "temp(hid)".into(), status: "ok".into(), detail: format!("{} sensors (cpu {}, gpu {})", temps.len(), n("cpu"), n("gpu")) }
         });
 
-        // SMC（进程内直接读，普通用户态即可）：风扇、整机板级功率、GPU 温度键。
-        // 读不到的项回落到特权助手广播的同名数据（root 上下文），再回落到推断。
+        // SMC is read in-process (user space is enough): fans, board power, GPU temperature keys.
+        // Anything unreadable falls back to the same data broadcast by the privileged helper, then to inference.
         if trace { eprintln!("[trace] smc.sample"); }
         let smc = self.smc.sample();
-        // CPU 温度后备：HID 那边一个 CPU 传感器都没有时，改读 SMC 的 Tp* / Te* 核心温度键
-        // （各代机型都有，macmon 在 macOS 14+ 上就是走这条路）。HID 有 CPU 传感器时不读。
+        // CPU temperature fallback: when HID has no CPU sensor at all, read the SMC Tp* / Te* core temperature
+        // keys (present on every generation). They are not read when HID has CPU sensors.
         let smc_cpu_temps = if cpu_temp.is_none() { self.smc.cpu_temps() } else { Vec::new() };
         let cpu_temp = cpu_temp.or_else(|| smc_cpu_temps.iter().map(|(_, v)| *v).fold(None, |a: Option<f64>, v| Some(a.map_or(v, |x| x.max(v)))));
         let fans_known: Option<Vec<FanMetrics>> = smc.fans.clone().or_else(crate::collectors::power::helper_fans);
-        // Some(空) = SMC 明确报告 FNum=0 → 无风扇机型（任何机型）
+        // Some(empty): SMC reports FNum = 0 → a fanless machine, whatever the model.
         let smc_fanless = matches!(&fans_known, Some(v) if v.is_empty());
         let mut fans = fans_known.unwrap_or_default();
         diags.push(if self.smc.available {
@@ -215,11 +215,13 @@ impl CollectorSet {
         } else {
             CollectorDiag { name: "smc".into(), status: "missing".into(), detail: self.smc.detail.clone() }
         });
-        // GPU 温度：HID 里名字明确带 GPU 的传感器 > SMC Tg* 键 > HID tdev（temp.rs 已在无 GPU 传感器时把 tdev 归到 gpu）
+        // GPU temperature: HID sensors with "GPU" in the name > SMC Tg* keys > HID tdev (temp.rs puts tdev in
+        // the gpu group when there is no GPU sensor).
         let smc_gpu_temp = smc.gpu_temps.iter().map(|(_, v)| *v).fold(None, |a: Option<f64>, v| Some(a.map_or(v, |x| x.max(v))));
         let hid_gpu_explicit = temps.iter().any(|t| t.group == "gpu" && t.name.to_ascii_lowercase().contains("gpu"));
         let gpu_temp = if hid_gpu_explicit { hid_gpu_temp } else { smc_gpu_temp.or(hid_gpu_temp) };
-        // 诊断里写实际用的来源：各代机型能用的来源不一样（基础款 M1 有 "GPU MTR" HID 传感器，其余靠 SMC Tg*）
+        // The diagnostic names the source actually used; it differs by generation (the base M1 has "GPU MTR"
+        // HID sensors, the others rely on SMC Tg*).
         let gpu_temp_src = if gpu_temp.is_none() {
             "temp: no sensor".to_string()
         } else if hid_gpu_explicit {
@@ -230,12 +232,10 @@ impl CollectorSet {
             "temp via HID tdev".to_string()
         };
 
-        // 内存
         if trace { eprintln!("[trace] mem.sample"); }
         let mem = self.mem.sample(dt);
         diags.push(CollectorDiag { name: "mem".into(), status: "ok".into(), detail: format!("pressure={}", mem.pressure) });
 
-        // 磁盘（聚合 + 逐盘）
         if trace { eprintln!("[trace] disk.sample"); }
         let (r, w, disk_ok, disk_devs) = self.disk.sample(dt);
         diags.push(if disk_ok {
@@ -244,31 +244,28 @@ impl CollectorSet {
             CollectorDiag { name: "disk".into(), status: "missing".into(), detail: "no IOBlockStorageDriver services".into() }
         });
 
-        // 网络
         if trace { eprintln!("[trace] net.sample"); }
         let tcp = self.net.tcp_established();
         let net = self.net.sample(dt);
         diags.push(CollectorDiag { name: "net".into(), status: if net.is_empty() { "missing".into() } else { "ok".into() }, detail: format!("{} interfaces", net.len()) });
 
-        // 电池
         if trace { eprintln!("[trace] batt.sample"); }
         let battery = self.batt.sample();
         diags.push(match &battery {
             Some(b) if b.present => CollectorDiag { name: "battery".into(), status: "ok".into(), detail: format!("pct={:?}", b.pct) },
             Some(_) => CollectorDiag { name: "battery".into(), status: "degraded".into(), detail: "no power source present".into() },
-            // 台式机没有电源条目是正常情况，不是采集失败
+            // A desktop with no power source entry is normal, not a collection failure.
             None if self.batt.absent() => CollectorDiag { name: "battery".into(), status: "ok".into(), detail: "no battery (desktop)".into() },
             None => CollectorDiag { name: "battery".into(), status: "missing".into(), detail: "IOPSCopyPowerSourcesInfo failed".into() },
         });
 
-        // 功耗（powermetrics，sudo）：功耗 + P/E 频率 + GPU 利用率 + 节流
         let ps = power_state.lock().unwrap();
         let package_w = ps.cpu_w;
-        // 整机功率：进程内 SMC 优先，读不到再用特权助手广播的值
+        // Board power: in-process SMC first, then the value broadcast by the privileged helper.
         let board_w = smc.board_w.or(ps.board_w);
         let gpu_power = ps.gpu_w;
         let ane_power = ps.ane_w;
-        // 簇频率按 CPU 序号对到核心类型：freq_p = perflevel0 那一级，freq_e = perflevel1 那一级
+        // Cluster frequencies map to core types by CPU index: freq_p is the perflevel0 level, freq_e the perflevel1 level.
         let freq_p = power::level_freq(&self.cpu.types, &ps, 0);
         let freq_e = power::level_freq(&self.cpu.types, &ps, 1);
         let has_l2 = self.cpu.types.iter().any(|t| t.level == 2);
@@ -283,7 +280,6 @@ impl CollectorSet {
         });
         drop(ps);
 
-        // GPU：利用率 = powermetrics GPU HW active residency（sudo）；无 sudo → None
         diags.push(CollectorDiag {
             name: "gpu".into(), status: if gpu_util.is_some() { "ok".into() } else { "degraded".into() },
             detail: match gpu_util {
@@ -293,16 +289,15 @@ impl CollectorSet {
         });
         diags.push(CollectorDiag { name: "ane".into(), status: "degraded".into(), detail: "util: no path; power via powermetrics".into() });
 
-        // 热状态（NSProcessInfo.thermalState）
         if trace { eprintln!("[trace] thermal"); }
         let thermal = thermal_state();
         if trace { eprintln!("[trace] thermal done: {}", thermal); }
 
-        // SSD 温度+健康（smartctl，60s 慢 tick）
         if trace { eprintln!("[trace] ssd.sample"); }
         let mut ssds = self.ssd.sample();
-        // 没装 smartctl（system_profiler 降级档）时没有盘温：内置盘用 HID 的 NAND 传感器补上——
-        // 它量的就是内置 SSD 的闪存温度。只在恰好一块内置盘、且该盘没有 SMART 温度时才补。
+        // Without smartctl (the system_profiler fallback) there is no disk temperature. For the internal disk,
+        // use the HID NAND sensor, which measures the flash of the internal SSD. Only when there is exactly one
+        // internal disk and it has no SMART temperature.
         if let Some(nand) = group_max("nand") {
             let internal: Vec<&str> = disk_devs.iter().filter(|d| !d.external).map(|d| d.name.as_str()).collect();
             if let [only] = internal[..] {
@@ -317,12 +312,10 @@ impl CollectorSet {
             detail: self.ssd.detail().into(),
         });
 
-        // 进程 Top 表 + 进程/线程总数
         if trace { eprintln!("[trace] proc.sample"); }
         let (processes, proc_count, thread_count) = self.proc.sample();
         diags.push(CollectorDiag { name: "proc".into(), status: "ok".into(), detail: format!("{} procs, {} threads, top {} shown", proc_count, thread_count, processes.len()) });
 
-        // Wi-Fi 链路（CoreWLAN，5s 慢 tick）
         if trace { eprintln!("[trace] wifi.sample"); }
         let wifi = self.wifi.sample();
         diags.push(match &wifi {
@@ -330,14 +323,12 @@ impl CollectorSet {
             None => CollectorDiag { name: "wifi".into(), status: "degraded".into(), detail: "no Wi-Fi interface / not connected".into() },
         });
 
-        // 自监控
         if trace { eprintln!("[trace] selfmon.sample"); }
         let selfmon = self.selfmon.sample(dt);
         diags.push(CollectorDiag { name: "self".into(), status: "ok".into(), detail: format!("cpu={:.1}% rss={:.0}MB", selfmon.cpu_pct, selfmon.rss_mb) });
 
-        // 风扇：SMC 读不到时（极少见）用 CPU 温度推断转速曲线，标 inferred。
-        // 无风扇机型：不合成风扇 → 前端风扇卡隐藏
-        // 无风扇判定：helper 读到 FNum=0（硬件事实，任何机型）优先；没有 helper 时按机型前缀猜
+        // When SMC cannot read the fans (rare), infer the rpm from the CPU temperature and mark it inferred.
+        // A fanless machine gets no synthetic fans, so the front end hides the fan card.
         let fanless = fans_fanless(smc_fanless, &self.device.model, &self.device.product_name);
         let fans_inferred = fans.is_empty();
         if fans_inferred && !fanless {
@@ -348,8 +339,8 @@ impl CollectorSet {
                 "critical" => 3500.0,
                 _ => 0.0,
             };
-            // 补21：M3 Max 近似风扇曲线（用户反馈：风扇明明在转却显示静音——旧曲线 50°C 以下全 0 太保守）。
-            // 40°C 起转：40-55°C 0→2200，55-75 2200→3800，75-95 3800→5200，>95 封顶 5800。
+            // Approximate M3 Max fan curve (rpm), starting at 40 °C: 40–55 °C 0→2200, 55–75 °C 2200→3800,
+            // 75–95 °C 3800→5200, above 95 °C 5800.
             let base = if t < 40.0 {
                 0.0
             } else if t < 55.0 {
@@ -387,12 +378,10 @@ impl CollectorSet {
             all_temps.push(TempSensor { name, temp_c: v, group: "cpu".into() });
         }
 
-        // 设备信息里会变的两项：根卷容量（磁盘扫描线程每 60s 取一次）和 uptime
         if let Some((total, free)) = self.disk.root_storage() {
             self.device.storage_total_gb = total;
             self.device.storage_free_gb = free;
         }
-        // 后台取的那一半设备信息到了就并进来（只会到一次）
         if let Some(rx) = &self.device_details {
             match rx.try_recv() {
                 Ok(details) => {
@@ -452,21 +441,22 @@ mod tests {
 
     #[test]
     fn fanless_from_helper_or_model() {
-        // SMC 报 FNum=0：任何机型都算无风扇
+        // SMC reports FNum = 0: fanless, whatever the model.
         assert!(fans_fanless(true, "Mac16,12", ""));
-        // SMC 读不到：M1 Air 靠机型前缀，M2 起的 Air 机型标识是 MacNN,M，要靠产品名
+        // SMC unreadable: the M1 Air matches by model prefix. From M2 on the Air identifier is MacNN,M, so the
+        // product name decides.
         assert!(fans_fanless(false, "MacBookAir10,1", ""));
         assert!(fans_fanless(false, "Mac14,2", "MacBook Air (13-inch, M2, 2022)"));
         assert!(fans_fanless(false, "Mac16,13", "MacBook Air (15-inch, M4, 2025)"));
-        // 其余机型按有风扇处理（走推断）
+        // Every other model is treated as having fans (the rpm is inferred).
         assert!(!fans_fanless(false, "Mac15,9", "MacBook Pro (16-inch, Nov 2023)"));
         assert!(!fans_fanless(false, "Mac17,14", "Mac Studio (M5 Max)"));
         assert!(!fans_fanless(false, "Mac15,9", ""));
-        // 产品名读不到时还有机型名单；Neo 不是 Air 也没有风扇
+        // Without a product name the model list still applies. The Neo is not an Air, and has no fan either.
         assert!(fans_fanless(false, "Mac17,3", ""));
         assert!(fans_fanless(false, "Mac17,5", "MacBook Neo"));
         assert!(fans_fanless(false, "Mac99,1", "MacBook Air (13-inch, M9)"));
-        // 14 英寸 MacBook Pro 基础款只有一个风扇，但不是无风扇
+        // The base 14-inch MacBook Pro has a single fan; it is not fanless.
         assert!(!fans_fanless(false, "Mac18,1", "MacBook Pro (14-inch, M6)"));
     }
 }

@@ -1,12 +1,11 @@
-//! vitals-helper — root LaunchDaemon（DESIGN「特权助手」，补22）。
+//! vitals-helper: root LaunchDaemon.
 //!
-//! 以 root 身份跑两件事，通过 unix socket `/var/run/vitals-helper.sock`（0666）广播 JSON 行：
-//! 1. powermetrics 流：`--samplers cpu_power,gpu_power,ane_power -i 1000` 逐行 `{"pm":"..."}`；
-//! 2. SMC：风扇 `{"type":"fans","fans":[…]}` 与板级功率 `{"type":"pwr","board_w":w}`，各 1s。
-//!    主进程现在自己也能读 SMC（用户态可读），这两路广播只是它读不到时的后备。
+//! Broadcasts newline-delimited JSON on the unix socket `/var/run/vitals-helper.sock` (0666):
+//! 1. the powermetrics stream (`--samplers cpu_power,gpu_power,ane_power -i 1000`), one `{"pm":"..."}` per line;
+//! 2. SMC, every 1 s: fans `{"type":"fans","fans":[…]}` and board power `{"type":"pwr","board_w":w}`.
+//!    The main process can read SMC from user space itself; these two are a fallback.
 //!
-//! 协议：newline-delimited JSON；客户端连上即收全量广播。攻击面最小：只 spawn powermetrics、
-//! 只读 SMC key，不开 shell。
+//! Every client gets every line. The helper only spawns powermetrics and reads SMC keys; it never runs a shell.
 
 use std::io::{BufRead, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -29,10 +28,10 @@ fn broadcast(clients: &Clients, line: &str) {
     *guard = kept;
 }
 
-// ---- SMC（实现在 lib：vitalsd::collectors::smc，80 字节协议；主进程用的是同一份）----
 use vitalsd::collectors::smc::{read_board_power, read_fans, Smc};
 
-/// 每线程长期持有一条 SMC 连接（不要每 tick 重开：连接泄漏会让内核 SMC client 饱和后全 hang）
+/// One long-lived SMC connection per thread. Reopening it every tick leaks connections until the
+/// kernel's SMC client table is full and every call hangs.
 fn smc_conn(slot: &mut Option<Smc>) -> Option<&mut Smc> {
     if slot.is_none() {
         *slot = Smc::open();
@@ -42,7 +41,7 @@ fn smc_conn(slot: &mut Option<Smc>) -> Option<&mut Smc> {
 
 fn try_smc_fans(clients: &Clients, slot: &mut Option<Smc>) {
     let Some(smc) = smc_conn(slot) else { return };
-    // Some(空) = FNum 0 = 无风扇机型，也要广播（让客户端知道是"没有风扇"而不是"没读到"）
+    // Some(empty) means FNum = 0 (a fanless model): still broadcast it, so clients can tell "no fans" from "not read".
     if let Some(fans) = read_fans(smc) {
         let list: Vec<serde_json::Value> = fans
             .iter()
@@ -52,7 +51,6 @@ fn try_smc_fans(clients: &Clients, slot: &mut Option<Smc>) {
     }
 }
 
-/// 板级整机功率（SMC PSTR，缺省回落 PDTR），1s 广播 {"type":"pwr","board_w"}
 fn smc_board_pwr(clients: &Clients, slot: &mut Option<Smc>) {
     let Some(smc) = smc_conn(slot) else { return };
     if let Some(w) = read_board_power(smc) {
@@ -63,8 +61,8 @@ fn smc_board_pwr(clients: &Clients, slot: &mut Option<Smc>) {
 fn spawn_powermetrics(clients: &Clients) {
     let clients = clients.clone();
     std::thread::spawn(move || {
-        // 有的系统版本 / 机型不认某个采样器，powermetrics 会直接报错退出。
-        // 一启动就退出（没出过一行）时换下一组采样器再试，并把它的报错写进日志。
+        // Some OS versions and models reject a sampler, and powermetrics then exits with an error.
+        // If it exits at once without printing a line, retry with the next sampler set.
         const SAMPLERS: [&str; 2] = ["cpu_power,gpu_power,ane_power", "cpu_power,gpu_power"];
         let mut which = 0;
         loop {
@@ -112,9 +110,7 @@ fn spawn_powermetrics(clients: &Clients) {
 }
 
 fn main() {
-    // `vitals-helper --probe`：打印整机诊断后退出（不绑 socket，不需要 root）——机型、HID 温度传感器、
-    // SMC、每块盘的 diskutil / 访达口径可用空间、powermetrics 支持的采样器（sudo 下再加一段实测）。
-    // 随 App 一起分发，别的机器上传感器不全 / 容量不对时让用户跑这一条。
+    // `--probe` prints the machine diagnostic and exits. It binds no socket and needs no root.
     if std::env::args().any(|a| a == "--probe") {
         print!("{}", vitalsd::collectors::probe_report());
         return;
@@ -136,9 +132,9 @@ fn main() {
             for stream in listener.incoming() {
                 match stream {
                     Ok(s) => {
-                        // 补26：别设 nonblocking——broadcast 用同步 write_all，nonblocking 下客户端
-                        // 内核缓冲一满就 WouldBlock → 客户端被静默踢掉（功耗冻住盲窗的根因）。
-                        // 阻塞写：慢客户端只拖慢广播，不被丢弃。
+                        // Keep the stream blocking. broadcast uses write_all, and a non-blocking socket returns WouldBlock
+                        // once the client's kernel buffer is full, which silently drops the client. With blocking writes
+                        // a slow client only slows the broadcast.
                         clients.lock().unwrap().push(s);
                     }
                     Err(_) => {}
@@ -163,12 +159,11 @@ fn main() {
             let mut conn: Option<Smc> = None;
             loop {
                 try_smc_fans(&clients, &mut conn);
-                // 补27d：SMC 读通后 5s 是补22 死路时期的重试遗留值；一轮 4 key×两遍 struct call 毫秒级，跟功耗对齐 1s
                 std::thread::sleep(Duration::from_secs(1));
             }
         });
     }
-    // 主线程睡死（launchd KeepAlive 管生命周期）
+    // Park the main thread; launchd KeepAlive owns the process lifetime.
     loop {
         std::thread::sleep(Duration::from_secs(3600));
     }

@@ -1,7 +1,6 @@
 import { tr } from '../i18n'
-// 卡片展开视图（DESIGN §6：uPlot 范围图 — 拖拽 zoom/双击缩小/平移、共享 crosshair tooltip、
-// legend min/max/mean、annotations 垂直线/区域、zoom 回写顶栏时间范围、
-// 不同量纲用共享 x 轴的 stacked small multiples，不做双轴）。
+// Expanded card view (uPlot). Quantities with different units get stacked charts on a shared
+// x axis, not a dual axis.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import uPlot from 'uplot'
 import 'uplot/dist/uPlot.min.css'
@@ -18,7 +17,7 @@ import { Timeline } from './Timeline'
 
 
 interface SeriesDef {
-  name: string       // API series 名
+  name: string       // API series name
   label: string
   color: string
   unit: string
@@ -30,7 +29,7 @@ interface ChartBlock {
   title: string
   series: SeriesDef[]
   height: number
-  /// 纵轴从 0 起（用户反馈 2026-12-29：功耗/风扇/磁盘/网络等非负量）
+  /** The y axis starts at 0: for non-negative quantities (power, fans, disk, network) */
   zeroBase?: boolean
   percentAxis?: boolean
 }
@@ -49,15 +48,16 @@ function fmtRpm(v: number) { return `${v.toFixed(0)} rpm` }
 function fmtMhz(v: number) { return `${(v / 1000).toFixed(2)} GHz` }
 function fmtLoad(v: number) { return v.toFixed(2) }
 
-// 每张卡展开后的图。原则：一张图只放同一种量纲；别的卡已经有的不重复放；几乎永远是一条平线的状态量不画成折线
-// （内存压力、电池充放电用下面的色带表示）。标题只写是什么，不写数据是怎么取的。
+// The charts of each expanded card. One chart holds one unit. Nothing that another card shows
+// is repeated. States that are nearly always flat are not lines: memory pressure and battery
+// charging use the band below. A title says what the chart is, not how the data is measured.
 const chartDefinitions = (): Record<string, ChartBlock[]> => {
-  // 序列色跟随界面风格（换风格时整棵树重新挂载，这里会重算）
+  // Series colors follow the theme; a theme change remounts the tree, so this runs again
   const { green: GREEN, amber: AMBER, blue: BLUE, violet: VIOLET } = palette()
   return {
   cpu: [
     { title: tr('Utilization', '利用率'), series: [{ name: 'cpu.util', label: 'CPU', color: GREEN, unit: '%', fmt: fmtPct }], height: 180 },
-    // 这两张图的序列标签和颜色由 cpuBlocks() 换成本机的核心类型（S / P / E）
+    // cpuBlocks() relabels and recolors the two by-core-type charts with this Mac's core types
     { title: tr('Utilization by core type', '各核心类型利用率'), series: [
       { name: 'cpu.p_residency', label: 'P', color: GREEN, unit: '%', fmt: fmtPct },
       { name: 'cpu.e_residency', label: 'E', color: BLUE, unit: '%', fmt: fmtPct },
@@ -103,7 +103,7 @@ const chartDefinitions = (): Record<string, ChartBlock[]> => {
     ], height: 220, zeroBase: true },
   ],
   gpu: [
-    // GPU HW active residency 已经是 0–100，不能套用 CPU 的 0–1 格式化。
+    // GPU HW active residency is already 0–100: the CPU's 0–1 formatter does not apply
     { title: tr('GPU utilization', 'GPU 利用率'), series: [
       { name: 'gpu.util', label: 'GPU', color: GREEN, unit: '%', fmt: v => `${v.toFixed(1)}%` },
     ], height: 200, percentAxis: true },
@@ -121,7 +121,7 @@ const chartDefinitions = (): Record<string, ChartBlock[]> => {
     ], height: 200, zeroBase: true },
   ],
   battery: [
-    // 充电 / 放电的状态在下面的色带里，这里只画电量
+    // The charging state is in the band below; this chart is the charge only
     { title: tr('Charge', '电量'), series: [
       { name: 'batt.pct', label: tr('Charge', '电量'), color: GREEN, unit: '%', fmt: (v) => `${(v * 100).toFixed(1)}%` },
     ], height: 200 },
@@ -132,8 +132,9 @@ const chartDefinitions = (): Record<string, ChartBlock[]> => {
   }
 }
 
-/// CPU 展开图：各核心类型的利用率 / 频率两张图，序列标签和颜色按机器实际的核心类型（P/E、S/P、S/P/E）。
-/// 序列名是历史遗留：p_* = perflevel0（性能最高），e_* = perflevel1，l2_* = perflevel2（只有三级机型有）。
+// Labels and colors the by-core-type series with the machine's real core types (P/E, S/P, S/P/E).
+// The series names are fixed: p_* = perflevel0 (fastest), e_* = perflevel1, l2_* = perflevel2
+// (chips with three levels only).
 function cpuBlocks(blocks: ChartBlock[], device: DeviceInfo | undefined): ChartBlock[] {
   const groups = coreGroups(device, 0)
   const lvl = (n: number) => groups.find((g) => g.level === n)
@@ -142,7 +143,8 @@ function cpuBlocks(blocks: ChartBlock[], device: DeviceInfo | undefined): ChartB
     if (!m) return sr
     const key = m[1] ?? m[2]
     const g = lvl(key === 'p' ? 0 : key === 'e' ? 1 : 2)
-    // 这台机器没有这一级核心 → 去掉该序列（拓扑未知时保留前两级的旧标签）
+    // No cores at this level on this machine: drop the series. With an unknown topology,
+    // keep the first two levels with their default labels.
     if (!g) return groups.length || key === 'l2' ? null : sr
     return { ...sr, label: `${g.label} ${tr('cores', '核')}`, color: coreStyle(g.label).color }
   }
@@ -157,15 +159,12 @@ const cardTitles = (): Record<string, string> => ({
   net: tr('Network', '网络'), battery: tr('Battery', '电池'), fan: tr('Fans', '风扇'), proc: tr('Processes', '进程'),
 })
 
-// ---- uPlot 注释插件 ----
-
 function makePlugins(annotations: Annotation[], from: number, to: number, onZoom: (from: number, to: number) => void): uPlot.Plugin[] {
   return [
     {
       hooks: {
       draw: (u: uPlot) => {
         const { ctx, bbox, scales } = u
-        // annotations：垂直线 + 区域阴影
         if (annotations.length && scales.x) {
           ctx.save()
           for (const a of annotations) {
@@ -189,7 +188,6 @@ function makePlugins(annotations: Annotation[], from: number, to: number, onZoom
               ctx.lineTo(px, bbox.top + bbox.height)
               ctx.stroke()
               ctx.setLineDash([])
-              // 顶部小圆点
               ctx.fillStyle = palette().blue
               ctx.beginPath()
               ctx.arc(px, bbox.top + 4, 3, 0, Math.PI * 2)
@@ -199,7 +197,8 @@ function makePlugins(annotations: Annotation[], from: number, to: number, onZoom
           ctx.restore()
         }
       },
-      // 任何 scale 变化（含 drag zoom / _setScale）都回写顶栏时间范围
+      // Every x-scale change is written back to the top bar's time range. It must be a hook:
+      // drag zoom goes through uPlot's internal _setScale, which a patched setScale would miss.
       setScale: (u: uPlot) => {
         const s = u.scales.x
         if (s && s.min != null && s.max != null) onZoom(s.min, s.max)
@@ -208,8 +207,6 @@ function makePlugins(annotations: Annotation[], from: number, to: number, onZoom
     },
   ]
 }
-
-// ---- 单块图 ----
 
 function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAddRegion }: {
   block: ChartBlock
@@ -234,7 +231,6 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
     return () => ro.disconnect()
   }, [])
 
-  // 拉数据
   useEffect(() => {
     let cancelled = false
     const names = block.series.map((s) => s.name)
@@ -244,17 +240,17 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
     return () => { cancelled = true }
   }, [from, to, block.series.map((s) => s.name).join(',')]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 建图
   useEffect(() => {
     const el = wrapRef.current
     if (!el || block.series.length === 0) return
     const plotSeries = block.series.map((s) => ({ key: s.name, label: s.label, color: s.color, fmt: s.fmt, dash: s.dash }))
     const xs: number[][] = [[]]
     const ys: (number | null | undefined)[][] = plotSeries.map(() => [])
-    // 用所有序列的时间轴并集；各序列独立对齐到共享轴（uPlot 要求同长或 null 填充）
+    // x is the union of every series' timestamps; each series is aligned to it (uPlot needs equal lengths)
     const allTs = new Set<number>()
-    // 缺数据的那一段不连线：每条序列按自己的采样间隔找缺口，在缺口中间补一个时间点、值填 null。
-    // uPlot 的约定：null = 这里断开；undefined = 这条序列在这个时间点没有值（别的序列有），照常连过去。
+    // No line across missing data: each series finds its own gaps from its sample interval and
+    // gets a null at a timestamp added in the middle of each gap. For uPlot, null breaks the line;
+    // undefined means only that this series has no value at this timestamp, and the line continues.
     const breaks: Set<number>[] = plotSeries.map(() => new Set<number>())
     plotSeries.forEach((ps, si) => {
       const rows = (data[ps.key] ?? []).filter(([, v]) => v != null && isFinite(v))
@@ -286,15 +282,16 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
         cursor: {
           sync: { key: 'vitals-expand' },
           drag: { x: true, y: false, setScale: true },
-          points: { size: 5, fill: (self, seriesIdx) => plotSeries[seriesIdx - 1]?.color ?? palette().green },
+          points: { size: 5, fill: (_u, seriesIdx) => plotSeries[seriesIdx - 1]?.color ?? palette().green },
         },
         scales: {
-          // x 轴固定到选中窗口 [from, to]：数据不足时缺失部分留空，而非把现有数据拉伸满宽
+          // x is fixed to the selected window [from, to]: missing data leaves a blank, and the
+          // data that exists is not stretched to the full width
           x: { time: true, min: from, max: to },
           y: {
             auto: true,
             range: block.percentAxis ? [0, 100] : block.zeroBase
-              // 从 0 起轴，只给顶部留 padding（全 0 数据 → [0,1]）
+              // Start at 0 and pad the top only (all-zero data → [0, 1])
               ? (_self, _initMin, initMax) => { const pad = initMax * 0.08 || 1; return [0, initMax + pad] }
               : (_self, initMin, initMax) => { const pad = (initMax - initMin) * 0.08 || 1; return [initMin - pad, initMax + pad] },
           },
@@ -302,14 +299,14 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
         axes: [
           {
             stroke: palette().text2, grid: { stroke: palette().grid, width: 1 }, ticks: { stroke: palette().grid, width: 1 },
-            // 刻度最小间距按标签宽度给，否则窄屏上相邻时间标签叠在一起
+            // The minimum tick spacing follows the label width, or time labels overlap on a narrow screen
             space: multiDay ? 84 : narrow ? 50 : 90,
-            values: (u2, values) => values.map((v) => {
+            values: (_u, values) => values.map((v) => {
               if (v == null || isNaN(v)) return ''
               const d = new Date(v * 1000)
               const p2 = (n: number) => String(n).padStart(2, '0')
               if (multiDay) return `${d.getMonth() + 1}/${d.getDate()} ${p2(d.getHours())}:00`
-              // 手机宽度放不下 "10:01:00 PM"：改 24 小时制，整分刻度省掉秒
+              // "10:01:00 PM" does not fit a phone width: use 24-hour time and drop the seconds on whole minutes
               if (narrow) return `${p2(d.getHours())}:${p2(d.getMinutes())}${d.getSeconds() ? `:${p2(d.getSeconds())}` : ''}`
               return d.toLocaleTimeString(tr('en-US', 'zh-CN'))
             }),
@@ -317,8 +314,8 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
           {
             stroke: palette().text2, grid: { stroke: palette().grid, width: 1 }, ticks: { stroke: palette().grid, width: 1 },
             ...(block.percentAxis ? { splits: [0, 20, 40, 60, 80, 100] } : {}),
-            // uPlot 对退化/空数据会传 null tick，必须显式挡
-            values: (u2, values) => values.map((v) => (v == null || isNaN(v) ? '' : block.percentAxis ? `${v}%` : (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1)))),
+            // uPlot passes null ticks for degenerate or empty data
+            values: (_u, values) => values.map((v) => (v == null || isNaN(v) ? '' : block.percentAxis ? `${v}%` : (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1)))),
           },
         ],
         series: [
@@ -331,21 +328,21 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
             fill: alpha(ps.color, 0.12),
             spanGaps: false,
             points: { show: false },
-            value: (u3: uPlot, v: number) => (v == null || isNaN(v) ? '—' : ps.fmt(v)),
+            value: (_u: uPlot, v: number) => (v == null || isNaN(v) ? '—' : ps.fmt(v)),
           })),
         ],
         legend: { show: false },
       },
       uplotData as uPlot.AlignedData,
-      el, // parent：不传 uPlot 会把 DOM 建在游离 div 里（wrap 永远空）
+      el, // parent: without it uPlot builds its DOM in a detached div and the wrapper stays empty
     )
     plotRef.current = u
 
-    // 双击缩小：重置到全范围
+    // Double-click resets to the whole window
     const dbl = () => { u.setScale('x', { min: from, max: to }) }
     el.addEventListener('dblclick', dbl)
 
-    // Cmd+click 加点注释；Cmd+drag 加区域
+    // ⌘/Ctrl-click adds a point annotation; ⌘/Ctrl-drag adds a region
     let regionStart: number | null = null
     const down = (e: MouseEvent) => {
       if (!e.metaKey && !e.ctrlKey) return
@@ -364,9 +361,7 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
     el.addEventListener('mousedown', down)
     el.addEventListener('mouseup', up)
 
-    // zoom 回写顶栏：由插件 hooks.setScale 承担（drag zoom 走内部 _setScale，monkey-patch 拦不到）
-
-    // shift+drag 平移
+    // Shift-drag pans
     let panStart: number | null = null
     let panMin = 0, panMax = 0
     const pdown = (e: MouseEvent) => {
@@ -402,7 +397,6 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
     }
   }, [data, width, block, from, to, annotations])
 
-  // legend min/max/mean（Grafana legend calculations）
   const legends = block.series.map((s) => {
     const rows = data[s.name] ?? []
     const vals = rows.map(([, v]) => v).filter((v) => v != null && isFinite(v))
@@ -430,14 +424,12 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
   )
 }
 
-// ---- 展开模态 ----
-
 export function ExpandedView() {
   const { expanded, setExpanded, timeMode, setTimeMode, annotations, setAnnotations, snapshot, config } = useStore()
   const language = config?.language
-  // 应用内注释输入（WKWebView/Tauri 里 window.prompt 不可用）
+  // In-page annotation input: window.prompt is not available in WKWebView / Tauri
   const [prompt, setPrompt] = useState<{ a: number; b: number | null; text: string } | null>(null)
-  // 关闭：先播退场动画，再真正卸载
+  // Close: play the exit animation, then unmount
   const [closing, setClosing] = useState(false)
   const modalRef = useRef<HTMLDivElement>(null)
   const close = () => {
@@ -445,7 +437,7 @@ export function ExpandedView() {
     setClosing(true)
     window.setTimeout(() => { setClosing(false); setExpanded(null) }, 150)
   }
-  // 打开：从被点的那张卡片的位置放大出来
+  // Open: grow from the position of the clicked card
   useLayoutEffect(() => {
     const modal = modalRef.current
     if (!expanded || !modal) return
@@ -456,13 +448,14 @@ export function ExpandedView() {
   }, [expanded])
   const { from, to } = useMemo(() => currentRange(timeMode), [timeMode, expanded])
 
-  // annotations 拉取（hooks 必须在任何 early return 之前——React #310）
+  // Hooks must come before the early return below (React error #310)
   useEffect(() => {
     if (!expanded) return
     api.annotations(from - 86400, to + 86400).then(setAnnotations).catch(() => {})
   }, [expanded, from, to, setAnnotations])
 
-  // useMemo 稳定 identity：否则每次渲染新数组 → ChartBlockView 创建 effect（deps 含 annotations）重跑 → uPlot 重建
+  // useMemo keeps the identity stable: a new array on each render would rerun ChartBlockView's
+  // build effect (annotations is a dependency) and rebuild uPlot
   const inRange = useMemo(() => annotations.filter((a) => a.ts >= from - 1 && a.ts <= to + 1), [annotations, from, to])
   const fanKey = snapshot?.fans.map(f => f.name).join(',')
   const fanBlocks = useMemo<ChartBlock[]>(() => [{
@@ -470,11 +463,12 @@ export function ExpandedView() {
     series: fanSeries(snapshot?.fans ?? []).map(line => ({ ...line, unit: 'rpm', fmt: fmtRpm })),
   }], [fanKey, language])
   const charts = useMemo(chartDefinitions, [language])
-  // 图表定义必须 identity 稳定：ChartBlockView 的建图 effect 依赖 block，每次渲染给新对象
-  // 就会每秒（快照轮询）把 uPlot 全部销毁重建，拖到一半的选区也跟着丢。
+  // The chart definitions must keep their identity too: the build effect depends on block, so a
+  // new object on each render would destroy and rebuild every uPlot on each 1 Hz snapshot, and a
+  // selection in progress would be lost.
   const coreKey = JSON.stringify(snapshot?.device?.core_types ?? snapshot?.device?.cores ?? null)
   const cpuChartBlocks = useMemo(() => cpuBlocks(charts.cpu, snapshot?.device), [charts, coreKey]) // eslint-disable-line react-hooks/exhaustive-deps
-  // 逐盘卡展开（id = disk-<bsd>）：该盘 IO 图（按盘名的序列，每块盘都有）+ SMART 表 + 容量
+  // An expanded disk card (id = disk-<bsd>) shows that disk's I/O chart, SMART table and capacity
   const diskMatch = expanded?.startsWith('disk-') ? expanded.slice(5) : null
   const diskBlocks = useMemo<ChartBlock[]>(() => diskMatch ? [{
     title: tr('Read / write', '读写速率'),
@@ -494,7 +488,7 @@ export function ExpandedView() {
     : expanded === 'cpu'
       ? cpuChartBlocks
       : expanded === 'fan' ? fanBlocks : charts[expanded] ?? []
-  // 导出序列名（R2.3 功能 #4）：本卡全部图序列；无图卡给兜底
+  // Series to export: every chart series of this card, with a fallback for cards without charts
   const exportNames = (() => {
     const names = blocks.flatMap((b) => b.series.map((s) => s.name))
     if (expanded === 'proc') return ['cpu.proc_count', 'cpu.util']
@@ -504,7 +498,8 @@ export function ExpandedView() {
 
   const onZoom = (f: number, t: number) => {
     const nf = Math.floor(f), nt = Math.floor(t)
-    // 值未变就不再 set：uPlot 每次 init 都 fire setScale hook，无条件 set 会引发渲染死循环（renderer 饿死）
+    // Do not set an unchanged value: uPlot fires the setScale hook on every init, so an
+    // unconditional set would loop rendering forever
     if (nf === from && nt === to) return
     setTimeMode({ kind: 'custom', from: nf, to: nt })
   }
@@ -577,7 +572,7 @@ export function ExpandedView() {
             </div>
           </div>
         )}
-        {/* 注释是标在图上的：没有图的视图（进程）不列 */}
+        {/* Annotations are marked on charts: a view without charts (processes) lists none */}
         {blocks.length > 0 && inRange.length > 0 && (
           <div className="annot-list">
             <div className="section-title">{tr('Annotations', '注释')} ({inRange.length})</div>
@@ -594,7 +589,6 @@ export function ExpandedView() {
             ))}
           </div>
         )}
-        {/* 图上的操作只在这里说一次（以前每张图上都有一行） */}
         {blocks.length > 0 && (
           <div className="hint pointer-hint">{tr('Drag to zoom · Double-click to reset · ⌘-click to annotate, ⌘-drag to mark a range', '拖拽缩放 · 双击还原 · ⌘ 点击加注释，⌘ 拖拽标记区间')}</div>
         )}
@@ -602,8 +596,6 @@ export function ExpandedView() {
     </div>
   )
 }
-// ---- 进程表 / 网络接口表 / 逐盘容量 ----
-
 function ProcessTable() {
   const { snapshot } = useStore()
   const procs = snapshot?.processes ?? []
@@ -660,7 +652,6 @@ function NetIfaceTable() {
   )
 }
 
-/// 逐盘容量（展开视图）：整盘容量 + 该物理盘上的可用空间
 function DiskCapacityInfo({ dev }: { dev: { name: string; size_gb?: number; free_gb?: number | null; external?: boolean } }) {
   const size = dev.size_gb ?? 0
   const cap = (gb: number) => (gb >= 1000 ? `${(gb / 1000).toFixed(2)} TB` : `${gb.toFixed(0)} GB`)

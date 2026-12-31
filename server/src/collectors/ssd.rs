@@ -1,6 +1,6 @@
-//! 每块 SSD 温度+健康（FEATURE-ROADMAP R2.2 专节）。零 sudo：`smartctl -j -x diskN`。
-//! 60s 慢 tick（SMART/盘温不需 1Hz）。无 smartctl → 降级 system_profiler（model/serial/容量/Verified，无数字）。
-//! 可选依赖模式同 powermetrics：没装就诊断卡提示安装。
+//! Temperature and health of each SSD, without sudo: `smartctl -j -x diskN`.
+//! Scanned every 60 s (SMART data and disk temperature do not need 1 Hz). Without smartctl it falls back to
+//! system_profiler (model / serial / capacity / "Verified", no numbers) and the diagnostics suggest installing it.
 
 use std::time::{Duration, Instant};
 
@@ -16,9 +16,9 @@ pub struct SsdCollector {
     detail: String,
 }
 
-/// 找 smartctl。**不能靠 PATH**：从 Finder / LaunchAgent 启动的 App 的 PATH 只有
-/// /usr/bin:/bin:/usr/sbin:/sbin，Homebrew 的目录不在里面——以前用 `which smartctl`，
-/// 终端里跑能找到、打包成 App 后永远找不到，SMART 信息整块消失。
+/// Finds smartctl. PATH is not enough: an app started from Finder or a LaunchAgent has only
+/// /usr/bin:/bin:/usr/sbin:/sbin in its PATH, without the Homebrew directories, so `which smartctl` works
+/// in a terminal and never in the packaged app.
 pub fn find_smartctl() -> Option<String> {
     const CANDIDATES: [&str; 6] = [
         "/opt/homebrew/bin/smartctl",
@@ -35,7 +35,7 @@ pub fn find_smartctl() -> Option<String> {
     if let Some(p) = CANDIDATES.iter().find(|p| executable(std::path::Path::new(p))) {
         return Some(p.to_string());
     }
-    // 兜底：PATH 里有就用（终端启动时）
+    // Fallback: PATH, for a run from a terminal.
     std::env::split_paths(&std::env::var_os("PATH")?)
         .map(|dir| dir.join("smartctl"))
         .find(|path| path.is_absolute() && executable(path))
@@ -51,7 +51,8 @@ impl SsdCollector {
         &self.detail
     }
 
-    // 1Hz 采集只读缓存。每次扫描完成后等 60 秒，不并发启动第二轮。
+    // The 1 Hz tick only reads the cache. The next scan starts 60 s after the previous one finishes; scans
+    // never overlap.
     pub fn sample(&mut self) -> Vec<SsdInfo> {
         if let Some(worker) = &self.worker {
             if worker.is_finished() {
@@ -90,7 +91,8 @@ impl SsdCollector {
         (out, detail)
     }
 
-    /// 降级档：system_profiler SPNVMeDataType（model/serial/容量/BSD/Verified，无数字温度/健康）
+    /// Fallback: system_profiler SPNVMeDataType (model / serial / capacity / BSD name / "Verified"; no
+    /// temperature or health numbers).
     fn scan_system_profiler() -> Vec<SsdInfo> {
         let Ok(output) = run("/usr/sbin/system_profiler", &["SPNVMeDataType", "-json"], Duration::from_secs(15))
         else {
@@ -103,14 +105,13 @@ impl SsdCollector {
     }
 }
 
-/// `system_profiler SPNVMeDataType -json` → 每块 NVMe 盘一条（只有型号 / 序列号 / 固件 / SMART 结论，
-/// 没有数字温度和健康度）。
+/// `system_profiler SPNVMeDataType -json` → one entry per NVMe disk (model / serial / firmware / SMART
+/// verdict only; no temperature or health numbers).
 ///
-/// 实际结构是两层：顶层数组里是**控制器**（"Apple SSD Controller" / "Generic SSD Controller"），
-/// 盘在各控制器的 `_items` 里；键名是下划线写法（`bsd_name` / `device_model` / `device_serial` /
-/// `device_revision` / `smart_status`）。以前把控制器当成盘来读、键名又写成了连字符，结果每一条的
-/// BSD 名都是空串：前端按 BSD 名对不上盘，**没装 smartctl 的机器上所有盘永远显示「无 SMART」**
-/// ——开发机装了 smartctl 走不到这条路，所以一直没发现。
+/// The structure has two levels: the top-level array holds controllers ("Apple SSD Controller" /
+/// "Generic SSD Controller"), and the disks are in each controller's `_items`. Key names use underscores
+/// (`bsd_name` / `device_model` / `device_serial` / `device_revision` / `smart_status`). The front end
+/// matches SMART data to disks by BSD name, so an entry without one would show every disk as "no SMART".
 pub fn parse_system_profiler_nvme(v: &serde_json::Value) -> Vec<SsdInfo> {
     let text = |d: &serde_json::Value, keys: &[&str]| -> String {
         keys.iter().find_map(|k| d.get(*k).and_then(|x| x.as_str())).unwrap_or("").to_string()
@@ -118,7 +119,7 @@ pub fn parse_system_profiler_nvme(v: &serde_json::Value) -> Vec<SsdInfo> {
     let mut out = Vec::new();
     let Some(top) = v.get("SPNVMeDataType").and_then(|x| x.as_array()) else { return out };
     for entry in top {
-        // 控制器 → 它下面的盘；没有 `_items` 的条目按盘本身处理（容错）
+        // A controller → the disks under it. An entry without `_items` is treated as a disk itself.
         let disks: Vec<&serde_json::Value> = match entry.get("_items").and_then(|x| x.as_array()) {
             Some(items) => items.iter().collect(),
             None => vec![entry],
@@ -126,7 +127,7 @@ pub fn parse_system_profiler_nvme(v: &serde_json::Value) -> Vec<SsdInfo> {
         for d in disks {
             let bsd = text(d, &["bsd_name", "bsd-name"]);
             if bsd.is_empty() {
-                continue; // 对不上盘的条目没有用
+                continue; // an entry that matches no disk is useless
             }
             let model = Some(text(d, &["device_model", "_name"])).filter(|m| !m.is_empty()).unwrap_or_else(|| "NVMe".into());
             let smart = text(d, &["smart_status", "smart-status"]);
@@ -159,10 +160,10 @@ pub fn parse_system_profiler_nvme(v: &serde_json::Value) -> Vec<SsdInfo> {
     out
 }
 
-/// USB/NVMe 桥接兜底类型链：裸探测（`smartctl -j -x diskN`）识别不出设备类型、
-/// 或拿不到任何 SMART 数据时依次显式指定。sat = USB-SATA/ATAPI 桥（最常见的外置
-/// SSD 盒）；其余是各家 NVMe-in-USB 桥（JMicron/祥硕/创惟/瑞昱）。本机 4 块 USB 盘
-/// 裸探测全通（Apple 的 USB 桥透传完整），但换个盒子不保证——兜底链零成本兜住。
+/// Device types to try in order when the bare probe (`smartctl -j -x diskN`) cannot detect the device type
+/// or returns no SMART data. sat = USB-SATA/ATAPI bridges (the most common external SSD enclosures); the
+/// rest are vendor-specific USB bridge types. The bare probe works through a bridge with full passthrough,
+/// but not through every enclosure.
 const BRIDGE_TYPES: [&str; 5] = ["sat", "usbjmicron", "sntasmedia", "usbcypress", "usbprolific"];
 
 fn query_disk(smartctl: &str, bsd: &str) -> Option<SsdInfo> {
@@ -170,7 +171,8 @@ fn query_disk(smartctl: &str, bsd: &str) -> Option<SsdInfo> {
         let mut args = vec!["-j", "-x"];
         args.extend_from_slice(extra);
         args.push(bsd);
-        // 超时或启动失败就跳过这块盘，避免桥接链重复等待。非零退出仍可能有 SMART 数据。
+        // On a timeout or a failed start, skip this disk so the bridge chain does not wait again.
+        // A non-zero exit can still carry SMART data.
         let out = run(smartctl, &args, Duration::from_secs(5))
             .inspect_err(|err| tracing::warn!("smartctl {bsd}: {err}"))?;
         Ok(serde_json::from_slice(&out.stdout).ok())
@@ -192,7 +194,6 @@ fn query_disk_with(
     None
 }
 
-/// 物理盘枚举：diskutil list 里 `(internal/external, physical)` 的 /dev/diskN（排除 sN 分区）
 fn physical_disks() -> Option<Vec<String>> {
     let output = run("/usr/sbin/diskutil", &["list"], Duration::from_secs(10)).ok()?;
     if !output.status.success() {
@@ -201,8 +202,9 @@ fn physical_disks() -> Option<Vec<String>> {
     Some(physical_disks_in(&String::from_utf8_lossy(&output.stdout)))
 }
 
-/// `diskutil list` 文本 → 物理整盘的设备路径。标题行形如 "/dev/disk0 (internal, physical):"；
-/// 早期 Apple Silicon 的 diskutil 内置盘只写 "(internal):"，也算（合成盘 / 磁盘映像不算）。
+/// `diskutil list` text → device paths of the physical whole disks. A header looks like
+/// "/dev/disk0 (internal, physical):". diskutil on early Apple Silicon writes only "(internal):" for the
+/// internal disk, which counts too; synthesized disks and disk images do not.
 fn physical_disks_in(text: &str) -> Vec<String> {
     let mut disks: Vec<String> = text
         .lines()
@@ -214,10 +216,10 @@ fn physical_disks_in(text: &str) -> Vec<String> {
     disks
 }
 
-/// smartctl -j -x 的 JSON → SsdInfo。NVMe 读 nvme_smart_health_information_log；
-/// SATA 读 ata_smart_attributes（温度/通电时间在顶层通用字段）。
-/// 盘没给出任何 SMART 数据（典型：USB 硬盘盒，macOS 不转发 SMART 命令）→ None，
-/// 不再塞一条全空且标着 FAILED 的记录。
+/// `smartctl -j -x` JSON → SsdInfo. NVMe uses nvme_smart_health_information_log; SATA uses
+/// ata_smart_attributes (temperature and power-on time are in the generic top-level fields).
+/// A disk with no SMART data at all (typically a USB enclosure: macOS does not forward SMART commands)
+/// gives None, not an empty record marked FAILED.
 pub fn parse_smartctl(bsd: &str, v: &serde_json::Value) -> Option<SsdInfo> {
     let f = |x: Option<&serde_json::Value>| x.and_then(|x| x.as_f64());
     let model = v.get("model_name").and_then(|x| x.as_str()).unwrap_or("").to_string();
@@ -244,14 +246,14 @@ pub fn parse_smartctl(bsd: &str, v: &serde_json::Value) -> Option<SsdInfo> {
         .or_else(|| attr_raw(194).map(|r| (r as u64 & 0xff) as f64))
         .or_else(|| attr_raw(190).map(|r| (r as u64 & 0xff) as f64));
     let pct_used = f(log.and_then(|l| l.get("percentage_used")));
-    // 剩余寿命：NVMe = 100 − 已用；SATA 取厂商磨损属性的归一化值（100 → 新，随磨损下降）：
-    // 177 Wear_Leveling_Count（三星）、231 SSD_Life_Left、233 Media_Wearout_Indicator（Intel）、
-    // 202 Percent_Lifetime_Remain（Crucial/Micron）、169 Remaining_Lifetime_Perc
+    // Remaining life: NVMe = 100 − percentage used. SATA uses the normalised value of a vendor wear attribute
+    // (100 when new, falling with wear): 177 Wear_Leveling_Count (Samsung), 231 SSD_Life_Left,
+    // 233 Media_Wearout_Indicator (Intel), 202 Percent_Lifetime_Remain (Crucial / Micron), 169 Remaining_Lifetime_Perc.
     let life_pct = pct_used
         .map(|p| (100.0 - p).max(0.0))
         .or_else(|| [177u64, 231, 233, 202, 169].iter().find_map(|id| attr_norm(*id)).filter(|x| (0.0..=100.0).contains(x)));
     let poh = f(log.and_then(|l| l.get("power_on_hours"))).or_else(|| f(v.get("power_on_time").and_then(|t| t.get("hours"))));
-    // NVMe：data_units × 1000 × 512 B；SATA：241/242 Total_LBAs_Written/Read × 逻辑块大小
+    // NVMe: data_units × 1000 × 512 B. SATA: 241 / 242 Total_LBAs_Written / Read × logical block size.
     let block = f(v.get("logical_block_size")).unwrap_or(512.0);
     let nvme_tb = |key: &str| f(log.and_then(|l| l.get(key))).map(|u| u * 1000.0 * 512.0 / 1e12);
     let tb_written = nvme_tb("data_units_written").or_else(|| attr_raw(241).map(|l| l * block / 1e12));
@@ -287,27 +289,27 @@ mod tests {
 
     #[test]
     fn system_profiler_fallback_finds_the_disks_under_their_controllers() {
-        // 本机（macOS 27.2）`system_profiler SPNVMeDataType -json` 的实际输出（序列号、卷名已替换）：
-        // 顶层是控制器，盘在 `_items` 里，键名是下划线写法
+        // Real output of `system_profiler SPNVMeDataType -json` on macOS 27.2 (serial numbers and volume names
+        // replaced): controllers at the top level, disks in `_items`, key names with underscores.
         let v: serde_json::Value = serde_json::from_str(include_str!("fixtures/system_profiler_nvme_macos27.json")).unwrap();
         let disks = parse_system_profiler_nvme(&v);
         assert_eq!(disks.len(), 2);
         let d0 = &disks[0];
-        assert_eq!(d0.bsd, "disk0"); // 前端按这个名字把 SMART 信息对到磁盘卡上；旧代码这里是空串
-        assert_eq!(d0.model, "APPLE SSD AP1024Z"); // 不是控制器名 "Apple SSD Controller"
+        assert_eq!(d0.bsd, "disk0"); // the front end matches SMART data to a disk card by this name
+        assert_eq!(d0.model, "APPLE SSD AP1024Z"); // not the controller name "Apple SSD Controller"
         assert_eq!(d0.fw, "241.40.4");
         assert_eq!(d0.serial, "REDACTED0001");
         assert_eq!(d0.overall, "PASSED");
-        assert_eq!((d0.temp_c, d0.life_pct), (None, None)); // 这条路给不出数字
+        assert_eq!((d0.temp_c, d0.life_pct), (None, None)); // this path gives no numbers
         assert_eq!(disks[1].bsd, "disk4");
         assert_eq!(disks[1].model, "Samsung SSD 970 PRO 512GB");
 
-        // SMART 结论不是 Verified：Failing → FAILED（前端只认这个词标红）
+        // A SMART verdict other than Verified: Failing → FAILED (the only word the front end marks red).
         let v = json!({ "SPNVMeDataType": [ { "_name": "Apple SSD Controller", "_items": [
             { "_name": "APPLE SSD AP0256Q", "bsd_name": "disk0", "device_model": "APPLE SSD AP0256Q", "smart_status": "Failing" }
         ] } ] });
         assert_eq!(parse_system_profiler_nvme(&v)[0].overall, "FAILED");
-        // 没有 BSD 名的条目（对不上任何盘）不要；结构完全不认识 → 空
+        // An entry without a BSD name (it matches no disk) is dropped; an unknown structure → empty.
         let v = json!({ "SPNVMeDataType": [ { "_name": "Apple SSD Controller" } ] });
         assert!(parse_system_profiler_nvme(&v).is_empty());
         assert!(parse_system_profiler_nvme(&json!({})).is_empty());
@@ -315,10 +317,10 @@ mod tests {
 
     #[test]
     fn physical_disks_from_diskutil_list_headers() {
-        // 256 GB 的 M1 Mac mini + 一块外置盘 + 一个挂着的磁盘映像
+        // A 256 GB M1 Mac mini + one external disk + one mounted disk image.
         let text = include_str!("fixtures/diskutil_list_m1_mini.txt");
         assert_eq!(physical_disks_in(text), vec!["/dev/disk0", "/dev/disk4"]);
-        // macOS 11 / 12 的 Apple Silicon：内置盘标题行没有 "physical"
+        // Apple Silicon on macOS 11 / 12: the internal disk's header has no "physical".
         let old = "/dev/disk0 (internal):\n   0: GUID_partition_scheme 251.0 GB disk0\n\
                    /dev/disk3 (synthesized):\n   0: APFS Container Scheme - +245.1 GB disk3\n\
                    /dev/disk5 (disk image):\n   0: GUID_partition_scheme +1.2 GB disk5\n";
@@ -350,7 +352,7 @@ mod tests {
 
     #[test]
     fn sata_ssd_health_from_ata_attributes() {
-        // Samsung 860 EVO（SATA）：没有 NVMe 日志，旧代码温度以外全是空
+        // Samsung 860 EVO (SATA): no NVMe log; everything comes from the ATA attributes and top-level fields.
         let v = json!({
             "model_name": "Samsung SSD 860 EVO 2TB",
             "smart_status": { "passed": true },
@@ -372,17 +374,17 @@ mod tests {
 
     #[test]
     fn no_smart_data_is_not_reported_as_failed() {
-        // USB 硬盘盒：smartctl 只回设备打不开的消息，没有任何 SMART 字段
+        // A USB enclosure: smartctl only reports that it cannot open the device; there is no SMART field.
         let v = json!({ "smartctl": { "exit_status": 2, "messages": [{ "string": "Unable to detect device type" }] } });
         assert!(parse_smartctl("disk4", &v).is_none());
-        // 只有型号、没有 SMART 结论和数据：同样不算
+        // A model name only, with no SMART verdict or data: no entry either.
         let v = json!({ "model_name": "Some Bridge", "smartctl": { "exit_status": 4 } });
         assert!(parse_smartctl("disk4", &v).is_none());
     }
 
     #[test]
     fn bridge_fallback_when_bare_probe_fails() {
-        // 裸探测识别不出设备类型（USB 桥不透传的典型输出）→ -d sat 兜底成功
+        // The bare probe cannot detect the device type (typical for a USB bridge without passthrough) → `-d sat` succeeds.
         let bare = json!({ "smartctl": { "exit_status": 2, "messages": [{ "string": "Unable to detect device type" }] } });
         let sat = json!({
             "model_name": "Samsung SSD 860 EVO 1TB",
@@ -401,13 +403,13 @@ mod tests {
         assert_eq!(s.temp_c, Some(33.0));
         assert_eq!(s.overall, "PASSED");
         let calls = calls.borrow();
-        assert_eq!(calls[0], ("/dev/disk5".to_string(), "".to_string())); // 先裸探测
-        assert_eq!(calls[1], ("/dev/disk5".to_string(), "-d sat".to_string())); // 第一个兜底类型就中
+        assert_eq!(calls[0], ("/dev/disk5".to_string(), "".to_string())); // the bare probe first
+        assert_eq!(calls[1], ("/dev/disk5".to_string(), "-d sat".to_string())); // the first bridge type succeeds
     }
 
     #[test]
     fn bare_probe_success_skips_bridge_chain() {
-        // 裸探测直接成功（本机 USB NVMe 透传完整的情形）→ 不再多试桥接类型
+        // The bare probe succeeds (a USB NVMe bridge with full passthrough) → no bridge type is tried.
         let nvme = json!({
             "model_name": "Samsung SSD 970 PRO 512GB",
             "smart_status": { "passed": true },
@@ -425,14 +427,14 @@ mod tests {
 
     #[test]
     fn all_probes_fail_gives_none() {
-        // 真·无 SMART 的盘子：裸探测 + 5 个桥接类型全空 → None（不塞全空记录）
+        // A disk with no SMART at all: the bare probe and the 5 bridge types return nothing → None (no empty record).
         let calls = std::cell::RefCell::new(0);
         let s = query_disk_with("/dev/disk9", |_, _| {
             *calls.borrow_mut() += 1;
             Ok(Some(json!({ "smartctl": { "exit_status": 2 } })))
         });
         assert!(s.is_none());
-        assert_eq!(*calls.borrow(), 6); // 1 裸 + 5 桥接类型
+        assert_eq!(*calls.borrow(), 6); // 1 bare + 5 bridge types
     }
 
     #[test]

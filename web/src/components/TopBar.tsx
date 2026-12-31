@@ -15,7 +15,7 @@ export function TopBar() {
   const { view, setView, timeMode, setTimeMode } = useStore()
   const showTime = view === 'monitor'
 
-  // 顶栏浮在内容上方的风格（毛玻璃、液态玻璃）要按顶栏实际高度给内容留位置
+  // Themes whose top bar floats over the content (frosted, glass) offset the content by the bar's real height
   const barRef = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const bar = barRef.current
@@ -28,7 +28,7 @@ export function TopBar() {
   }, [])
 
   const range = currentRange(timeMode)
-  // “自定义”选中 = 时间范围是自定义的：按钮高亮、输入框出现并拿到焦点，三者是同一个状态
+  // One state drives the Custom button's highlight, the visibility of the inputs and their focus
   const custom = timeMode.kind === 'custom'
   const fromRef = useRef<HTMLInputElement>(null)
   useEffect(() => { if (custom && showTime) fromRef.current?.focus({ preventScroll: true }) }, [custom, showTime])
@@ -86,7 +86,6 @@ export function TopBar() {
 
       <span className="spacer" />
 
-      {/* 悬浮窗：只放几张图的小窗，一直在最前面（设置 → 卡片 → 悬浮窗 里选放哪些） */}
       <button className="icon-btn gauge-btn" title={tr('Floating window (always on top)', '悬浮窗（始终在最前面）')} aria-label={tr('Floating window', '悬浮窗')} onClick={() => { void openGauge() }}>
         <GaugeIcon />
       </button>

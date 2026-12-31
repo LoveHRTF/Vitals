@@ -1,5 +1,5 @@
-//! 配置：端口/LAN/token/卡片布局/保留时长。旧 config.json 里的告警字段（thresholds/notify/…）加载时被忽略，下次保存即消失。持久化 {app_support}/config.json（0600）。
-//! token 首次启动随机生成。Keychain 镜像为 best-effort（headless/SSH 下 keychain 可能锁，文件兜底）。
+//! Settings, persisted to `{app_support}/config.json`. Fields that no longer exist (the old alert
+//! settings) are ignored on load and disappear on the next save.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -18,21 +18,21 @@ pub struct Config {
     pub language: Language,
     pub port: u16,
     pub lan_enabled: bool,
-    /// 旧版只有这一个 token。现在是 [`Config::tokens`] 第一条的镜像（没有 token 时为空），
-    /// 只为旧版程序还能读这份文件；鉴权不看它。
+    /// Deprecated: mirrors the first entry of [`Config::tokens`] (empty when there is none) so that
+    /// older versions can still read the file. Not used for auth.
     #[serde(default)]
     pub token: String,
-    /// 访问 token：别的设备打开网页时在登录页输入其中任意一个。可以有多个（一台设备一个），
-    /// 各自单独轮换、删除。一个都没有时，远程设备无法登录。
+    /// Access tokens: a remote device signs in with any one of them. Each can be rotated or removed
+    /// on its own. With none, no remote device can sign in.
     #[serde(default)]
     pub tokens: Vec<AccessToken>,
     pub powermetrics_enabled: bool,
-    ///  informational：LaunchAgent 是否已装（真正状态看 launchctl）
+    /// Informational only; launchctl holds the real state.
     pub autostart: bool,
-    /// 隐藏的主界面卡片（R2.1 Feature #2）
+    /// Cards hidden in the main window.
     #[serde(default)]
     pub hidden_cards: Vec<String>,
-    /// 卡片顺序（缺省按内置顺序；名字集合与 hidden_cards 同域）
+    /// Main-window card order; empty means the built-in order.
     #[serde(default)]
     pub card_order: Vec<String>,
     /// Panel card order and hidden cards (menu bar panel). Missing in a config file written before
@@ -49,50 +49,48 @@ pub struct Config {
     pub gauge_order: Vec<String>,
     #[serde(default)]
     pub gauge_hidden: Vec<String>,
-    /// 卡片大小档位（用户反馈 2026-12-29：右下角拖拽调整；0=小 1=大(2列) 2=特大(2列×2倍高)）
-    /// 缺省空 → 前端按内置默认（cpu/mem/gpu=1）
+    /// Size step per card: 0 = small, 1 = large (2 columns), 2 = extra large (2 columns, double height).
+    /// A card with no entry takes the front end's default.
     #[serde(default)]
     pub card_sizes: std::collections::HashMap<String, u8>,
-    /// 自定义序列卡（R2.3 元功能：series picker，值如 "cpu.load1"）
+    /// Custom series cards; each value is a series name such as "cpu.load1".
     #[serde(default)]
     pub custom_series: Vec<String>,
-    /// 已废弃（2026-12-30：设置里的开关删掉了，时间控件始终显示）。留着只为旧 config.json 还能读。
+    /// Deprecated: kept so old config files still load.
     #[serde(default = "default_true")]
     pub toolbar_time_controls: bool,
-    /// 菜单栏托盘读数（"CPU 42% · MEM 18G" 文字）默认关，设置里开（用户反馈 2026-12-29）
+    /// Show a text readout ("CPU 42% · MEM 18G") in the menu bar.
     #[serde(default)]
     pub tray_readout: bool,
-    /// 点菜单栏图标时弹出状态面板（iStat 式：所有卡片排成一列），默认关——关着时点图标仍是“打开 / 退出”菜单
+    /// Clicking the menu bar icon opens the status panel instead of the Open / Quit menu.
     #[serde(default)]
     pub tray_popover: bool,
-    /// 日志最大保留天数（用户反馈 2026-12-29 补15）：默认 7 天，更早的采样删掉
+    /// Samples older than this many days are deleted.
     #[serde(default = "default_retention_days")]
     pub log_retention_days: u32,
-    /// CPU 卡显示模式（补17）：total（总利用率）/ type（分核心类型 P/E/S）/ core（逐核心独立）
+    /// `total` (overall utilisation), `type` (per core type) or `core` (per core).
     #[serde(default = "default_cpu_mode")]
     pub cpu_display_mode: String,
-    /// 界面风格：见 [`THEMES`]。原生菜单"外观"里切换，前端按它套对应的样式表。
+    /// One of [`THEMES`].
     #[serde(default = "default_theme")]
     pub theme: String,
-    /// 明暗模式：auto 跟随系统 / light / dark。设置页里是“跟随系统”开关 + 浅色 / 深色。
-    /// 只有一种配色的颜色主题（pink）不受它影响。
+    /// `auto` (follow the system), `light` or `dark`. A theme with a single palette (pink) ignores it.
     #[serde(default = "default_color_scheme")]
     pub color_scheme: String,
-    /// Dock 里显不显示图标（默认显示）。关掉后 App 只在菜单栏，外观 / 语言菜单改从菜单栏图标的右键菜单进。
+    /// Show the Dock icon. When off, the app lives in the menu bar only and the appearance and language
+    /// menus move to the menu bar icon's right-click menu.
     #[serde(default = "default_true")]
     pub dock_icon: bool,
 }
 
-/// 一个访问 token
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct AccessToken {
-    /// 稳定的标识：轮换后不变，接口按它指定是哪一个
+    /// Stable across rotation; the API addresses a token by it.
     pub id: String,
-    /// 给人看的名字（“iPhone”“客厅的 iPad”）
     pub name: String,
-    /// 密钥本身：32 个随机字节（256 位）的 base64url 编码，43 个字符
+    /// The secret: 32 random bytes (256 bits), base64url, 43 characters.
     pub token: String,
-    /// 生成 / 上次轮换的时间（Unix 秒）
+    /// Unix seconds; reset on rotation.
     pub created: i64,
 }
 
@@ -106,7 +104,6 @@ fn now_s() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
-/// 名字只留可见字符，最多 40 个；空的给个默认名
 /// Card id lists from the front end: bounded, plain ids only, no duplicates.
 pub fn clean_card_ids(ids: Vec<String>) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
@@ -130,9 +127,8 @@ fn new_token_id() -> String {
     b.iter().map(|x| format!("{:02x}", x)).collect()
 }
 
-/// 生成一个新密钥：操作系统的随机源取 32 字节（256 位熵），base64 编码。
-/// 用的是 base64 的 URL 安全字母表（RFC 4648 §5，`-` `_` 代替 `+` `/`，不带 `=`）：
-/// token 会出现在 `?token=` 链接里，标准字母表的 `+ / =` 在地址里要转义，容易被粘贴坏。
+/// 32 bytes from the OS random source, base64url-encoded (RFC 4648 §5, no padding). The token appears
+/// in `?token=` links, where the standard alphabet's `+ / =` need escaping and break when pasted.
 pub fn generate_token() -> String {
     use rand::{rngs::OsRng, RngCore};
     let mut b = [0u8; 32];
@@ -140,7 +136,7 @@ pub fn generate_token() -> String {
     base64url(&b)
 }
 
-/// base64（URL 安全字母表，不补 `=`）
+/// URL-safe alphabet, no `=` padding.
 pub fn base64url(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
@@ -153,7 +149,7 @@ pub fn base64url(bytes: &[u8]) -> String {
     out
 }
 
-/// 比较两个密钥，用时不随“前面对了几个字符”变化
+/// Constant-time comparison: the time does not depend on how many leading characters match.
 fn same_secret(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     let mut diff = a.len() ^ b.len();
@@ -169,18 +165,18 @@ fn default_color_scheme() -> String {
     COLOR_SCHEMES[0].to_string()
 }
 
-/// 界面风格，按设计语言命名（顺序 = 外观菜单里的顺序）：
-/// classic 默认深色卡片 · metal 经典金属（OS X Lion）· frosted 毛玻璃（OS X Yosemite 之后）·
-/// glass 液态玻璃（Liquid Glass）· skeuo 拟物（iOS 5 那一代）· pink 樱花粉
+/// Themes, named after design languages: classic = default dark cards, metal = brushed metal (OS X Lion),
+/// frosted = frosted glass (OS X Yosemite and later), glass = Liquid Glass, skeuo = skeuomorphic (iOS 5 era),
+/// pink = cherry-blossom pink.
 pub const THEMES: [&str; 6] = ["classic", "metal", "frosted", "glass", "skeuo", "pink"];
 
-/// 把配置或 API 里的风格名规整成 [`THEMES`] 里的写法；早先按系统版本起的名字仍然认。
+/// Maps a theme name from the config or the API to its [`THEMES`] spelling; names from earlier versions still resolve.
 pub fn canonical_theme(name: &str) -> Option<&'static str> {
     let name = match name {
         "aqua" => "metal",
         "macos27" => "glass",
         "ios5" => "skeuo",
-        // “现代 Web”风格 2026-12-30 删掉了：存着它的配置回到默认风格
+        // The "web" theme no longer exists; a config that stored it falls back to the default.
         "web" => "classic",
         other => other,
     };
@@ -254,8 +250,8 @@ impl Config {
         c
     }
 
-    /// 旧配置只有一个 `token`：原样收进列表（已经发出去的链接继续能用，要换的话在设置里轮换）。
-    /// 列表里已经有东西、或者旧字段是空的（用户把 token 全删了）就不动。
+    /// An old config has a single `token`: move it into the list as is, so links already handed out keep
+    /// working. Does nothing when the list is not empty, or when the old field is empty (the user removed every token).
     fn adopt_legacy_token(&mut self) {
         if self.tokens.is_empty() && !self.token.is_empty() {
             self.tokens.push(AccessToken { id: new_token_id(), name: "Default".to_string(), token: self.token.clone(), created: now_s() });
@@ -284,7 +280,7 @@ impl Config {
         self.panel_order = Some(order);
     }
 
-    /// 出示的密钥是哪一个 token 的。每一个都比一遍，不因为前面的对上了就提前返回。
+    /// Returns the token the presented secret belongs to. Compares against every token, with no early return on a match.
     pub fn token_matching(&self, presented: &str) -> Option<&AccessToken> {
         let mut found = None;
         for t in &self.tokens {
@@ -301,7 +297,7 @@ impl Config {
         token
     }
 
-    /// 轮换：同一个 token 换一个新密钥，旧密钥立即失效
+    /// Gives the token a new secret; the old one stops working at once.
     pub fn rotate_token(&mut self, id: &str) -> Option<AccessToken> {
         let token = self.tokens.iter_mut().find(|t| t.id == id)?;
         token.token = generate_token();
@@ -315,7 +311,7 @@ impl Config {
         self.tokens.len() != before
     }
 
-    /// 命令行 `--token-value` 指定的密钥：放在名为 "Command line" 的那一条上
+    /// For the `--token-value` command-line option.
     pub fn set_command_line_token(&mut self, secret: &str) {
         const NAME: &str = "Command line";
         match self.tokens.iter_mut().find(|t| t.name == NAME) {
@@ -325,13 +321,14 @@ impl Config {
     }
 
     pub fn save(&self) -> anyhow::Result<()> {
-        // 先写临时文件再改名：App 的托盘线程和菜单每次请求前都会读这个文件，
-        // 直接覆盖写的话它可能读到写了一半的内容，解析失败后 load() 会用默认值把整份配置盖掉。
+        // Write a temporary file, then rename. The app's tray thread and menus read this file before every
+        // request; a reader that met a half-written file would fail to parse it, and `load()` would then
+        // overwrite the whole config with defaults.
         static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _guard = SAVING.lock().unwrap_or_else(|e| e.into_inner());
         let path = Self::path();
         let tmp = path.with_extension("json.tmp");
-        // 旧字段跟着第一条走
+        // The legacy field mirrors the first token.
         let mut copy = self.clone();
         copy.token = copy.tokens.first().map(|t| t.token.clone()).unwrap_or_default();
         let s = serde_json::to_string_pretty(&copy)?;
@@ -376,7 +373,7 @@ mod tests {
         assert_eq!(a.len(), 43, "32 bytes are 43 base64 characters without padding");
         assert!(a.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'), "{a}");
         assert_ne!(a, b);
-        // RFC 4648 的测试向量（URL 安全字母表，不补 =）
+        // RFC 4648 test vectors
         assert_eq!(base64url(b""), "");
         assert_eq!(base64url(b"f"), "Zg");
         assert_eq!(base64url(b"fo"), "Zm8");
@@ -419,7 +416,7 @@ mod tests {
         cfg.adopt_legacy_token();
         assert_eq!(cfg.tokens.len(), 1);
         assert!(cfg.token_matching("363140d5f1bfb21e601fb2ec").is_some());
-        // 用户把 token 全删了：不会因为旧字段又冒出一个来
+        // The user removed every token: the old field must not bring one back.
         cfg.tokens.clear();
         cfg.token.clear();
         cfg.adopt_legacy_token();

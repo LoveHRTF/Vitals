@@ -1,5 +1,6 @@
-// 菜单栏面板（设置里的 tray_popover）：同一个前端加 ?panel=1。所有卡片排成一列、跟着当前风格，
-// 底部是“打开 / 退出”；卡片不能拖、不能改大小、点了不展开。开关在设置页里，默认关。
+// Menu bar panel (tray_popover in the settings): the same front end with ?panel=1. All cards are in one column and
+// follow the current theme, with Open / Quit at the bottom. Cards cannot be dragged, resized or expanded.
+// The switch is in Settings and is off by default.
 import assert from 'node:assert/strict'
 import { onTop, settle, withUi } from './ui_fixture.mjs'
 
@@ -7,7 +8,6 @@ await withUi(async page => {
   const config = async () => (await page.request.get('/api/v1/config')).json()
   assert.equal((await config()).tray_popover, false, 'the panel is off by default')
 
-  // 设置页里的开关
   await page.locator('.topbar .icon-btn').last().click()
   const row = page.locator('[data-section="appearance"] .switch-row').filter({ hasText: 'Menu bar panel' })
   await row.waitFor()
@@ -16,14 +16,14 @@ await withUi(async page => {
   assert.deepEqual((await saved).request().postDataJSON(), { tray_popover: true })
   assert.equal((await config()).tray_popover, true)
   assert.equal(await row.locator('.toggle').getAttribute('aria-pressed'), 'true')
-  // 网页上没有换界面风格的地方（只能在桌面 App 的菜单里换）
+  // The web page has no place to change the theme (only the desktop app's menu does)
   assert.doesNotMatch(await page.locator('.main').textContent(), /Theme|Liquid Glass|Classic Metal|Skeuomorphic|界面风格|主题/)
 
   const actions = []
   const disks = (await (await page.request.get('/api/v1/snapshot')).json()).disk.devices.map(d => d.name)
   assert.ok(disks.length >= 1)
   for (const theme of ['classic', 'metal', 'frosted', 'glass', 'skeuo', 'pink']) {
-    // CPU 用“逐核心·分类型”：一张卡里上下几张图，提示框最容易被下面那张盖住
+    // CPU in "per core, by type" mode: several charts stacked in one card, where the chart below is most likely to cover a tooltip
     assert.ok((await page.request.post('/api/v1/config', { data: { theme, cpu_display_mode: 'core-type' } })).ok())
     await page.setViewportSize({ width: 372, height: 660 })
     await page.goto('/?panel=1')
@@ -45,25 +45,25 @@ await withUi(async page => {
         topbar: document.querySelectorAll('.topbar, .card-menu-btn:not([style*="none"])').length,
         chips: [...document.querySelectorAll('.panel-foot .chip')].map(c => c.textContent),
         summary: document.querySelector('.panel-summary').textContent,
-        // 所有硬盘合在一张卡里，一块盘一行
+        // All disks share one card, one row per disk
         diskCards: document.querySelectorAll('[data-card="disks"]').length,
         diskRows: [...document.querySelectorAll('[data-card="disks"] .disk-row')].map(r => r.dataset.disk),
         perDisk: document.querySelectorAll('[data-card^="disk-"]').length,
         diskOverflow: [...document.querySelectorAll('.disk-line')].filter(l => l.scrollWidth > l.clientWidth + 0.5).length,
-        // CPU 的 S / P / W / °C 和大数字在同一行：每一项的标签和数值没有上下叠
+        // CPU's S / P / W / °C are on the same line as the big number: no item has its label and value stacked
         cpuStacked: [...document.querySelectorAll('[data-card="cpu"] .cluster-values > span, [data-card="cpu"] .inline-stats > span:not(.stats-dot)')]
           .filter(el => el.getBoundingClientRect().height > 24).length,
         cpuItems: document.querySelectorAll('[data-card="cpu"] .cluster-values > span').length,
       }
     })
-    // 鼠标放到图上：提示框（时间 + 各项读数）完整地压在最上面——不被下面那张图、下一张卡盖住，
-    // 也不伸出面板（面板很窄，靠右时翻到光标左边）
+    // Hover over a chart: the tooltip (time + readings) is fully on top, not covered by the chart or card below, and
+    // stays inside the panel (the panel is narrow; near the right edge the tooltip flips to the left of the cursor)
     for (const chart of ['[data-card="cpu"] .card-chart:first-child .spark-plot', '[data-card="cpu"] .card-chart:last-child .spark-plot', '[data-card="mem"] .spark-plot', '[data-card="temp"] .spark-plot']) {
       const plot = page.locator(chart).first()
       await plot.scrollIntoViewIfNeeded()
       for (const at of [0.04, 0.5, 0.97]) {
         const box = await plot.boundingBox()
-        // 滚动会收起提示框（滚完光标下面就不是原来那一点了），所以等滚动停了再把鼠标移过去
+        // A scroll dismisses the tooltip (the point under the cursor changes), so move the mouse only after the scroll has stopped
         await page.waitForTimeout(120)
         await page.mouse.move(box.x + box.width * at, box.y + box.height / 2 - 1)
         await page.mouse.move(box.x + box.width * at, box.y + box.height / 2)
@@ -96,7 +96,7 @@ await withUi(async page => {
     assert.equal(await page.locator('.card-menu-btn').first().isVisible(), false)
     assert.equal(await page.locator('.card-resize').first().isVisible(), false)
 
-    // 点卡片不展开；拖卡片不动
+    // A click does not expand a card; a drag does not move it
     await page.locator('[data-card="cpu"] .card-value').click()
     assert.equal(await page.locator('.modal').count(), 0, `${theme}: cards do not expand in the panel`)
     const box = await page.locator('[data-card="cpu"]').boundingBox()
@@ -107,13 +107,12 @@ await withUi(async page => {
     await page.mouse.up()
   }
 
-  // “打开 / 退出”各是一次导航，原生外壳拦下来执行（这里用路由代替外壳）
+  // Open and Quit are each one navigation that the native shell intercepts (a route stands in for the shell here)
   await page.route('**/__panel/*', route => { actions.push(new URL(route.request().url()).pathname); return route.fulfill({ status: 204 }) })
   for (const chip of await page.locator('.panel-foot .chip').all()) await chip.click()
   await page.waitForFunction(() => true)
   assert.deepEqual(actions, ['/__panel/open', '/__panel/quit'])
 
-  // 中文
   assert.ok((await page.request.post('/api/v1/config', { data: { language: 'zh' } })).ok())
   await page.goto('/?panel=1')
   await page.locator('.panel-foot .chip').first().waitFor()

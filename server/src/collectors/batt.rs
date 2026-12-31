@@ -1,13 +1,13 @@
-//! 电池：IOPSCopyPowerSourcesInfo（公开 API）。台式机无电池 → None → 前端隐藏卡。
+//! Battery, from IOPSCopyPowerSourcesInfo. A desktop has no battery, so `sample` returns None.
 
 use crate::ffi::cf::*;
 use crate::ffi::iokit::*;
 use crate::types::BattMetrics;
 
 pub struct BattCollector {
-    /// 健康 %（system_profiler 慢数据，300s 异步刷新缓存）
+    /// Health %, from system_profiler (slow); refreshed in the background every 300 s.
     health: std::sync::Arc<std::sync::Mutex<(std::time::Instant, Option<f64>)>>,
-    /// 上次采样时系统里一个电源条目都没有（台式机）——与 API 调用失败区分开
+    /// The last sample found no power source at all (a desktop), as opposed to a failed API call.
     absent: std::sync::atomic::AtomicBool,
 }
 
@@ -19,12 +19,11 @@ impl BattCollector {
         }
     }
 
-    /// 没有任何电源条目（没电池的机型）
     pub fn absent(&self) -> bool {
         self.absent.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// 缓存读；过期 → 异步刷新（不阻塞 tick），本轮先返回旧值/None
+    /// Returns the cached value. A stale cache starts a background refresh and still returns the old value.
     fn health_pct(&self) -> Option<f64> {
         const PERIOD: std::time::Duration = std::time::Duration::from_secs(300);
         {
@@ -68,8 +67,8 @@ impl BattCollector {
             if trace { eprintln!("[batt] ps={:p}", ps); }
             let desc = IOPSGetPowerSourceDescription(blob, ps);
             if trace { eprintln!("[batt] desc={:p}", desc); }
-            // 实测：IOPSCopyPowerSourcesList 可能直接返回 blob 本身（同指针），
-            // 双 release 会 over-release trap → 只 release 一次
+            // IOPSCopyPowerSourcesList can return the blob itself (same pointer). Releasing both would
+            // over-release and trap.
             CFRelease(list);
             if blob != list {
                 CFRelease(blob);
@@ -87,16 +86,16 @@ impl BattCollector {
                 _ => None,
             };
             let cycle = cf_dict_number(desc, "Cycle Count").map(|v| v as u32);
-            // IOPS Temperature 单位 0.01°C（实测校准：>100 则除以 100）
+            // IOPS Temperature can be in 0.01 °C: divide values above 100 by 100.
             let temp = cf_dict_number(desc, "Temperature").map(|v| if v > 100.0 { v / 100.0 } else { v });
 
-            // 充放电速率 W（R2.2）：Amperage(mA) × Voltage(mV) / 1e6；放电为负→取绝对值语义由前端处理
+            // W = Amperage (mA) × Voltage (mV) / 1e6. Negative while discharging.
             if trace { eprintln!("[batt] rate_w parsing…"); }
             let rate_w = match (cf_dict_number(desc, "Amperage"), cf_dict_number(desc, "Voltage")) {
                 (Some(a), Some(v)) if v > 0.0 => Some(a * v / 1e6),
                 _ => None,
             };
-            // 剩余时间（分钟）：Time to Empty / Time to Full（秒）
+            // These keys are in seconds.
             let time_min = cf_dict_number(desc, "Time to Empty")
                 .or_else(|| cf_dict_number(desc, "Time to Full"))
                 .or_else(|| cf_dict_number(desc, "Time Remaining"))
@@ -107,9 +106,9 @@ impl BattCollector {
     }
 }
 
-/// 电池健康 %（R2.2）。实测 macOS 27：IORegistry AppleSmartBattery 节点没有
-/// DesignCapacity/AppleRawMaxCapacity（全在 BatteryData 二进制 blob 里），改用
-/// `system_profiler SPPowerDataType` 的 "Maximum Capacity: 91%"（300s 慢 tick，异步刷新）。
+/// Battery health %. On macOS 27 the AppleSmartBattery registry node has no DesignCapacity /
+/// AppleRawMaxCapacity (they are inside the binary BatteryData blob), so this parses
+/// "Maximum Capacity: 91%" from `system_profiler SPPowerDataType`.
 fn battery_health_sync() -> Option<f64> {
     let output = std::process::Command::new("/usr/sbin/system_profiler")
         .args(["SPPowerDataType"])

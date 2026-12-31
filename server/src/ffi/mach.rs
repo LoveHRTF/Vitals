@@ -1,4 +1,4 @@
-//! mach 微内核 FFI：host_statistics64 / host_processor_info / vm_statistics64 / sysctl / rusage
+//! Mach FFI: host_statistics64, host_processor_info, vm_statistics64, sysctl, rusage.
 
 use libc::{c_char, c_int, c_void, size_t};
 
@@ -26,7 +26,7 @@ pub struct HostCpuLoadInfo {
     pub cpu_ticks: [u32; CPU_STATE_MAX],
 }
 
-/// mach/vm_statistics.h 的 vm_statistics64（rev6 全字段；尾部冗余字段不用）
+/// vm_statistics64 from mach/vm_statistics.h (rev6, every field; the trailing fields are not used).
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct VmStatistics64 {
@@ -95,9 +95,9 @@ pub struct ProcessorCpuLoadInfo {
     pub cpu_ticks: [u32; CPU_STATE_MAX],
 }
 
-/// sys/resource.h rusage_info_v6（注意开头 ri_uuid[16]！只用前几个字段）
-/// sizeof 实测 464（clang offsetof: user@16 system@24 resident@64）——rest 必须补足到 464，
-/// 否则 proc_pid_rusage 写穿栈（release 下曾致 mem 字段被毁 + SIGSEGV 跳 0x0）。
+/// rusage_info_v6 from sys/resource.h. It starts with ri_uuid[16]; only the first fields are named.
+/// sizeof is 464 (clang offsetof: user@16, system@24, resident@64). `rest` must pad the struct to 464 bytes,
+/// or proc_pid_rusage writes past it and corrupts the stack.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct RusageInfoV6 {
@@ -117,7 +117,7 @@ const _: () = assert!(std::mem::size_of::<RusageInfoV6>() == 464);
 
 extern "C" {
     pub fn mach_task_self() -> MachPort;
-    /// host_statistics64 / host_processor_info 要的是 host port（不是 task port！传错 → KERN_INVALID_ARGUMENT）
+    /// host_statistics64 / host_processor_info need the host port, not the task port (that gives KERN_INVALID_ARGUMENT).
     pub fn mach_host_self() -> MachPort;
     pub fn host_statistics64(
         host: MachPort,
@@ -153,7 +153,7 @@ extern "C" {
 }
 
 impl HostCpuLoadInfo {
-    /// 返回 (busy_ticks, total_ticks)
+    /// Returns (busy_ticks, total_ticks).
     pub fn delta(&self, prev: &HostCpuLoadInfo) -> (u64, u64) {
         let mut busy = 0u64;
         let mut total = 0u64;
@@ -187,7 +187,6 @@ impl ProcessorCpuLoadInfo {
     }
 }
 
-/// sysctl 字符串
 pub fn sysctl_str(name: &str) -> Option<String> {
     let c = std::ffi::CString::new(name).ok()?;
     let mut len: size_t = 0;
@@ -204,7 +203,7 @@ pub fn sysctl_str(name: &str) -> Option<String> {
             return None;
         }
         buf.truncate(len);
-        // 内核返回的字符串带尾部 NUL，去掉
+        // The kernel's string ends with a NUL.
         while buf.last() == Some(&0) {
             buf.pop();
         }
@@ -212,7 +211,6 @@ pub fn sysctl_str(name: &str) -> Option<String> {
     }
 }
 
-/// sysctl u64
 pub fn sysctl_u64(name: &str) -> Option<u64> {
     let c = std::ffi::CString::new(name).ok()?;
     let mut val: u64 = 0;
@@ -236,7 +234,7 @@ pub fn sysctl_u64(name: &str) -> Option<u64> {
 /// vm.swapusage → (total_bytes, used_bytes)
 pub fn swap_usage() -> Option<(u64, u64)> {
     let c = std::ffi::CString::new("vm.swapusage").ok()?;
-    // struct xsw_usage { u64 total; u64 used; u64 avail; }（64 位 macOS 为字节）
+    // struct xsw_usage { u64 total; u64 used; u64 avail; … }, in bytes on 64-bit macOS.
     let mut buf = [0u64; 3];
     let mut len = std::mem::size_of_val(&buf);
     let rc = unsafe {
@@ -255,7 +253,7 @@ pub fn swap_usage() -> Option<(u64, u64)> {
     }
 }
 
-/// 页大小（Apple Silicon = 16384）
+/// Page size in bytes (16384 on Apple Silicon).
 pub fn page_size() -> u64 {
     sysctl_u64("hw.pagesize").unwrap_or(16384)
 }

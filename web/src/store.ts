@@ -1,4 +1,3 @@
-// zustand 单 store：时间范围是唯一的全局状态（DESIGN §6"与实时态的关系"）
 import { PRESETS } from './types'
 import { create } from 'zustand'
 import type { Annotation, ConfigResponse, Frame, Snapshot, TimeMode } from './types'
@@ -9,16 +8,16 @@ interface VitalsStore {
   view: 'monitor' | 'about'
   timeMode: TimeMode
   frame: Frame | null
-  snapshot: Snapshot | null  // 首屏/轮询快照
+  snapshot: Snapshot | null  // from the first load and from polling
   config: ConfigResponse | null
   annotations: Annotation[]
-  expanded: string | null    // 展开的卡片 id
+  expanded: string | null    // id of the expanded card
   wsConnected: boolean
-  /** 登录状态：checking 还在问 · ok 可以用 · login 要输入 token · unreachable 连不上服务 */
+  /** checking: still asking the server · login: a token is needed · unreachable: the server does not answer */
   auth: 'checking' | 'ok' | 'login' | 'unreachable'
-  /** 服务端对“我登录了吗”的回答（登录前界面的风格、语言也从这里来） */
+  /** The server's answer to "am I signed in?". Before login it also supplies the theme and language. */
   authInfo: AuthInfo | null
-  /** 登录页上要说的话：token 失效了之类 */
+  /** Reason shown on the login page */
   authNote: 'revoked' | null
 
   setView: (v: VitalsStore['view']) => void
@@ -49,8 +48,8 @@ export const useStore = create<VitalsStore>((set) => ({
   setTimeMode: (timeMode) => set({ timeMode }),
   pushFrame: (frame) => set({ frame }),
   setSnapshot: (snapshot) => set({ snapshot }),
-  // 回包可能乱序（连点两次菜单、轮询和事件各取一次）：版本号比手里旧的丢掉，
-  // 否则界面会被旧配置改回去——菜单里勾的是新风格，页面却还是旧的
+  // Responses can arrive out of order (two quick menu clicks, a poll racing an event).
+  // Drop a config with an older rev, or the page reverts to stale settings.
   setConfig: (config) => set((state) => (
     config && state.config && (config.rev ?? 0) < (state.config.rev ?? 0) ? state : { config }
   )),
@@ -60,7 +59,7 @@ export const useStore = create<VitalsStore>((set) => ({
   setAuth: (auth, info, note = null) => set((state) => ({ auth, authInfo: info === undefined ? state.authInfo : info, authNote: note })),
 }))
 
-// 当前时间范围（秒级 unix）
+// Unix seconds
 export function currentRange(mode: TimeMode): { from: number; to: number } {
   const now = Math.floor(Date.now() / 1000)
   if (mode.kind === 'preset') return { from: now - mode.seconds, to: now }

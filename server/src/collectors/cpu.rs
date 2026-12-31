@@ -1,20 +1,21 @@
-//! CPU：host_statistics64 总利用率 + host_processor_info 逐核 + 各核心类型利用率推导。
+//! CPU: total utilisation (host_statistics64), per-core utilisation (host_processor_info), and the
+//! per-core-type utilisation derived from them.
 //!
-//! 核心类型的**名字和数量**来自 sysctl `hw.nperflevels` / `hw.perflevelN.name` /
-//! `hw.perflevelN.logicalcpu`，不写死 P/E：P+E（M1–M4）、S+P（M5 Pro/Max）、三级都按系统报告的来。
+//! Core type names and counts come from sysctl `hw.nperflevels` / `hw.perflevelN.name` /
+//! `hw.perflevelN.logicalcpu`. P/E is not hard-coded: P+E (M1–M4), S+P (M5 Pro/Max) and three levels all work.
 //!
-//! 哪个 CPU 序号属于哪一级，读设备树 `IODeviceTree:/cpus/cpuN` 的 `logical-cpu-id` 与
-//! `cluster-type`（见 `core_types_from_dt`）。这是内核自己用的拓扑，不需要假设排列顺序。
-//! 设备树读不到或对不上 sysctl 的核数时，才回落到"性能最低的一级排在前面"的经验顺序
-//! （M3 Max 钉核实测、M5 Max 设备树佐证；`LOWEST_FIRST`）。
+//! Which CPU index belongs to which level comes from the device tree: `logical-cpu-id` and `cluster-type`
+//! under `IODeviceTree:/cpus/cpuN` (see `core_types_from_dt`). Only when the device tree is unreadable or
+//! disagrees with sysctl do we assume "slowest level first" (`LOWEST_FIRST`), as observed on M3 Max and M5 Max.
 
 use crate::ffi::mach::*;
 use crate::types::CoreType;
 
-/// 回落用：perflevel 序号大（性能低）的核心排在 CPU 索引前面
+/// Fallback order: higher perflevel numbers (slower cores) take the lower CPU indexes.
 const LOWEST_FIRST: bool = true;
 
-/// 每一级的单字母标签：名字首字母大写；系统没给名字时按惯例 level0=P、level1=E；重复则加级号。
+/// One-letter label per level: the first letter of the name, upper-cased. Unnamed levels get P (level 0)
+/// and E (level 1). A duplicate label gets the level number appended.
 fn level_labels(levels: &[(String, u32)]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for (i, (name, count)) in levels.iter().enumerate() {
@@ -28,8 +29,8 @@ fn level_labels(levels: &[(String, u32)]) -> Vec<String> {
     out
 }
 
-/// 由 (perflevel 名, 逻辑核数) 列表（按 level 0..N 顺序）生成按 CPU 索引排列的核心类型表。
-/// 不知道真实排列时用：假定每一级连续、性能最低的一级在前。
+/// Builds the core type table in CPU index order from (perflevel name, logical core count) pairs listed by level.
+/// For when the real layout is unknown: assumes each level is contiguous and the slowest level comes first.
 pub fn build_core_types(levels: &[(String, u32)], ncpu: u32) -> Vec<CoreType> {
     let labels = level_labels(levels);
     let mut out: Vec<CoreType> = Vec::new();
@@ -41,9 +42,9 @@ pub fn build_core_types(levels: &[(String, u32)], ncpu: u32) -> Vec<CoreType> {
     }
     let sum: u32 = out.iter().map(|t| t.count).sum();
     if out.is_empty() || sum != ncpu {
-        // 拓扑读不到 / 对不上核数：不猜，全部归一类
+        // Topology unreadable or core counts disagree: do not guess, report a single type.
         if ncpu == 0 && !out.is_empty() {
-            // ncpu 未知时信 perflevel
+            // ncpu unknown: trust perflevel.
         } else {
             return vec![CoreType { label: "CPU".into(), name: "CPU".into(), count: ncpu, level: 0 }];
         }
@@ -54,17 +55,18 @@ pub fn build_core_types(levels: &[(String, u32)], ncpu: u32) -> Vec<CoreType> {
     out
 }
 
-/// 设备树里的一颗 CPU。`index` = `logical-cpu-id`，与 host_processor_info 的下标、
-/// powermetrics 的 "CPU n" 是同一个编号。
+/// One CPU in the device tree. `index` is `logical-cpu-id`: the same numbering as host_processor_info
+/// indexes and powermetrics "CPU n".
 #[derive(Clone, Debug, PartialEq)]
 pub struct DtCpu {
     pub index: u32,
-    /// `cluster-type`：实测 "E" / "P"（M1–M4），M5 Max 上是 "M"（sysctl 叫 Performance）和
-    /// "P"（sysctl 叫 Super）——**字母与 sysctl 名字的首字母不是一回事**，不能直接当标签用。
+    /// `cluster-type`: "E" / "P" on M1–M4. On M5 Max it is "M" (sysctl name Performance) and "P" (sysctl name
+    /// Super), so the letter is not the first letter of the sysctl name and cannot be used as the label.
     pub cluster_type: String,
 }
 
-/// 已知簇类型字母的性能排名（小 = 快）。只在各级核数相同、无法按数量配对时才用得到。
+/// Performance rank of the known cluster-type letters (lower is faster). Needed only when levels have
+/// equal core counts and cannot be matched by count.
 fn cluster_rank(t: &str) -> Option<u32> {
     match t {
         "P" => Some(0),
@@ -74,11 +76,11 @@ fn cluster_rank(t: &str) -> Option<u32> {
     }
 }
 
-/// 用设备树的逐核簇类型，生成按 CPU 索引排列的核心类型表；任何一处对不上就返回 None，
-/// 由调用方回落到 `build_core_types`。
+/// Builds the core type table in CPU index order from the device tree's per-CPU cluster types.
+/// Returns None on any mismatch; the caller then falls back to `build_core_types`.
 ///
-/// 簇类型字母 → perflevel 的配对：先按已知字母的性能排名配（P > M > E），并用核数校验；
-/// 排名用不上（出现没见过的字母）而各级核数互不相同时，按核数配对。
+/// Cluster letter → perflevel: first by the known rank (P > M > E), verified against core counts.
+/// If a letter is unknown and every level has a different core count, by core count.
 pub fn core_types_from_dt(levels: &[(String, u32)], cpus: &[DtCpu]) -> Option<Vec<CoreType>> {
     let labels = level_labels(levels);
     let active: Vec<usize> = (0..levels.len()).filter(|&i| levels[i].1 > 0).collect();
@@ -88,7 +90,7 @@ pub fn core_types_from_dt(levels: &[(String, u32)], cpus: &[DtCpu]) -> Option<Ve
     }
     let mut cpus: Vec<&DtCpu> = cpus.iter().collect();
     cpus.sort_by_key(|c| c.index);
-    // 序号必须正好是 0..n
+    // Indexes must be exactly 0..n.
     if cpus.iter().enumerate().any(|(i, c)| c.index as usize != i) {
         return None;
     }
@@ -100,7 +102,7 @@ pub fn core_types_from_dt(levels: &[(String, u32)], cpus: &[DtCpu]) -> Option<Ve
         return None;
     }
     let mut level_of: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
-    // ① 排名配对 + 核数校验
+    // By rank, verified against core counts.
     let mut ranked: Vec<(&str, u32)> = counts.iter().map(|(t, n)| (*t, *n)).collect();
     if ranked.iter().all(|(t, _)| cluster_rank(t).is_some()) {
         ranked.sort_by_key(|(t, _)| cluster_rank(t));
@@ -110,7 +112,7 @@ pub fn core_types_from_dt(levels: &[(String, u32)], cpus: &[DtCpu]) -> Option<Ve
             }
         }
     }
-    // ② 按核数配对（各级核数互不相同才无歧义）
+    // By core count; unambiguous only when every level has a different count.
     if level_of.is_empty() {
         let mut lv_counts: Vec<u32> = active.iter().map(|&i| levels[i].1).collect();
         lv_counts.sort_unstable();
@@ -123,7 +125,8 @@ pub fn core_types_from_dt(levels: &[(String, u32)], cpus: &[DtCpu]) -> Option<Ve
             level_of.insert(t, lv);
         }
     }
-    // 按 CPU 序号切成连续段。已知机型每一级只有一段；万一某一级不连续，就出多段同标签的项。
+    // Split into contiguous runs by CPU index. Known models have one run per level; a non-contiguous
+    // level yields several entries with the same label.
     let mut out: Vec<CoreType> = Vec::new();
     for c in &cpus {
         let lv = *level_of.get(c.cluster_type.as_str())?;
@@ -135,7 +138,7 @@ pub fn core_types_from_dt(levels: &[(String, u32)], cpus: &[DtCpu]) -> Option<Ve
     Some(out)
 }
 
-/// 读设备树 `/cpus` 下的全部 CPU 节点。读不到（非 Apple Silicon / 属性改名）→ 空。
+/// All CPU nodes under `/cpus` in the device tree. Empty when unreadable (not Apple Silicon, or a renamed property).
 pub fn dt_cpus() -> Vec<DtCpu> {
     use crate::ffi::iokit::*;
     let root = io_entry_from_path("IODeviceTree:/cpus");
@@ -170,11 +173,11 @@ fn perf_levels() -> Vec<(String, u32)> {
         .collect()
 }
 
-/// 核心拓扑从哪来（诊断卡 / --probe 显示）
+/// Where the core topology came from; shown in the diagnostics.
 pub const TOPOLOGY_DT: &str = "device tree";
 pub const TOPOLOGY_ASSUMED: &str = "assumed order";
 
-/// 本机核心类型（按 CPU 索引顺序）+ 排列顺序的来源
+/// This machine's core types in CPU index order, and where that order came from.
 pub fn topology() -> (Vec<CoreType>, &'static str) {
     let ncpu = sysctl_u64("hw.logicalcpu").or_else(|| sysctl_u64("hw.ncpu")).unwrap_or(0) as u32;
     let levels = perf_levels();
@@ -184,12 +187,11 @@ pub fn topology() -> (Vec<CoreType>, &'static str) {
     }
 }
 
-/// 读本机核心类型（按 CPU 索引顺序）
 pub fn core_types() -> Vec<CoreType> {
     topology().0
 }
 
-/// 各核心类型的平均利用率，与 types 同序
+/// Mean utilisation per core type, in the same order as `types`.
 pub fn type_utils(types: &[CoreType], per_core: &[f64]) -> Vec<f64> {
     let mut out = Vec::with_capacity(types.len());
     let mut start = 0usize;
@@ -202,7 +204,7 @@ pub fn type_utils(types: &[CoreType], per_core: &[f64]) -> Vec<f64> {
     out
 }
 
-/// 某一级全部核心的平均利用率（同一级分成多段时按核数加权）
+/// Mean utilisation over all cores of one level, weighted by core count when the level is split into several runs.
 pub fn level_util(types: &[CoreType], per_core: &[f64], level: u32) -> f64 {
     let (mut sum, mut n, mut start) = (0.0, 0usize, 0usize);
     for t in types {
@@ -219,9 +221,9 @@ pub fn level_util(types: &[CoreType], per_core: &[f64], level: u32) -> f64 {
 pub struct CpuCollector {
     prev_total: HostCpuLoadInfo,
     prev_per_core: Vec<ProcessorCpuLoadInfo>,
-    /// 核心类型（按 CPU 索引顺序）
+    /// In CPU index order.
     pub types: Vec<CoreType>,
-    /// 排列顺序的来源：TOPOLOGY_DT / TOPOLOGY_ASSUMED
+    /// TOPOLOGY_DT or TOPOLOGY_ASSUMED.
     pub topology_source: &'static str,
     initialized: bool,
 }
@@ -238,10 +240,9 @@ impl CpuCollector {
         }
     }
 
-    /// 返回 (总利用率, 逐核利用率, perflevel0 平均利用率, perflevel1 平均利用率, ok)
+    /// Returns (total utilisation, per-core utilisation, perflevel0 mean, perflevel1 mean, ok).
     pub fn sample(&mut self) -> (f64, Vec<f64>, f64, f64, bool) {
         unsafe {
-            // ---- 总利用率 ----
             let mut load = HostCpuLoadInfo::default();
             let mut count = (std::mem::size_of::<HostCpuLoadInfo>() / 4) as u32;
             let kr = host_statistics64(
@@ -265,7 +266,6 @@ impl CpuCollector {
                 0.0
             };
 
-            // ---- 逐核 ----
             let mut cpu_count: Natural = 0;
             let mut info: *mut u32 = std::ptr::null_mut();
             let mut info_count: MachMsgTypeNumber = 0;
@@ -305,7 +305,7 @@ impl CpuCollector {
             self.prev_total = load;
             self.initialized = true;
 
-            // ---- 各类型利用率（推导）：p_res = perflevel0 那一级，e_res = perflevel1 那一级 ----
+            // p_res is the perflevel0 level, e_res the perflevel1 level.
             let (p_res, e_res) = (level_util(&self.types, &per_core, 0), level_util(&self.types, &per_core, 1));
 
             (total_util, per_core, p_res, e_res, kr == 0 || kr2 == 0)
@@ -326,7 +326,7 @@ mod tests {
 
     #[test]
     fn p_plus_e_machine() {
-        // M3 Max：perflevel0 = Performance×12，perflevel1 = Efficiency×4；索引顺序 E 在前
+        // M3 Max: perflevel0 = Performance×12, perflevel1 = Efficiency×4; E comes first by index.
         let t = build_core_types(&lv(&[("Performance", 12), ("Efficiency", 4)]), 16);
         assert_eq!(labels(&t), vec![("E".into(), 4), ("P".into(), 12)]);
         assert_eq!(t[1].level, 0);
@@ -334,7 +334,7 @@ mod tests {
 
     #[test]
     fn s_plus_p_machine_is_not_mislabelled_as_p_e() {
-        // 无 E 核机型：perflevel0 = Super，perflevel1 = Performance → 标签 S / P，不是 P / E
+        // No E cores: perflevel0 = Super, perflevel1 = Performance → labels S / P, not P / E.
         let t = build_core_types(&lv(&[("Super", 6), ("Performance", 12)]), 18);
         assert_eq!(labels(&t), vec![("P".into(), 12), ("S".into(), 6)]);
         assert_eq!(t.iter().find(|x| x.label == "S").unwrap().level, 0);
@@ -344,10 +344,10 @@ mod tests {
     fn three_levels_and_fallbacks() {
         let t = build_core_types(&lv(&[("Super", 2), ("Performance", 8), ("Efficiency", 4)]), 14);
         assert_eq!(labels(&t), vec![("E".into(), 4), ("P".into(), 8), ("S".into(), 2)]);
-        // 没名字：按惯例 P / E
+        // Unnamed levels: P / E by convention.
         let t = build_core_types(&lv(&[("", 8), ("", 4)]), 12);
         assert_eq!(labels(&t), vec![("E".into(), 4), ("P".into(), 8)]);
-        // 核数对不上 / 无 perflevel：不猜，归一类
+        // Core count mismatch, or no perflevels: a single type, no guessing.
         let t = build_core_types(&lv(&[("Performance", 8), ("Efficiency", 4)]), 10);
         assert_eq!(labels(&t), vec![("CPU".into(), 10)]);
         let t = build_core_types(&[], 8);
@@ -373,31 +373,31 @@ mod tests {
     #[test]
     fn device_tree_topology_m1_through_m4() {
         let pe = |p: u32, e: u32| lv(&[("Performance", p), ("Efficiency", e)]);
-        // (P 核数, E 核数)：M1/M2/M3 4+4，M1 Pro/Max 8+2，M1 Ultra 16+4，M2 Pro 8+4，M2 Ultra 16+8，
-        // M3 Pro 6+6，M3 Max 12+4，M4 4+6，M4 Pro 10+4，M4 Max 12+4。设备树里 E 簇在前。
+        // (P, E) counts: M1/M2/M3 4+4, M1 Pro/Max 8+2, M1 Ultra 16+4, M2 Pro 8+4, M2 Ultra 16+8,
+        // M3 Pro 6+6, M3 Max 12+4, M4 4+6, M4 Pro 10+4, M4 Max 12+4. The E cluster comes first in the device tree.
         for (p, e) in [(4, 4), (8, 2), (16, 4), (8, 4), (16, 8), (6, 6), (12, 4), (4, 6), (10, 4), (12, 4)] {
             let t = core_types_from_dt(&pe(p, e), &dt(&[("E", e), ("P", p)])).unwrap();
             assert_eq!(segs(&t), vec![s3("E", e, 1), s3("P", p, 0)], "{p}P+{e}E");
         }
-        // 顺序来自设备树而不是假设：P 簇排在前面也照实标
+        // The order comes from the device tree, not from an assumption: a leading P cluster is reported as such.
         let t = core_types_from_dt(&pe(8, 4), &dt(&[("P", 8), ("E", 4)])).unwrap();
         assert_eq!(segs(&t), vec![s3("P", 8, 0), s3("E", 4, 1)]);
     }
 
     #[test]
     fn device_tree_topology_m5_super_cores() {
-        // M5 Max 实测（Mac17,14）：sysctl perflevel0 = Super×6、perflevel1 = Performance×12；
-        // 设备树 cpu0–11 cluster-type "M"，cpu12–17 "P"。"P" 簇是 Super 核，不是 Performance 核。
+        // M5 Max (Mac17,14), observed: sysctl perflevel0 = Super×6, perflevel1 = Performance×12;
+        // device tree cpu0–11 cluster-type "M", cpu12–17 "P". The "P" cluster is the Super cores.
         let levels = lv(&[("Super", 6), ("Performance", 12)]);
         let t = core_types_from_dt(&levels, &dt(&[("M", 12), ("P", 6)])).unwrap();
         assert_eq!(segs(&t), vec![s3("P", 12, 1), s3("S", 6, 0)]);
-        // 两级核数相同也要配对正确（靠排名，不靠核数）
+        // Equal counts on both levels must still match (by rank, not by count).
         let t = core_types_from_dt(&lv(&[("Super", 6), ("Performance", 6)]), &dt(&[("M", 6), ("P", 6)])).unwrap();
         assert_eq!(segs(&t), vec![s3("P", 6, 1), s3("S", 6, 0)]);
-        // M5 Pro 15 核：5S + 10P
+        // M5 Pro, 15 cores: 5S + 10P.
         let t = core_types_from_dt(&lv(&[("Super", 5), ("Performance", 10)]), &dt(&[("M", 10), ("P", 5)])).unwrap();
         assert_eq!(segs(&t), vec![s3("P", 10, 1), s3("S", 5, 0)]);
-        // 基础款 M5（4S + 6E）：E 在前。macOS 26.3.1 之前 perflevel0 还叫 Performance，两种名字都要对
+        // Base M5 (4S + 6E): E first. Before macOS 26.3.1 perflevel0 was still named Performance; both names must work.
         let t = core_types_from_dt(&lv(&[("Super", 4), ("Efficiency", 6)]), &dt(&[("E", 6), ("P", 4)])).unwrap();
         assert_eq!(segs(&t), vec![s3("E", 6, 1), s3("S", 4, 0)]);
         let t = core_types_from_dt(&lv(&[("Performance", 4), ("Efficiency", 6)]), &dt(&[("E", 6), ("P", 4)])).unwrap();
@@ -406,8 +406,8 @@ mod tests {
 
     #[test]
     fn device_tree_topology_m6_three_levels_not_sorted_by_tier() {
-        // M6（exelban/stats #3668 贴的 ioreg）：cpu0–5 "E"，cpu6–7 "P"（Super），cpu8–11 "M"（Performance）。
-        // 三级，而且序号不按性能排 —— "最低一级在前"的回落顺序在这台上是错的，必须读设备树。
+        // M6 (ioreg posted in exelban/stats #3668): cpu0–5 "E", cpu6–7 "P" (Super), cpu8–11 "M" (Performance).
+        // Three levels, and the indexes are not ordered by performance: the "slowest level first" fallback is wrong here.
         let levels = lv(&[("Super", 2), ("Performance", 4), ("Efficiency", 6)]);
         let t = core_types_from_dt(&levels, &dt(&[("E", 6), ("P", 2), ("M", 4)])).unwrap();
         assert_eq!(segs(&t), vec![s3("E", 6, 2), s3("S", 2, 0), s3("P", 4, 1)]);
@@ -416,14 +416,14 @@ mod tests {
         assert!((level_util(&t, &per_core, 1) - 0.5).abs() < 1e-9);
         assert!((level_util(&t, &per_core, 2) - 0.1).abs() < 1e-9);
         assert_ne!(segs(&build_core_types(&levels, 12)), segs(&t));
-        // iMac 上的 10 核款：2S + 3P + 5E
+        // The 10-core iMac variant: 2S + 3P + 5E.
         let t = core_types_from_dt(&lv(&[("Super", 2), ("Performance", 3), ("Efficiency", 5)]), &dt(&[("E", 5), ("P", 2), ("M", 3)])).unwrap();
         assert_eq!(segs(&t), vec![s3("E", 5, 2), s3("S", 2, 0), s3("P", 3, 1)]);
     }
 
     #[test]
     fn device_tree_topology_ultra_efficiency_cores_split_per_die() {
-        // M1 Ultra（iSMC m1-ultra 实机数据）：两个 die 各带 2 个 E 核 —— CPU 0–1、10–11 是 E，2–9、12–19 是 P
+        // M1 Ultra (hardware data from iSMC m1-ultra): each die has 2 E cores. CPUs 0–1 and 10–11 are E; 2–9 and 12–19 are P.
         let levels = lv(&[("Performance", 16), ("Efficiency", 4)]);
         let t = core_types_from_dt(&levels, &dt(&[("E", 2), ("P", 8), ("E", 2), ("P", 8)])).unwrap();
         assert_eq!(segs(&t), vec![s3("E", 2, 1), s3("P", 8, 0), s3("E", 2, 1), s3("P", 8, 0)]);
@@ -433,28 +433,28 @@ mod tests {
         }
         assert_eq!(level_util(&t, &per_core, 0), 1.0);
         assert_eq!(level_util(&t, &per_core, 1), 0.0);
-        // 回落顺序会把 CPU 0–3 当 E 核（错的）——所以诊断里要写明拓扑来源
+        // The fallback order takes CPUs 0–3 as the E cores (wrong), which is why the diagnostics state the topology source.
         assert_eq!(segs(&build_core_types(&levels, 20)), vec![s3("E", 4, 1), s3("P", 16, 0)]);
     }
 
     #[test]
     fn device_tree_topology_unknown_letters_and_mismatches() {
         let levels = lv(&[("Performance", 8), ("Efficiency", 4)]);
-        // 没见过的簇类型字母：核数互不相同 → 按核数配对
+        // Unknown cluster letters with different counts: matched by count.
         let t = core_types_from_dt(&levels, &dt(&[("X", 4), ("Y", 8)])).unwrap();
         assert_eq!(segs(&t), vec![s3("E", 4, 1), s3("P", 8, 0)]);
-        // 没见过的字母 + 核数相同：无法判断 → None（调用方回落）
+        // Unknown letters with equal counts: undecidable → None (the caller falls back).
         assert_eq!(core_types_from_dt(&lv(&[("Performance", 4), ("Efficiency", 4)]), &dt(&[("X", 4), ("Y", 4)])), None);
-        // 簇类型种数 / 总核数 / 各级核数对不上 sysctl → None
+        // Number of cluster types, total cores or per-level counts disagree with sysctl → None.
         assert_eq!(core_types_from_dt(&levels, &dt(&[("E", 12)])), None);
         assert_eq!(core_types_from_dt(&levels, &dt(&[("E", 4), ("P", 6)])), None);
         assert_eq!(core_types_from_dt(&levels, &dt(&[("E", 6), ("P", 6)])), None);
         assert_eq!(core_types_from_dt(&levels, &[]), None);
-        // 序号有洞 → None
+        // A gap in the indexes → None.
         let mut holes = dt(&[("E", 4), ("P", 8)]);
         holes[11].index = 12;
         assert_eq!(core_types_from_dt(&levels, &holes), None);
-        // 同一级不连续：按序号分段，标签不乱
+        // A non-contiguous level: split by index, labels stay correct.
         let t = core_types_from_dt(&levels, &dt(&[("E", 2), ("P", 8), ("E", 2)])).unwrap();
         assert_eq!(segs(&t), vec![s3("E", 2, 1), s3("P", 8, 0), s3("E", 2, 1)]);
         assert!((level_util(&t, &[1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.5], 1) - 0.75).abs() < 1e-9);
@@ -462,10 +462,10 @@ mod tests {
 
     #[test]
     fn this_machine_topology_is_consistent() {
-        // 在任何一台 Apple Silicon Mac 上跑都应成立：设备树给得出拓扑，且核数与 sysctl 一致
+        // Must hold on any Apple Silicon Mac: the device tree yields a topology whose core count matches sysctl.
         let cpus = dt_cpus();
         if cpus.is_empty() {
-            return; // 非 Apple Silicon / CI 虚拟机
+            return; // not Apple Silicon, or a CI VM
         }
         let (types, source) = topology();
         let ncpu = sysctl_u64("hw.logicalcpu").unwrap_or(0) as u32;
@@ -476,10 +476,10 @@ mod tests {
     #[test]
     fn per_type_utilisation() {
         let t = build_core_types(&lv(&[("Super", 2), ("Performance", 2)]), 4);
-        // 索引顺序 P,P,S,S
+        // Index order: P, P, S, S.
         let u = type_utils(&t, &[0.2, 0.4, 0.8, 1.0]);
         assert!((u[0] - 0.3).abs() < 1e-9 && (u[1] - 0.9).abs() < 1e-9);
-        // per_core 比拓扑短也不 panic
+        // A per_core shorter than the topology must not panic.
         assert_eq!(type_utils(&t, &[0.5]), vec![0.5, 0.0]);
     }
 }

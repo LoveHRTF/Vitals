@@ -1,11 +1,6 @@
-/* 樱花粉：糖果色、圆滚滚、像贴纸。
-   - 粉色波点底，奶粉色的大圆角卡片，一圈粉边，底下一道实心的“贴纸”阴影。
-   - 没有纯白：卡片、输入框、按钮上的字、开关的圆钮都带一点粉。
-   - 字体：拉丁字母和数字用 Fredoka（圆头、胖乎乎，随包内嵌）；中文正文用圆体，标题用娃娃体。
-   - 控件都是药丸形；选中是粉色渐变，底下一道深粉色的厚度。
-   - 曲线换成糖果色：薄荷绿、蜜桃橙、天蓝、草莓红、香芋紫，线头是圆的。
-   - 动效最活泼：什么都带回弹，标题前的小爱心在跳，设置图标是一朵会转的小花。
-   只有浅色。 */
+/* Sakura pink: candy colors, pill-shaped controls, sticker-like cards on a polka-dot page.
+   No pure white anywhere: every surface and every label carries a little pink.
+   Fredoka (bundled) for Latin text and digits. The bounciest motion of all themes. Light only. */
 
 :root[data-theme="pink"] {
   color-scheme: light;
@@ -31,13 +26,13 @@
   --radius: 22px;
   --font: "Fredoka Variable", "Yuanti SC", "Yuanti TC", ui-rounded, "Arial Rounded MT Bold", "PingFang SC", system-ui, sans-serif;
   --display: "Fredoka Variable", "Yuanti SC", "Yuanti TC", ui-rounded, "Arial Rounded MT Bold", "PingFang SC", system-ui, sans-serif;
-  /* 标题：中文用更孩子气的娃娃体，没装就退回圆体 */
+  /* Titles: Chinese uses the more playful Wawati, falling back to Yuanti where it is not installed. */
   --title: "Fredoka Variable", "Wawati SC", "Yuanti SC", ui-rounded, "PingFang SC", system-ui, sans-serif;
   --spark-fill-top: 0.32;
   --spark-fill-bottom: 0.02;
 
-  --cream: #fff5f9;        /* 代替白色的底 */
-  --milk: #fff0f6;         /* 压在粉色渐变上的字、开关圆钮 */
+  --cream: #fff5f9;        /* surface color used instead of white */
+  --milk: #fff0f6;         /* text on the pink gradient; toggle knob */
   --candy: linear-gradient(to bottom, #ff8fb9, #ff5c9a);
   --candy-edge: #e23f80;
   --line: #ffbfd6;
@@ -49,7 +44,7 @@
 :root[data-theme="pink"] .app { background: var(--bg); }
 :root[data-theme="pink"] .main { background: var(--dots); }
 
-/* ---- 顶栏 ---- */
+/* Top bar */
 :root[data-theme="pink"] .topbar { background: var(--bg); border-bottom: 2px dashed var(--line); }
 :root[data-theme="pink"] .topbar .brand, :root[data-theme="pink"] .panel-head .brand { font-family: var(--title); font-size: 19px; font-weight: 700; letter-spacing: 0; color: var(--accent); }
 :root[data-theme="pink"] .brand::before { content: "\2665\FE0E"; display: inline-block; margin-right: 6px; font-size: 16px; color: #ff7fae; animation: pink-heartbeat 1.5s ease-in-out infinite; }
@@ -88,7 +83,7 @@
 :root[data-theme="pink"] input:focus { box-shadow: 0 0 0 3px rgba(255, 92, 154, 0.3); }
 :root[data-theme="pink"] .custom-range input { color-scheme: light; }
 
-/* ---- 卡片：贴纸 ---- */
+/* Cards */
 :root[data-theme="pink"] .card,
 :root[data-theme="pink"] .about-card {
   background: var(--cream);
@@ -113,7 +108,7 @@
 :root[data-theme="pink"] .mem-bar > span { border-radius: 999px; }
 :root[data-theme="pink"] .core-cell { border-radius: 4px; }
 
-/* ---- 浮层 ---- */
+/* Overlays */
 :root[data-theme="pink"] .card-menu-pop,
 :root[data-theme="pink"] .spark-tooltip {
   background: var(--menu-bg); border: 1px solid var(--line);
@@ -123,7 +118,7 @@
 :root[data-theme="pink"] .card-menu-pop { border-radius: 16px; padding: 6px; min-width: 150px; }
 :root[data-theme="pink"] .card-menu-pop button { display: flex; align-items: center; border-radius: 10px; padding: 6px 12px 6px 6px; font-size: 13px; font-weight: 500; white-space: nowrap; }
 :root[data-theme="pink"] .card-menu-pop button.on { font-weight: 600; }
-/* 选中的那一项前面是一颗小爱心 */
+/* The selected item shows a heart in place of the check mark. */
 :root[data-theme="pink"] .card-menu-pop .menu-check { width: 20px; text-align: center; font-size: 0; }
 :root[data-theme="pink"] .card-menu-pop button.on .menu-check::before { content: "\2665\FE0E"; font-size: 12px; color: #ff7fae; }
 :root[data-theme="pink"] .icon-btn.card-menu-btn:hover,
@@ -162,11 +157,10 @@
 :root[data-theme="pink"] .copy-row button:hover { color: var(--accent); border-color: #ff9cc0; transform: translateY(-1px); }
 :root[data-theme="pink"] .chip.on { background: var(--candy); border-color: var(--candy-edge); color: var(--milk); box-shadow: 0 2px 0 var(--candy-edge); }
 
-/* ---- 设置页 ---- */
+/* Settings page */
 :root[data-theme="pink"] .about-card h3 { font-family: var(--title); font-size: 16px; font-weight: 700; color: var(--accent); }
 :root[data-theme="pink"] .kv,
 :root[data-theme="pink"] .diag-row { border-bottom-color: #ffdce8; }
-/* 开关：打开时圆钮上有一颗小爱心 */
 :root[data-theme="pink"] .toggle { width: 44px; height: 24px; background: #ffcbdc; box-shadow: inset 0 0 0 1px #ffb3cd; }
 :root[data-theme="pink"] .toggle.on { background: var(--candy); box-shadow: inset 0 0 0 1px var(--candy-edge); }
 :root[data-theme="pink"] .toggle .knob {
@@ -182,14 +176,13 @@
 :root[data-theme="pink"] .proc-table td { border-bottom-color: #ffdce8; }
 :root[data-theme="pink"] .smart-details pre { background: #ffeaf2; border-radius: 14px; }
 
-/* ---- 动效：什么都带回弹 ---- */
+/* Motion */
 :root[data-theme="pink"] { --spring: cubic-bezier(0.34, 1.8, 0.5, 1); --ease: cubic-bezier(0.3, 1.3, 0.5, 1); --t: 0.24s; --t-slow: 0.36s; }
 @keyframes pink-heartbeat { 0%, 100% { transform: scale(1); } 12% { transform: scale(1.28); } 24% { transform: scale(1); } 36% { transform: scale(1.18); } 48% { transform: scale(1); } }
 @keyframes pink-pop { from { transform: scale(0); } }
 @keyframes pink-in { from { opacity: 0; transform: scale(0.7) rotate(-2deg); } 60% { opacity: 1; } }
-/* 用 translate / scale 而不是 transform：不盖掉拖拽时 JS 写在卡片上的 transform */
+/* translate / scale, not transform: JS writes transform on the card during a drag. */
 @keyframes pink-card-in { from { opacity: 0; translate: 0 16px; scale: 0.92; } }
-/* 果冻：被选中、被点到的东西先压扁再弹回来 */
 @keyframes pink-jelly { 0% { transform: scale(1); } 28% { transform: scale(1.16, 0.86); } 48% { transform: scale(0.92, 1.08); } 68% { transform: scale(1.05, 0.96); } 84% { transform: scale(0.99, 1.01); } 100% { transform: scale(1); } }
 @keyframes pink-out { to { opacity: 0; transform: scale(0.6) rotate(4deg); } }
 @keyframes pink-view-in { from { opacity: 0; transform: translateY(20px) scale(0.97); } 55% { opacity: 1; } }
@@ -207,7 +200,6 @@
 :root[data-theme="pink"] .seg button.active,
 :root[data-theme="pink"] .chip.on { animation: pink-jelly 0.55s ease-out; }
 :root[data-theme="pink"] .toggle.on { animation: pink-jelly 0.5s ease-out; }
-/* 菜单里的选项一个接一个蹦出来 */
 :root[data-theme="pink"] .card-menu-pop button { animation: pink-item-in 0.3s var(--spring) backwards; }
 :root[data-theme="pink"] .card-menu-pop button:nth-child(2) { animation-delay: 40ms; }
 :root[data-theme="pink"] .card-menu-pop button:nth-child(3) { animation-delay: 80ms; }
@@ -221,12 +213,12 @@
 :root[data-theme="pink"] .toggle:active .knob { width: 25px; }
 :root[data-theme="pink"] .toggle.on:active .knob { left: 17px; }
 
-/* ---- 菜单栏面板 ---- */
+/* Menu bar panel */
 :root[data-theme="pink"] .panel-head { border-bottom: 2px dashed var(--line); }
 :root[data-theme="pink"] .panel-foot { border-top: 2px dashed var(--line); }
 :root[data-theme="pink"] .app.panel { border-color: var(--line); }
 
-/* ---- 手机 ---- */
+/* Mobile */
 @media (max-width: 640px), (max-height: 480px) {
   :root[data-theme="pink"] .modal { border: none; border-radius: 0; box-shadow: none; animation: sheet-in 0.36s var(--spring); }
   :root[data-theme="pink"] .modal .close-row { background: #fff1f6; }

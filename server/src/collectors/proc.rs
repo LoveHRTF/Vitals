@@ -1,6 +1,7 @@
-//! 进程 Top 表 + 进程/线程总数（FEATURE-ROADMAP R2.1 #8 / R2.2 #8）。
-//! proc_listpids 枚举 pid → proc_pid_rusage(v6) 取 per-proc CPU/内存/磁盘 IO；proc_name 取名。
-//! 风险（ROADMAP §6）：全量 pid 每秒扫在有几百进程的机器上有感 → 2s 节流 + 只留 topN。
+//! Top-process table, plus the process and thread totals.
+//! proc_listpids enumerates the pids; proc_pid_rusage (v6) gives per-process CPU, memory and disk I/O;
+//! proc_name gives the name. A full pid scan every second is noticeable on a machine with hundreds of
+//! processes, so it runs every 2 s and keeps only the top N.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -18,7 +19,7 @@ extern "C" {
 }
 use libc::{c_char, c_void};
 
-/// per-pid 上一轮状态（CPU ns 累计、磁盘读/写字节、时刻）
+/// The cumulative counters of one pid at the previous scan.
 struct Prev {
     cpu_ns: u64,
     disk_r: u64,
@@ -43,7 +44,7 @@ impl ProcCollector {
         (self.proc_count, self.thread_count)
     }
 
-    /// 每 tick 调；内部 2s 节流，返回缓存的 top 进程表。
+    /// Called every tick. Rescans at most every 2 s; otherwise returns the cached table.
     pub fn sample(&mut self) -> (Vec<ProcessInfo>, u32, u32) {
         let need = match self.last_scan {
             None => true,
@@ -57,7 +58,7 @@ impl ProcCollector {
     }
 
     fn rescan(&mut self) {
-        // 枚举 pid（先估 4096 个，不够再扩）
+        // Start with room for 4096 pids; grow when that is not enough.
         let cap = 4096usize;
         let mut buf: Vec<u32> = vec![0; cap];
         let mut n = unsafe { proc_listpids(PROC_ALL_PIDS, 0, buf.as_mut_ptr() as *mut c_void, (cap * 4) as i32) };
@@ -90,10 +91,8 @@ impl ProcCollector {
             if rc != 0 {
                 continue;
             }
-            // 线程数：proc_pidinfo PROC_PIDTBSDINFO 太重；用 rusage 没有线程数字段 → 用 task_threads 代价高。
-            // 退而求其次：线程总数用 proc_listthreads 太贵，这里用 resident 进程数近似 → 实际用 sysctl proc 全量线程数。
             let cpu_ns = ru.ri_user_time.wrapping_add(ru.ri_system_time);
-            // ri_diskio_bytesread @ rest[14], byteswritten @ rest[15]（rusage_info_v6 布局，见 ffi/mach.rs 注释）
+            // ri_diskio_bytesread is rest[14], ri_diskio_byteswritten is rest[15] (rusage_info_v6 layout; see ffi/mach.rs).
             let disk_r = ru.rest[14];
             let disk_w = ru.rest[15];
             let mem_mb = ru.ri_phys_footprint as f64 / 1e6;
@@ -124,13 +123,10 @@ impl ProcCollector {
             rows.push(ProcessInfo { pid, name, cpu_pct, mem_mb, disk_read_mbs: d_r_mbs.max(0.0), disk_write_mbs: d_w_mbs.max(0.0) });
         }
 
-        // 清理已退出 pid 的 prev
         self.prev.retain(|pid, _| seen.contains(pid));
 
-        // 线程总数：sysctl kern.num_threads（全系统线程数，廉价）
         self.thread_count = crate::ffi::mach::sysctl_u64("kern.num_threads").unwrap_or(0) as u32;
 
-        // topN：按 CPU 排序取前 N（磁盘/内存表前端可再排）
         rows.sort_by(|a, b| b.cpu_pct.partial_cmp(&a.cpu_pct).unwrap_or(std::cmp::Ordering::Equal));
         rows.truncate(TOP_N);
         self.cached = rows;

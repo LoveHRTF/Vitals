@@ -1,6 +1,6 @@
 import { tr } from '../i18n'
-// 状态色带（DESIGN §6）：内存压力 / 电池充放电。只有几种取值的状态量画成折线就是一条平线，用色带一眼能看出什么时候变过。
-// 电量曲线在上面的图里，这里不再重复画。
+// State band for memory pressure and battery charging. A quantity with only a few states is a
+// flat line on a chart; a color band shows when it changed.
 import { useEffect, useRef } from 'react'
 import { api } from '../api'
 import { palette } from '../theme'
@@ -28,7 +28,6 @@ export function Timeline({ kind, from, to }: { kind: 'pressure' | 'battery'; fro
       ctx.scale(dpr, dpr)
       ctx.clearRect(0, 0, cssW, cssH)
       const colors = palette()
-      // 每种状态的颜色和图例
       const states: [string, string][] = kind === 'pressure'
         ? [[tr('Normal', '正常'), colors.green], [tr('Warning', '警告'), colors.amber], [tr('Critical', '严重'), colors.red]]
         : [[tr('On battery', '用电池'), colors.green], [tr('Charging', '充电'), colors.blue]]
@@ -46,7 +45,6 @@ export function Timeline({ kind, from, to }: { kind: 'pressure' | 'battery'; fro
         ctx.globalAlpha = 1
         prevT = t
       }
-      // 图例：各用自己的颜色，位置按文字宽度排
       ctx.font = '10px -apple-system, sans-serif'
       let x = 4
       for (const [text, color] of states) {

@@ -1,6 +1,5 @@
-// 设置 → 卡片：三个界面各一张列表——主界面、菜单栏面板、悬浮窗。
-// 每张列表里拖一行就是改那个界面上的顺序，开关就是显示 / 不显示；三张列表互不影响。
-// 主界面那张和主界面上直接拖卡片读写的是同一份顺序（config.card_order），所以两边始终一致。
+// Settings → Cards: one independent list per surface (dashboard, menu bar panel, floating window).
+// The dashboard list and dragging cards on the dashboard write the same config.card_order.
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import { arrange, availableCards, listPatch, type Surface } from '../cards'
@@ -16,7 +15,7 @@ const SURFACES: { surface: Surface; en: string; zh: string; hintEn: string; hint
 export function CardLists() {
   const snapshot = useStore((s) => s.snapshot)
   const config = useStore((s) => s.config)
-  // 没拿到硬件信息之前不知道有哪些盘、有没有风扇和电池：这时排出来的顺序不完整，先不让改
+  // Until the hardware is known (which disks, any fans, a battery) the order is incomplete: no editing yet
   if (!snapshot || !config) return null
   return (
     <div className="card-lists">
@@ -35,7 +34,7 @@ function CardList({ surface, en, zh, hintEn, hintZh }: (typeof SURFACES)[number]
   const available = availableCards(surface, snapshot, config)
   const labels = new Map(available.map((c) => [c.id, c.label]))
   const savedLists = arrange(surface, config, available.map((c) => c.id))
-  // 刚改完、配置还没存回来的这一小会儿，列表先按改后的样子显示
+  // Shows an edit until the saved config comes back
   const [local, setLocal] = useState<{ all: string[]; shown: string[] } | null>(null)
   const savedKey = `${savedLists.all.join('|')}#${savedLists.shown.join('|')}`
   useEffect(() => { setLocal(null) }, [savedKey])
@@ -54,14 +53,14 @@ function CardList({ surface, en, zh, hintEn, hintZh }: (typeof SURFACES)[number]
     save(next, next.filter((id) => on.has(id)))
   }
 
-  // 拖一行：这一行跟着指针走，别的行让出位置；松手才保存
+  // The dragged row follows the pointer and the other rows make room; the order is saved on release
   const list = useRef<HTMLUListElement>(null)
   const [drag, setDrag] = useState<Drag | null>(null)
   const dragRef = useRef<Drag | null>(null)
   const update = (next: Drag | null) => { dragRef.current = next; setDrag(next) }
   const onPointerDown = (e: React.PointerEvent<HTMLLIElement>, id: string, index: number) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest('.toggle')) return
-    // 触屏上只有把手能拖：整行都能拖的话，手指按在列表上就没法滚动页面了
+    // On touch only the grip drags: if the whole row did, a finger on the list could not scroll the page
     if (e.pointerType === 'touch' && !(e.target as HTMLElement).closest('.card-row-grip')) return
     const rows = [...(list.current?.children ?? [])] as HTMLElement[]
     const step = rows.length > 1 ? rows[1].getBoundingClientRect().top - rows[0].getBoundingClientRect().top : e.currentTarget.offsetHeight
@@ -104,7 +103,6 @@ function CardList({ surface, en, zh, hintEn, hintZh }: (typeof SURFACES)[number]
               onPointerDown={(e) => onPointerDown(e, id, index)} onPointerMove={onPointerMove}
               onPointerUp={onPointerUp} onPointerCancel={() => update(null)}
             >
-              {/* 把手也是键盘入口：聚焦后按上 / 下方向键移动这一行 */}
               <button
                 className="card-row-grip" aria-label={tr(`Reorder ${label}: arrow keys move it`, `调整“${label}”的位置：按上下方向键移动`)}
                 onKeyDown={(e) => {

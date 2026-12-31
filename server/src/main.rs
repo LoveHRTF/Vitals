@@ -1,8 +1,8 @@
-//! vitalsd CLI。模式：
-//!   vitalsd                        内嵌服务（127.0.0.1:8787）
+//! vitalsd command line:
+//!   vitalsd                        serve on 127.0.0.1:8787
 //!   vitalsd --serve [--port P] [--lan] [--bind ADDR] [--token-value T] [--require-token]
 //!   vitalsd --install-service [--lan] / --uninstall-service
-//!   vitalsd --token                打印访问 token（一行一个）
+//!   vitalsd --token                print the access tokens, one per line
 
 fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -46,7 +46,7 @@ fn main() -> anyhow::Result<()> {
             "--probe-hid" => mode = "probe-hid",
             "--probe" => mode = "probe",
             "--seed-fixture" => {
-                // 合成历史数据（TEST-PLAN §2）：--seed-fixture 60d
+                // e.g. `--seed-fixture 60d`
                 let spec = args.get(i + 1).cloned().unwrap_or_else(|| "30d".into());
                 let days: i64 = spec.trim_end_matches('d').parse().unwrap_or(30);
                 mode = "seed";
@@ -84,7 +84,7 @@ fn main() -> anyhow::Result<()> {
         }
         "print-token" => {
             let c = vitalsd::Config::load();
-            // 一行一个；第一行是最早的那个（旧版只有它）
+            // The first line is the oldest token.
             for t in &c.tokens {
                 println!("{}", t.token);
             }
@@ -104,8 +104,8 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         "probe" => {
-            // 新机型排查用：核心拓扑 + HID 温度传感器分组 + SMC 键。不需要 root。
-            // 在没验证过的机型上跑一遍，把整段输出贴回来即可判断哪条路径没走通。
+            // For diagnosing an unverified Mac model: core topology, HID temperature sensor groups, SMC keys.
+            // Needs no root.
             use vitalsd::collectors::cpu;
             use vitalsd::ffi::mach::{sysctl_str, sysctl_u64};
             println!("vitalsd {} (build {})", env!("CARGO_PKG_VERSION"), vitalsd::BUILD_ID);
@@ -143,7 +143,6 @@ fn main() -> anyhow::Result<()> {
                 None if batt.absent() => println!("  no power sources (desktop)"),
                 None => println!("  !! IOPSCopyPowerSourcesInfo failed"),
             }
-            // 机型、HID 温度传感器、SMC、每块盘的 diskutil / 访达口径可用空间、powermetrics 支持的采样器
             println!();
             print!("{}", vitalsd::collectors::probe_report());
             Ok(())

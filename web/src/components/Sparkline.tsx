@@ -1,15 +1,12 @@
-// 手写 SVG sparkline（DESIGN §6：单序列面积图，线 2px，填充 12%，≤300 点，零依赖）
-// 补17：yDomain 固定纵轴（CPU 卡三模式 0–100%）；multi 多序列线（分类型/逐核心）。
-// hover：crosshair + tooltip（时间 + 数值；多序列逐序列列值）。
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { splitAtGaps } from '../gaps'
 
 export interface SparkPoint { t: number; v: number }
 
-// 悬停提示框。画到 <body> 下（portal）、钉在视口上：它不属于任何卡片，所以不会被卡片裁掉，
-// 也不会被下面的图表、旁边的卡片盖住（菜单栏面板里卡片又窄又矮，以前提示框一半被下一张图压着）。
-// 默认在光标右上方；右边放不下就翻到左边，上下不出视口。
+// Hover tooltip. Portaled to <body> and fixed to the viewport, so no card clips it and no
+// neighbouring chart covers it (cards in the menu bar panel are narrow and short).
+// It sits up and to the right of the pointer, flips left when there is no room, and stays in the viewport.
 function SparkTip({ x, y, rows, children }: { x: number; y: number; rows: number; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -38,16 +35,15 @@ interface Props {
   height?: number
   formatValue?: (v: number) => string
   formatTime?: (t: number) => string
-  /** 历史模式的窗口边界 [from, to]：x 轴按窗口缩放，数据不足时缺失部分留空而非拉伸 */
+  /** Window bounds [from, to]: x is scaled to the window, so missing data leaves a blank instead of a stretched line */
   xDomain?: [number, number]
-  /** 固定纵轴（CPU 卡模式 0–100%）；缺省按数据自动缩放 */
+  /** Fixed y axis; by default it scales to the data */
   yDomain?: [number, number]
-  /** 纵轴下限**固定**为该值（用户反馈 2026-12-29：功耗/rpm/速率/进程数等非负量从 0 起轴；
-   *  旧语义只防负刻度——idle 数据 min 0.3W 时轴仍从 0.3 开始） */
+  /** Fixes the lower bound of the y axis: non-negative quantities (power, rpm, rates) start at 0, not at the data minimum */
   yFloor?: number
-  /** 多序列（补17）：提供时按线渲染（无面积填充），单序列走 points/color */
+  /** When given, these series are drawn in place of points / color */
   multi?: SparkSeries[]
-  /** 补18b：隐藏纵坐标列（逐核心·全部 的 16 行细图，轴固定 0–100 不逐行标） */
+  /** Hides the y-axis column (thin per-core rows share one fixed 0–100 axis) */
   hideYAxis?: boolean
 }
 
@@ -56,7 +52,7 @@ const W = 300
 export function Sparkline({ points, color, height = 44, formatValue, formatTime, xDomain, yDomain, yFloor, multi, hideYAxis }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const plotRef = useRef<HTMLDivElement>(null)
-  // 面积填充的渐变（上下两端的不透明度由界面风格的 CSS 变量给；默认风格两端相同 = 平涂）
+  // Gradient of the area fill. The theme's CSS variables set the opacity at the top and the bottom.
   const gradientId = `spark${useId().replace(/[^a-zA-Z0-9]/g, '')}`
   const [hover, setHover] = useState<{ x: number; y: number; px: number; py: number; t: number } | null>(null)
 
@@ -69,10 +65,9 @@ export function Sparkline({ points, color, height = 44, formatValue, formatTime,
     }
     if (!isFinite(mn)) { mn = 0; mx = 0 }
     if (yDomain) { mn = yDomain[0]; mx = yDomain[1] }
-    // 用户反馈 2026-12-29：yFloor = 轴下限固定值（非负量从 0 起轴，不再随数据 min 上移）
     if (yFloor != null) { mn = yFloor; if (mx < mn) mx = mn }
     if (mx - mn < 1e-9) {
-      if (yFloor != null) { mx = mn > 0 ? mn * 1.25 : 1 } // 全 0 数据：轴 0..1，不冒负数
+      if (yFloor != null) { mx = mn > 0 ? mn * 1.25 : 1 } // flat data: extend upward only, so the axis stays non-negative
       else { mn -= 0.5; mx += 0.5 }
     }
     let t0 = xDomain ? xDomain[0] : Infinity
@@ -94,11 +89,11 @@ export function Sparkline({ points, color, height = 44, formatValue, formatTime,
       const pts = s.points.filter((p) => p.v != null && isFinite(p.v))
       if (pts.length < 2) return { d: '', area: '', color: s.color, filled: false }
       const filled = !multi || si === 0
-      // 缺数据的那一段不连线：按采样间隔切成几段，每段各画各的线和面积
+      // No line across missing data: each run between gaps gets its own line and area
       let d = '', area = ''
       for (const run of splitAtGaps(pts)) {
         let seg = `M ${X(run[0].t).toFixed(1)} ${Y(run[0].v).toFixed(1)}`
-        // 孤零零的一个点：画成半个单位长的短线，不然看不见
+        // A lone point would be invisible: draw it as a dash half a unit long
         if (run.length === 1) seg += ` L ${(X(run[0].t) + 0.5).toFixed(1)} ${Y(run[0].v).toFixed(1)}`
         for (let i = 1; i < run.length; i++) seg += ` L ${X(run[i].t).toFixed(1)} ${Y(run[i].v).toFixed(1)}`
         d += (d ? ' ' : '') + seg
@@ -123,7 +118,6 @@ export function Sparkline({ points, color, height = 44, formatValue, formatTime,
     }
     if (!isFinite(t0)) return
     const target = t0 + fx * Math.max(1, t1 - t0)
-    // 全体序列点里找最近时间
     let best: SparkPoint | null = null
     for (const s of series) {
       for (const p of s.points) {
@@ -138,7 +132,7 @@ export function Sparkline({ points, color, height = 44, formatValue, formatTime,
     const y = Y(best.v) * (rect.height / H)
     setHover({ x, y, px: rect.left + x, py: rect.top + y, t: best.t })
   }
-  // 提示框钉在视口上：页面一滚，光标下面就不是原来那一点了，收起来
+  // The tooltip is fixed to the viewport: after a scroll the pointer is over another point, so hide it
   const hovering = hover != null
   useEffect(() => {
     if (!hovering) return
@@ -181,7 +175,6 @@ export function Sparkline({ points, color, height = 44, formatValue, formatTime,
     <div ref={ref} className="spark" style={{ height }}>
       {hasData ? (
         <>
-          {/* 简单纵坐标（用户反馈 2026-12-29）：上=窗口最大值，下=最小值 */}
           {!hideYAxis && (
             <div className="spark-yaxis">
               <span>{fmtV(max)}</span>
@@ -190,8 +183,6 @@ export function Sparkline({ points, color, height = 44, formatValue, formatTime,
           )}
           <div ref={plotRef} className="spark-plot" onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
             <svg viewBox={`0 0 ${W} ${height}`} preserveAspectRatio="none">
-              {/* 固定上限的图（yDomain：CPU/GPU 0–100 / 内存 0–总内存 / 电池 0–100）：
-                  上下限实线 + 每 20% 虚线，secondary 色（用户反馈 2026-12-29） */}
               {yDomain && (
                 <g>
                   {[0, 0.2, 0.4, 0.6, 0.8, 1].map((f) => {

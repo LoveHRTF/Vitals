@@ -1,15 +1,8 @@
-/* 毛玻璃：OS X Yosemite（10.10）到 macOS 10.15 那一代——“X” 的最后一代。
-   - 桌面：一张有颜色的壁纸（Yosemite 的酋长岩：蓝天、金色的岩壁、一点绿和紫；深色是 Mojave 夜里的沙丘）。
-   - 半透明（vibrancy）：卡片、工具栏、菜单、窗口都是一层磨砂玻璃——半透明的白（深色下是半透明的炭灰），
-     带一点细颗粒，壁纸的颜色模糊着从后面透上来，所以每张卡片的色调都不一样。
-   - 扁平：没有凝胶和金属渐变，没有高光和反光；控件是白色小圆角加一道发丝线，选中是纯色。
-   - 字体：Helvetica Neue（Yosemite 把系统字体从 Lucida Grande 换成了它），中文是同一代的冬青黑体；
-     大数字用极细体，这是那一代最明显的特征。
-   - 配色是当时的系统色（蓝 #007aff、绿 #4cd964、橙 #ff9500、红 #ff3b30、紫 #5856d6）。
-   - 展开视图是磨砂窗口，标题栏上只有一个扁平的红色关闭按钮。
-   - 动效是平静的：淡入淡出、短距离的滑动，没有回弹。
-   卡片下面是静态背景，模糊它等于没模糊，所以卡片只用半透明填充加颗粒；真正的
-   backdrop-filter 只给工具栏、菜单和窗口。 */
+/* Frosted glass: the look of OS X Yosemite (10.10) through macOS 10.15.
+   Translucent panes over a colored wallpaper; flat controls with hairline borders; Helvetica Neue with
+   ultra-light large numbers; the system colors of that era; calm motion with no bounce.
+   No backdrop-filter on cards: the wallpaper behind them is static, so blurring it changes nothing. Cards use a
+   translucent fill plus grain; only the toolbar, menus and windows use a real backdrop-filter. */
 
 :root[data-theme="frosted"] {
   color-scheme: dark;
@@ -52,16 +45,15 @@
   --button-on: #a1a1a6;
   --button-on-ink: #1c1c1e;
   --field: rgba(255, 255, 255, 0.08);
-  /* 桌面的颜色：只铺在工具栏以下，工具栏要和系统标题栏接成同一个颜色 */
+  /* Wallpaper colors. Painted only below the toolbar, which must match the system title bar. */
   --wash:
     radial-gradient(62% 58% at 2% 26%, rgba(52, 92, 214, 0.78), transparent 72%),
     radial-gradient(54% 56% at 100% 22%, rgba(140, 70, 190, 0.66), transparent 72%),
     radial-gradient(78% 52% at 62% 104%, rgba(232, 118, 58, 0.62), transparent 72%),
     radial-gradient(48% 46% at 0% 104%, rgba(28, 138, 150, 0.56), transparent 72%),
     radial-gradient(40% 40% at 46% 50%, rgba(214, 78, 128, 0.3), transparent 72%);
-  /* 磨砂的颗粒：很淡的一层噪点 */
+  /* Frost grain: a faint noise layer. */
   --frost: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .5 0'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='.09'/%3E%3C/svg%3E");
-  /* 磨砂把后面的颜色匀开：面板上从上到下一道很淡的明暗 */
   --frost-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0) 46%);
   --ease-calm: cubic-bezier(0.25, 0.1, 0.25, 1);
 }
@@ -112,13 +104,13 @@
 }
 
 :root[data-theme="frosted"] body { font-size: 13px; }
-/* 最上沿是窗口底色（和系统标题栏接成一个颜色），往下壁纸的颜色才出来 */
+/* The top edge is the window color, so it joins the system title bar; the wallpaper fades in below. */
 :root[data-theme="frosted"] .app {
   position: relative;
   background: linear-gradient(to bottom, var(--bg) 0, transparent 84px), var(--wash), var(--bg);
 }
 
-/* ---- 工具栏：磨砂，浮在内容上方 ---- */
+/* Toolbar: frosted, floats above the content */
 :root[data-theme="frosted"] .topbar {
   position: absolute; top: 0; left: 0; right: 0; z-index: 20;
   border-bottom: none;
@@ -130,7 +122,6 @@
 :root[data-theme="frosted"] .main { padding-top: calc(var(--topbar-h, 52px) + 16px); }
 :root[data-theme="frosted"] .topbar .brand { font-size: 16px; font-weight: 300; letter-spacing: 0.2px; }
 
-/* 扁平的分段控件 */
 :root[data-theme="frosted"] .time-presets { gap: 0; flex-wrap: nowrap; border-radius: 4px; box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.18); }
 :root[data-theme="frosted"] .time-presets button {
   background: var(--button); color: var(--button-ink);
@@ -164,7 +155,7 @@
 :root[data-theme="frosted"] input:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent); }
 :root[data-theme="frosted"] .custom-range input { color-scheme: inherit; }
 
-/* ---- 卡片：一层半透明的磨砂 ---- */
+/* Cards */
 :root[data-theme="frosted"] .card,
 :root[data-theme="frosted"] .about-card {
   background: var(--frost), var(--frost-sheen), var(--pane);
@@ -179,7 +170,7 @@
 }
 :root[data-theme="frosted"] .grid-item.drag-over > .card { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 :root[data-theme="frosted"] .card .card-title { font-weight: 400; letter-spacing: 0.1px; }
-/* 极细体的大数字：大卡用 Thin，小卡的字小一号，用 Light 才看得清 */
+/* Ultra-light large numbers. Small cards use Light: Thin is illegible at their smaller size. */
 :root[data-theme="frosted"] .card .card-value { font-family: var(--display); font-weight: 200; letter-spacing: -0.6px; }
 :root[data-theme="frosted"] .card.small .card-value { font-weight: 300; letter-spacing: -0.4px; }
 :root[data-theme="frosted"] .card .card-unit { font-weight: 300; }
@@ -198,15 +189,14 @@
 :root[data-theme="frosted"] .mem-bar > span { border-radius: 1px; }
 :root[data-theme="frosted"] .core-cell { border-radius: 1px; }
 
-/* ---- 浮层：磨砂菜单、提示 ---- */
+/* Overlays */
 :root[data-theme="frosted"] .card-menu-pop,
 :root[data-theme="frosted"] .spark-tooltip {
   background: var(--frost), var(--menu-bg); border: none;
   -webkit-backdrop-filter: blur(30px) saturate(2); backdrop-filter: blur(30px) saturate(2);
   box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.3), 0 10px 30px rgba(0, 0, 0, 0.3);
 }
-/* 卡片菜单（弹层挂在 <body> 下，位置由 JS 定）：Yosemite 的系统菜单——磨砂的小圆角方块，
-   整行高亮成蓝色，勾在左边一栏；按钮没有边框，菜单开着时保持按下的样子 */
+/* Card menu, styled as a Yosemite system menu */
 :root[data-theme="frosted"] .card-menu-pop { border-radius: 5px; padding: 4px 0; min-width: 168px; }
 :root[data-theme="frosted"] .card-menu-pop button {
   display: flex; align-items: center; border-radius: 0; padding: 2px 22px 2px 6px;
@@ -223,7 +213,7 @@
 :root[data-theme="frosted"] .icon-btn.card-menu-btn.open { background: var(--bg2); color: var(--text); opacity: 1; }
 :root[data-theme="frosted"] .spark-tooltip { border-radius: 4px; padding: 4px 8px; }
 
-/* ---- 展开视图：磨砂窗口 ---- */
+/* Expanded view */
 :root[data-theme="frosted"] .modal-backdrop,
 :root[data-theme="frosted"] .prompt-overlay { background: rgba(0, 0, 0, 0.3); }
 :root[data-theme="frosted"] .modal {
@@ -239,7 +229,8 @@
   height: calc(22px + env(safe-area-inset-top)); box-sizing: content-box;
   border-bottom: 1px solid var(--pane-line);
 }
-/* 扁平的红色关闭按钮（展开视图不能最小化 / 放大，所以没有黄、绿）。鼠标移上去才显示 × */
+/* A flat red close button only: the expanded view cannot minimize or zoom, so there is no yellow or green.
+   The × shows on hover. */
 :root[data-theme="frosted"] .modal .close-row .win-close {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
   box-sizing: border-box; width: 12px; height: 12px; min-width: 0; padding: 0; margin: 0;
@@ -277,13 +268,12 @@
 :root[data-theme="frosted"] .copy-row button:active { filter: brightness(0.9); }
 :root[data-theme="frosted"] .chip.on { background: var(--accent); color: #ffffff; border-color: transparent; font-weight: 400; }
 
-/* ---- 设置页 ---- */
+/* Settings page */
 :root[data-theme="frosted"] .about-card h3 { font-size: 17px; font-weight: 300; letter-spacing: 0.1px; }
 :root[data-theme="frosted"] .seg { border: 1px solid var(--button-line); border-radius: 4px; background: var(--button); box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.18); }
 :root[data-theme="frosted"] .seg button { color: var(--button-ink); padding: 2px 14px; }
 :root[data-theme="frosted"] .seg button + button { border-left: 1px solid var(--button-line); }
 :root[data-theme="frosted"] .seg button.active { background: var(--accent); color: #ffffff; font-weight: 400; }
-/* 扁平开关：绿色轨道，白色圆钮 */
 :root[data-theme="frosted"] .toggle { width: 40px; height: 24px; background: rgba(120, 120, 128, 0.36); }
 :root[data-theme="frosted"] .toggle.on { background: #4cd964; }
 :root[data-theme="frosted"] .toggle .knob { top: 1.5px; left: 1.5px; width: 21px; height: 21px; box-shadow: 0 2px 4px rgba(0, 0, 0, 0.28), 0 0 0 0.5px rgba(0, 0, 0, 0.08); }
@@ -293,21 +283,21 @@
 :root[data-theme="frosted"] .proc-table td { border-bottom-color: var(--pane-line); }
 :root[data-theme="frosted"] .smart-details pre { background: var(--bg2); border-radius: 4px; }
 
-/* ---- 菜单栏面板：头尾是磨砂的栏 ---- */
+/* Menu bar panel */
 :root[data-theme="frosted"] .app.panel { border-radius: 8px; background: var(--wash), var(--bg); }
 :root[data-theme="frosted"] .panel-head,
 :root[data-theme="frosted"] .panel-foot { background: var(--frost), var(--bar); border-color: var(--bar-line); }
 :root[data-theme="frosted"] .panel-head .brand { font-weight: 300; font-size: 15px; }
 
-/* ---- 手机 ---- */
+/* Mobile */
 @media (max-width: 640px), (max-height: 480px) {
-  /* 全屏展开视图用不透明底：钉在顶部的标题栏下面不能透出滚动的内容 */
+  /* The full-screen expanded view uses an opaque fill: scrolling content must not show through under the sticky title bar. */
   :root[data-theme="frosted"] .modal {
     border-radius: 0; background: var(--bg); box-shadow: none;
     -webkit-backdrop-filter: none; backdrop-filter: none;
   }
   :root[data-theme="frosted"] .modal .close-row { background: var(--bg); }
-  /* 触屏没有悬停：一直显示 × */
+  /* No hover on touch screens: always show the ×. */
   :root[data-theme="frosted"] .modal .close-row .win-close { width: 16px; height: 16px; color: #7e0508; }
   :root[data-theme="frosted"] .modal .close-row .win-close::before { font-size: 13px; }
 }
@@ -315,7 +305,7 @@
   :root[data-theme="frosted"] .card:hover { background: var(--frost), var(--frost-sheen), var(--pane); }
   :root[data-theme="frosted"] .modal .close-row .win-close { color: #7e0508; }
 }
-/* 窄屏上时间段占一整行：各段平分宽度，不在右边留一截空框 */
+/* On narrow screens the presets fill a whole row: segments share the width, leaving no empty stub on the right. */
 @media (max-width: 640px) {
   :root[data-theme="frosted"] .topbar .time-presets button { flex: 1 0 auto; padding-left: 6px; padding-right: 6px; }
 }
@@ -325,8 +315,7 @@
   :root[data-theme="frosted"] .chip, :root[data-theme="frosted"] .copy-row button { padding: 5px 13px; }
 }
 
-/* ---- 动效：平静。淡入淡出、短距离的滑动，匀速地停下来，没有回弹；
-        窗口像系统窗口那样从小放大，菜单几乎是直接出现的（系统菜单就是这样） ---- */
+/* Motion: fades and short slides, no bounce; menus appear almost instantly, as system menus do. */
 :root[data-theme="frosted"] { --spring: cubic-bezier(0.25, 0.1, 0.25, 1); --ease: cubic-bezier(0.25, 0.1, 0.25, 1); }
 @keyframes frosted-window-in { from { opacity: 0; transform: scale(0.86); } 70% { opacity: 1; } }
 @keyframes frosted-window-out { to { opacity: 0; transform: scale(0.96); } }
@@ -334,11 +323,10 @@
 @keyframes frosted-drop { from { opacity: 0; transform: translateY(-4px); } }
 @keyframes frosted-sheet { from { opacity: 0; transform: translateY(-14px); } }
 
-/* 页面切换是交叉淡入；卡片一张张淡出来（只动透明度，位移留给拖拽排序的代码） */
+/* The card entrance animates opacity only: transforms belong to the reorder code. */
 :root[data-theme="frosted"] .main > div { animation: frosted-fade 0.32s ease-out; }
 :root[data-theme="frosted"] .grid-item > .card,
 :root[data-theme="frosted"] .about-card { animation-name: frosted-fade; animation-duration: 0.5s; animation-timing-function: ease-out; }
-/* 悬停：面板慢慢亮一点、影子深一点，像窗口变成活跃的 */
 @media (hover: hover) {
   :root[data-theme="frosted"] .card:hover { box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.28), 0 6px 20px rgba(0, 0, 0, 0.16); }
 }
@@ -346,13 +334,12 @@
 :root[data-theme="frosted"] .modal { animation: frosted-window-in 0.28s var(--ease-calm, ease-out); }
 :root[data-theme="frosted"] .modal-backdrop.closing .modal { animation: frosted-window-out 0.18s ease-in forwards; }
 :root[data-theme="frosted"] .modal-backdrop, :root[data-theme="frosted"] .prompt-overlay { animation: frosted-fade 0.25s ease-out; }
-/* 输入框是从上面滑下来的一张纸（sheet） */
 :root[data-theme="frosted"] .prompt-box { animation: frosted-sheet 0.26s ease-out; }
 :root[data-theme="frosted"] .card-menu-pop { animation: frosted-fade 0.1s ease-out; }
 :root[data-theme="frosted"] .spark-tooltip { animation: frosted-fade 0.16s ease-out; }
 :root[data-theme="frosted"] .custom-range { animation: frosted-drop 0.24s ease-out; }
 
-/* 控件：只换颜色，按下去变暗，不缩放 */
+/* Controls darken when pressed; they never scale. */
 :root[data-theme="frosted"] .time-presets button,
 :root[data-theme="frosted"] .seg button,
 :root[data-theme="frosted"] .icon-btn,
@@ -365,9 +352,7 @@
 :root[data-theme="frosted"] .chip:active,
 :root[data-theme="frosted"] .copy-row button:active,
 :root[data-theme="frosted"] .seg button:active { transform: none; filter: brightness(0.86); }
-/* 设置图标：慢慢转过去，不弹 */
 :root[data-theme="frosted"] .settings-icon { transition: transform 0.45s ease-in-out; }
-/* 开关：圆钮匀速滑过去，轨道的颜色跟着淡过去；按住时圆钮拉长一点 */
 :root[data-theme="frosted"] .toggle { transition: background-color 0.3s ease-out; }
 :root[data-theme="frosted"] .toggle .knob { transition: left 0.26s ease-out, width 0.2s ease-out; }
 :root[data-theme="frosted"] .toggle:active .knob { width: 25px; }

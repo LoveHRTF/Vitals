@@ -1,5 +1,5 @@
-//! LaunchAgent 开机自启：~/Library/LaunchAgents/dev.vitals.server.plist（DESIGN §5）。
-//! `vitalsd --install-service` / `--uninstall-service`；Tauri App 内开关复用同一机制。
+//! LaunchAgent autostart: `~/Library/LaunchAgents/dev.vitals.server.plist`. Used by
+//! `vitalsd --install-service` / `--uninstall-service` and by the app's autostart switch.
 
 use std::process::Command;
 
@@ -55,7 +55,7 @@ pub fn install(lan: bool) -> anyhow::Result<()> {
     let path = plist_path()?;
     std::fs::create_dir_all(path.parent().unwrap())?;
     std::fs::write(&path, plist_xml(&exe, lan))?;
-    // launchctl bootstrap（现代）→ 失败回落 load（旧）
+    // `bootstrap` is the current launchctl verb; fall back to the legacy `load` when it fails.
     let uid = unsafe { libc::getuid() };
     let boot = Command::new("launchctl")
         .args(["bootstrap", &format!("gui/{}", uid), path.to_str().unwrap()])

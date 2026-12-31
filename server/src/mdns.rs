@@ -1,4 +1,4 @@
-//! mDNS/Bonjour：LAN 暴露时广播 _vitals._tcp（DESIGN §5；服务名矛盾见 IMPLEMENTATION_PUZZLE P1）。
+//! Advertises `_vitals._tcp` over mDNS/Bonjour while LAN access is on.
 
 use mdns_sd::{ServiceDaemon, ServiceInfo};
 
@@ -15,9 +15,8 @@ impl Drop for MdnsHandle {
 
 pub fn register(port: u16) -> anyhow::Result<MdnsHandle> {
     let daemon = ServiceDaemon::new()?;
-    // 本机 LAN IPv4（en0 优先）
     let ip = std::net::IpAddr::V4(std::net::Ipv4Addr::from(local_ip().unwrap_or([127, 0, 0, 1])));
-    // target 固定 vitals.local（About 页对外承诺的就是这个名；机器 hostname 可能千奇百怪）
+    // The target is always vitals.local: that is the name the About page promises, whatever the machine's hostname is.
     let info = ServiceInfo::new(
         "_vitals._tcp.local.",
         "vitals",
@@ -32,7 +31,7 @@ pub fn register(port: u16) -> anyhow::Result<MdnsHandle> {
 }
 
 fn local_ip() -> Option<[u8; 4]> {
-    // UDP connect 到公网地址取本地出口 IP（不发包）
+    // `connect` on a UDP socket sends no packet; it only selects the outbound local address.
     let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
     socket.connect("8.8.8.8:80").ok()?;
     match socket.local_addr().ok()?.ip() {

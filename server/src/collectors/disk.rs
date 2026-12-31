@@ -1,15 +1,17 @@
-//! 磁盘：IOBlockStorageDriver statistics 差分 + 逐盘元数据（显示名 / 容量 / 可用空间 / 内外置）。
+//! Disk: IOBlockStorageDriver statistics deltas, plus per-disk metadata (display name, size, free space,
+//! internal / external).
 //!
-//! - 设备列表每 5s 重新枚举一次（外置盘热插拔）；读写计数按 **BSD 名** 记，不按枚举序号——
-//!   序号会随插拔变化，以前按序号对应导致数据串盘。
-//! - 元数据来自 `diskutil list` + `diskutil info`，后台线程扫描（几十个子进程，不能卡 1Hz tick），
-//!   60s 一次，设备集合变化时立刻再扫。
-//! - 容量取整盘的 "Disk Size"（IOMedia Size 兜底）；可用空间 = 该物理盘上各 APFS 容器的
-//!   可用空间（每容器只计一次）+ 各非 APFS 卷的 Volume Free Space。
-//! - 容器的可用空间按**访达 / 「关于本机」的口径**：Container Free Space 加上可清除空间
-//!   （本地快照、缓存、已上传 iCloud 的文件……）。diskutil / statfs / df 都不含可清除空间，
-//!   用久了的小容量机器上两者能差出几十 GB。取法见 `important_available`；取不到就还是
-//!   Container Free Space。
+//! - Devices are re-enumerated every 5 s (external disks are hot-pluggable). Read / write counters are keyed
+//!   by BSD name, not by enumeration index: the index changes when a disk is plugged in or removed.
+//! - Metadata comes from `diskutil list` + `diskutil info`, scanned on a background thread (dozens of
+//!   subprocesses; they must not block the 1 Hz tick) every 60 s, and at once when the device set changes.
+//! - Size is the whole disk's "Disk Size" (IOMedia Size as a fallback). Free space is the free space of each
+//!   APFS container on the physical disk (counted once per container) plus the Volume Free Space of each
+//!   non-APFS volume.
+//! - Container free space follows Finder / "About This Mac": Container Free Space plus purgeable space
+//!   (local snapshots, caches, files already uploaded to iCloud…). diskutil, statfs and df all exclude
+//!   purgeable space, and the gap can reach tens of GB on a small, well-used machine. See
+//!   `important_available`; when that fails, Container Free Space is used.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,7 +28,7 @@ const META_EVERY: Duration = Duration::from_secs(60);
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DiskMeta {
     pub display_name: String,
-    /// diskutil 的整盘容量（GB，十进制）；None → 用 IOMedia Size
+    /// Whole-disk size from diskutil (decimal GB). None → use the IOMedia Size.
     pub size_gb: Option<f64>,
     pub free_gb: Option<f64>,
     pub external: bool,
@@ -35,7 +37,7 @@ pub struct DiskMeta {
 struct Dev {
     svc: IoObject,
     name: String,
-    /// IOMedia Size（GB）
+    /// IOMedia Size, in GB.
     io_size_gb: f64,
 }
 
@@ -43,7 +45,7 @@ pub struct DiskCollector {
     devs: Vec<Dev>,
     prev: HashMap<String, (u64, u64)>,
     meta: Arc<Mutex<HashMap<String, DiskMeta>>>,
-    /// 根卷 (总容量 GB, 可用 GB)，每轮元数据扫描顺带刷新；None = 还没扫完第一轮
+    /// Root volume (total GB, available GB), refreshed by every metadata scan. None until the first scan finishes.
     root: Arc<Mutex<Option<(f64, f64)>>>,
     scanning: Arc<AtomicBool>,
     last_enum: Instant,
@@ -66,7 +68,7 @@ impl DiskCollector {
         me
     }
 
-    /// 重新枚举块设备。返回设备名集合是否变化。
+    /// Re-enumerates the block devices. Returns whether the set of device names changed.
     fn enumerate(&mut self) -> bool {
         let old: Vec<String> = self.devs.iter().map(|d| d.name.clone()).collect();
         for d in self.devs.drain(..) {
@@ -74,17 +76,17 @@ impl DiskCollector {
         }
         for svc in io_matching_services("IOBlockStorageDriver") {
             let (name, io_size_gb) = driver_info(svc);
-            // 空名 = 无介质（如空 SD 槽）
+            // An empty name means no media (e.g. an empty SD slot).
             if name.is_empty() || self.devs.iter().any(|d| d.name == name) {
                 unsafe { IOObjectRelease(svc) };
                 continue;
             }
             self.devs.push(Dev { svc, name, io_size_gb });
         }
-        // 按 disk 编号排序，卡片顺序稳定
+        // Sort by disk number so the card order is stable.
         self.devs.sort_by_key(|d| d.name.trim_start_matches("disk").parse::<u32>().unwrap_or(u32::MAX));
         let now: Vec<String> = self.devs.iter().map(|d| d.name.clone()).collect();
-        // 拔掉的盘清掉基线；重新插上时从 0 速率开始，不会冒出一个巨大的差值
+        // Drop the baseline of an unplugged disk: when it returns it starts at rate 0, not with one huge delta.
         self.prev.retain(|k, _| now.contains(k));
         self.last_enum = Instant::now();
         old != now
@@ -102,7 +104,7 @@ impl DiskCollector {
         std::thread::spawn(move || {
             let m = scan_meta(&wholes);
             *meta.lock().unwrap() = m;
-            // 根卷容量（About 页「本机配置」用）：以前只在启动时取一次，常开的机器上越放越不准
+            // Refresh the root volume figures too: a value read once at startup goes stale on a machine that stays on.
             if let Some(r) = super::device::root_storage() {
                 *root.lock().unwrap() = Some(r);
             }
@@ -110,12 +112,12 @@ impl DiskCollector {
         });
     }
 
-    /// 根卷 (总容量 GB, 可用 GB)，随元数据扫描每 60s 刷新一次
+    /// Root volume (total GB, available GB); refreshed every 60 s by the metadata scan.
     pub fn root_storage(&self) -> Option<(f64, f64)> {
         *self.root.lock().unwrap()
     }
 
-    /// 返回 (聚合 read MB/s, 聚合 write MB/s, ok, 逐盘明细)
+    /// Returns (total read MB/s, total write MB/s, ok, per-disk details).
     pub fn sample(&mut self, dt: f64) -> (f64, f64, bool, Vec<DiskDevIo>) {
         let changed = if self.last_enum.elapsed() >= ENUM_EVERY { self.enumerate() } else { false };
         if changed || self.last_meta.map_or(true, |t| t.elapsed() >= META_EVERY) {
@@ -143,7 +145,7 @@ impl DiskCollector {
                 (r, w)
             };
             ok = true;
-            // 第一次见到这块盘（启动 / 刚插上）：只记基线，速率 0
+            // First sight of this disk (startup, or just plugged in): record the baseline only, rate 0.
             let (dr, dw) = match self.prev.insert(d.name.clone(), (r, w)) {
                 Some((pr, pw)) => (r.saturating_sub(pr), w.saturating_sub(pw)),
                 None => (0, 0),
@@ -169,8 +171,8 @@ impl DiskCollector {
     }
 }
 
-/// driver → (BSD 名, 容量 GB)。实测层级（swift 校准）：整盘 IOMedia（"APPLE SSD AP1024Z Media"，
-/// BSD Name=disk0，Size=字节）是 IOBlockStorageDriver 的**孩子**。BFS 下行 ≤3 级找整盘。
+/// driver → (BSD name, size in GB). Observed hierarchy: the whole-disk IOMedia ("APPLE SSD AP1024Z Media",
+/// BSD Name = disk0, Size in bytes) is a child of the IOBlockStorageDriver. A BFS up to 3 levels down finds it.
 fn driver_info(svc: IoObject) -> (String, f64) {
     unsafe {
         let plane = std::ffi::CString::new("IOService").unwrap();
@@ -217,7 +219,7 @@ fn driver_info(svc: IoObject) -> (String, f64) {
             }
             frontier = next;
         }
-        // 遍历中拿到的所有子节点都要释放（现在每 5s 重新枚举一次，漏放会持续泄漏 mach port）
+        // Release every child node taken during the walk; a miss leaks mach ports on each 5 s re-enumeration.
         for n in owned {
             IOObjectRelease(n);
         }
@@ -226,15 +228,16 @@ fn driver_info(svc: IoObject) -> (String, f64) {
         (result, size_gb)
     }
 }
-/// `diskutil info <id>` 里我们关心的字段
+/// The fields of `diskutil info <id>` that we use.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DuInfo {
     pub vol: Option<String>,
     pub part_of_whole: Option<String>,
     pub apfs_store: Option<String>,
-    /// "APFS Container:"（卷 / 快照 / 物理存储分区的 info 里都有）
+    /// "APFS Container:" (present in the info of volumes, snapshots and physical-store partitions).
     pub apfs_container: Option<String>,
-    /// "Partition Type:"（分区：Apple_APFS / Apple_APFS_ISC / Apple_APFS_Recovery / EFI…；APFS 卷是一串 GUID）
+    /// "Partition Type:". For a partition: Apple_APFS / Apple_APFS_ISC / Apple_APFS_Recovery / EFI…;
+    /// for an APFS volume: a GUID.
     pub partition_type: Option<String>,
     pub media: Option<String>,
     pub mounted: bool,
@@ -265,7 +268,7 @@ pub fn parse_diskutil_info(text: &str) -> DuInfo {
         } else if let Some(v) = l.strip_prefix("Part of Whole:") {
             inf.part_of_whole = val(v);
         } else if let Some(v) = l.strip_prefix("APFS Physical Store:") {
-            // Fusion Drive 有两行（两块物理存储），记第一块
+            // A Fusion Drive has two lines (two physical stores); keep the first.
             if inf.apfs_store.is_none() {
                 inf.apfs_store = val(v);
             }
@@ -292,14 +295,14 @@ pub fn parse_diskutil_info(text: &str) -> DuInfo {
     inf
 }
 
-/// "disk0s2" → "disk0"；"disk3s1s1"（快照）→ "disk3"
+/// "disk0s2" → "disk0"; "disk3s1s1" (a snapshot) → "disk3".
 fn whole_of(id: &str) -> String {
     let rest = id.strip_prefix("disk").unwrap_or(id);
     let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
     format!("disk{}", digits)
 }
 
-/// `diskutil list` 文本里出现的所有 diskN / diskNsM 标识符
+/// Every diskN / diskNsM identifier in the text of `diskutil list`.
 fn ids_in_list(text: &str) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
     for tok in text.split(|c: char| !c.is_ascii_alphanumeric()) {
@@ -314,16 +317,19 @@ fn ids_in_list(text: &str) -> Vec<String> {
     ids
 }
 
-/// 由各标识符的 diskutil info 汇总出每块物理盘的元数据（可用空间只用 diskutil 的数字）。
+/// Builds the metadata of every physical disk from the diskutil info of each identifier.
+/// Free space uses the diskutil figures only.
 pub fn build_meta(wholes: &[String], infos: &BTreeMap<String, DuInfo>) -> HashMap<String, DiskMeta> {
     build_meta_with(wholes, infos, &|_| None)
 }
 
-/// 同 `build_meta`，另外用 `important(挂载点)` 给出的「访达口径可用空间」（含可清除空间）抬高
-/// 各容器 / 卷的可用空间。`important` 返回 None 或不可信的值（0、比容器还大）时不影响结果。
+/// Like `build_meta`, but also raises the free space of each container / volume to the Finder figure
+/// (purgeable space included) given by `important(mount point)`. A None or implausible value (0, or
+/// larger than the container) changes nothing.
 ///
-/// 卷 → 物理盘：优先看卷自己 info 里的 "APFS Physical Store"，没有再查所在合成盘的 info
-/// （以前只查后者：合成盘那一次 `diskutil info diskN` 超时或格式不同，整块内置盘的可用空间就没了）。
+/// Volume → physical disk: the volume's own "APFS Physical Store" line first, then the info of its
+/// synthesized disk. The second alone is not enough: when that one `diskutil info diskN` times out or
+/// has a different format, the whole internal disk loses its free space.
 pub fn build_meta_with(
     wholes: &[String],
     infos: &BTreeMap<String, DuInfo>,
@@ -337,16 +343,18 @@ pub fn build_meta_with(
         }
     };
     let mut names: HashMap<String, Vec<(u8, String)>> = HashMap::new();
-    // 物理盘 → (容器 id → 可用字节)；容器内所有卷共享同一份可用空间，只计一次
+    // Physical disk → (container id → free bytes). All volumes of a container share one free space: count it once.
     let mut container_free: HashMap<String, BTreeMap<String, u64>> = HashMap::new();
-    // 物理盘 → (容器 id → 访达口径可用字节)：容器里各已挂载卷报的最大值（系统卷 / 数据卷报的是含
-    // 可清除空间的数；Preboot、VM 这类角色卷报 0）
+    // Physical disk → (container id → Finder free bytes): the largest value reported by the container's
+    // mounted volumes. The system and data volumes report the figure with purgeable space; role volumes
+    // such as Preboot and VM report 0.
     let mut container_important: HashMap<String, BTreeMap<String, u64>> = HashMap::new();
     let mut volume_free: HashMap<String, u64> = HashMap::new();
     let mut has_free: HashMap<String, bool> = HashMap::new();
-    // Apple Silicon 内置盘上的 iBoot 系统容器和恢复容器：系统自用，里面的空闲空间用户用不到，
-    // 访达也不显示这两个容器。现在的 `diskutil list` 不列它们的卷；万一哪个版本列了，
-    // 也不能把它们的空闲空间（合计几个 GB）加进内置盘的可用空间，卷名也不当盘名候选。
+    // The iBoot system container and the recovery container on an Apple Silicon internal disk belong to the
+    // system: the user cannot use their free space, and Finder does not show them. `diskutil list` does not
+    // list their volumes today. If a version ever does, their free space (a few GB in total) must not be added
+    // to the internal disk, and their volume names must not become name candidates.
     let system_only = |inf: &DuInfo| -> bool {
         let store = inf.apfs_store.as_deref().or(inf.apfs_container.as_deref().and_then(|c| infos.get(&whole_of(c))).and_then(|i| i.apfs_store.as_deref()));
         store
@@ -356,13 +364,13 @@ pub fn build_meta_with(
     };
     for (id, inf) in infos {
         if id == &whole_of(id) {
-            continue; // 整盘自身不是卷
+            continue; // a whole disk is not a volume
         }
         if system_only(inf) {
             continue;
         }
         let phys = physical_of(id, inf);
-        // 访达口径的可用空间：只信「比 diskutil 的数大、又不超过所在容器 / 整盘容量」的值
+        // Finder free space: trusted only when above the diskutil figure and not above the container / whole-disk size.
         let cap = inf.disk_size.or_else(|| infos.get(&phys).and_then(|i| i.disk_size));
         let important_of = |floor: u64| -> Option<u64> {
             if !inf.mounted {
@@ -372,13 +380,13 @@ pub fn build_meta_with(
             (v > floor && cap.map_or(true, |c| v <= c)).then_some(v)
         };
         if let Some(vol) = &inf.vol {
-            // 引导分区名（EFI/NO NAME…）不当盘名候选——除非这盘只有它（rank 9 垫底）
+            // Boot partition names (EFI, NO NAME…) are not name candidates, unless the disk has nothing else (rank 9, last).
             let bootish = matches!(vol.as_str(), "EFI" | "NO NAME" | "BOOT" | "ESP" | "RESERVED");
             let rank = if inf.mount.as_deref() == Some("/") { 0 } else if inf.mounted { 1 } else if bootish { 9 } else { 2 };
             names.entry(phys.clone()).or_default().push((rank, vol.clone()));
         }
         if let Some(f) = inf.container_free {
-            // 容器按 "APFS Container" 归并（没有这一行就按标识符的整盘部分，两者平时相同）
+            // Group by "APFS Container"; without that line, by the whole-disk part of the identifier (normally the same).
             let container = inf.apfs_container.as_deref().map(whole_of).unwrap_or_else(|| whole_of(id));
             if let Some(v) = important_of(f) {
                 let slot = container_important.entry(phys.clone()).or_default().entry(container.clone()).or_default();
@@ -396,7 +404,7 @@ pub fn build_meta_with(
     let mut out = HashMap::new();
     for w in wholes {
         let whole = infos.get(w);
-        // 候选名只有引导分区（rank 9）时让位给介质名（"Blank Disk" 之类）
+        // When the only candidates are boot partitions (rank 9), prefer the media name ("Blank Disk" and the like).
         let display_name = names
             .get(w)
             .and_then(|v| v.iter().min_by_key(|(r, _)| *r).filter(|(r, _)| *r < 9).map(|(_, n)| n.clone()))
@@ -425,8 +433,8 @@ pub fn build_meta_with(
     out
 }
 
-/// `diskutil list` 的整盘标题行："/dev/disk4 (external, physical):" → ("disk4", "external, physical")。
-/// 分区行、合成盘里的 "Physical Store disk0s2" 行都不是标题行。
+/// A whole-disk header line of `diskutil list`: "/dev/disk4 (external, physical):" → ("disk4", "external, physical").
+/// Partition lines and the "Physical Store disk0s2" lines of a synthesized disk are not headers.
 pub(super) fn list_header(line: &str) -> Option<(&str, &str)> {
     let rest = line.trim_start().strip_prefix("/dev/")?;
     let name_len = rest.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(rest.len());
@@ -440,9 +448,10 @@ pub(super) fn list_header(line: &str) -> Option<(&str, &str)> {
     Some((name, &rest[open + 1..close]))
 }
 
-/// 标题行的括号内容是不是一块真实的物理盘。现在的 diskutil 写 "(internal, physical)" /
-/// "(external, physical)"；早期 Apple Silicon 的 diskutil（macOS 11 / 12）内置盘只写 "(internal)"，
-/// 没有 "physical"——那种写法也算，只要不是合成盘 / 磁盘映像 / 虚拟盘。
+/// Whether the parenthesised part of a header line names a real physical disk. Current diskutil writes
+/// "(internal, physical)" / "(external, physical)". diskutil on early Apple Silicon (macOS 11 / 12) writes
+/// only "(internal)" for the internal disk; that counts too, unless it is a synthesized disk, a disk
+/// image or a virtual disk.
 pub(super) fn header_is_physical(attrs: &str) -> bool {
     let a = attrs.to_ascii_lowercase();
     if a.contains("synthesized") || a.contains("disk image") || a.contains("virtual") {
@@ -457,10 +466,12 @@ extern "C" {
     fn CFURLCopyResourcePropertyForKey(url: CFTypeRef, key: CFStringRef, value_out: *mut CFTypeRef, error: *mut CFTypeRef) -> u8;
 }
 
-/// 访达 / 「关于本机」/ 磁盘工具「可用」那个数：`NSURLVolumeAvailableCapacityForImportantUsageKey`
-/// （公开 API，10.13+）= 空闲空间 + 系统肯为重要用途腾出来的可清除空间。
-/// 不支持的卷（exFAT、Time Machine 卷、APFS 的 Preboot / VM 等角色卷）返回 0 → None。
-/// **可能阻塞**（要向系统问可清除空间的估算），只能在后台线程里调，见 `important_available_many`。
+/// The "available" figure of Finder / "About This Mac" / Disk Utility:
+/// `NSURLVolumeAvailableCapacityForImportantUsageKey` (public API, 10.13+) = free space plus the purgeable
+/// space the system would release for important use. Unsupported volumes (exFAT, Time Machine volumes,
+/// APFS role volumes such as Preboot / VM) return 0 → None.
+/// It can block (the system has to estimate the purgeable space): call it only from a background thread,
+/// see `important_available_many`.
 fn important_available_blocking(path: &str) -> Option<u64> {
     unsafe {
         let url = CFURLCreateFromFileSystemRepresentation(std::ptr::null_mut(), path.as_ptr(), path.len() as isize, 1);
@@ -479,14 +490,15 @@ fn important_available_blocking(path: &str) -> Option<u64> {
     }
 }
 
-/// 还没回来的查询线程数。卡住的线程（某个卷所在的盘挂死了）回收不了，到上限就不再起新的，
-/// 免得每 60s 堆一个。
+/// Query threads that have not returned. A stuck thread (the disk under a volume hangs) cannot be
+/// reclaimed, so at the limit no new thread starts; otherwise one more would pile up every 60 s.
 static IMPORTANT_IN_FLIGHT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 const IMPORTANT_MAX_IN_FLIGHT: usize = 4;
 
-/// 一批挂载点的访达口径可用空间，总共最多等 `timeout`。在独立线程里查：坏掉的 USB 盘能让
-/// `diskutil info` 永久挂死，同样可能让这里的查询挂死——不能让它拖住元数据扫描线程。
-/// 超时没拿到的卷就没有这一项，调用方回落到 diskutil 的数字。
+/// Finder free space for a batch of mount points, waiting at most `timeout` in total. The query runs on
+/// its own thread: a faulty USB disk can hang `diskutil info` forever and can hang this query too, and
+/// that must not stall the metadata scan thread. A volume that misses the timeout is absent from the
+/// result; the caller falls back to the diskutil figure.
 pub(super) fn important_available_many(mounts: &[String], timeout: Duration) -> HashMap<String, u64> {
     let mut out = HashMap::new();
     if mounts.is_empty() {
@@ -502,7 +514,7 @@ pub(super) fn important_available_many(mounts: &[String], timeout: Duration) -> 
         for m in list {
             let v = important_available_blocking(&m);
             if tx.send((m, v)).is_err() {
-                break; // 接收方已经超时走了
+                break; // the receiver timed out and left
             }
         }
         IMPORTANT_IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
@@ -524,22 +536,22 @@ pub(super) fn important_available_many(mounts: &[String], timeout: Duration) -> 
     out
 }
 
-/// 单个路径的访达口径可用空间（带超时）
 pub(super) fn important_available(path: &str, timeout: Duration) -> Option<u64> {
     important_available_many(&[path.to_string()], timeout).remove(path)
 }
 
-/// diskutil 单调用带超时：macOS 27.2 实测个别 USB 盘进入坏状态后 `diskutil info diskN`
-/// **永久挂死**（shell 里也挂）。扫描线程卡在这一个盘上 → scanning  guard 永远锁住 →
-/// 全部盘的 meta（显示名/容量/可用/内外置）停止更新。超时即杀子进程跳过该盘。
+/// One diskutil call with a timeout. On macOS 27.2 a USB disk in a bad state can make `diskutil info diskN`
+/// hang forever (in a shell too). Without the timeout the scan thread stays on that disk, the `scanning`
+/// guard never clears, and the metadata of every disk stops updating. On timeout the child is killed and
+/// the disk is skipped.
 fn run_du(args: &[&str], timeout: Duration) -> Option<std::process::Output> {
     super::command::run("/usr/sbin/diskutil", args, timeout)
         .ok()
         .filter(|out| out.status.success())
 }
 
-/// 诊断输出：每块物理盘算出来的容量 / 可用空间，以及每个卷的 diskutil 数字和访达口径的数字。
-/// 换机型排查「可用空间不对」时把这段贴回来。会跑一遍 diskutil，要几秒。
+/// Diagnostic output: the size / free space computed for each physical disk, and the diskutil and Finder
+/// figures of each volume. It runs diskutil once, which takes a few seconds.
 pub fn probe_report() -> String {
     let mut out = String::new();
     let Some(list) = run_du(&["list"], Duration::from_secs(10)) else {
@@ -601,8 +613,8 @@ fn scan_meta(wholes: &[String]) -> HashMap<String, DiskMeta> {
         return HashMap::new();
     };
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    // external 直接从 list 的 "(external, physical)" 行解析——list 不挂，
-    // 即使某块盘的 info 挂死，内外置标记也不丢
+    // Read "external" from the "(external, physical)" lines of the list: `list` does not hang, so the flag
+    // survives even when the info of a disk hangs.
     let mut external: std::collections::HashSet<String> = Default::default();
     for line in text.lines() {
         if let Some((name, attrs)) = list_header(line) {
@@ -615,7 +627,7 @@ fn scan_meta(wholes: &[String]) -> HashMap<String, DiskMeta> {
     if trace { eprintln!("[diskmeta] list ids={:?} external={:?}", ids, external); }
     let mut infos = BTreeMap::new();
     for id in ids {
-        // 15s：USB 盘 APFS 容器查询忙时可到数秒，5s 会误杀慢盘；挂死保护仍在
+        // 15 s: an APFS container query on a busy USB disk can take several seconds, and 5 s kills slow disks.
         match run_du(&["info", &id], Duration::from_secs(15)) {
             Some(o) => {
                 if trace { eprintln!("[diskmeta] info {} stdout_len={}", id, o.stdout.len()); }
@@ -624,7 +636,6 @@ fn scan_meta(wholes: &[String]) -> HashMap<String, DiskMeta> {
             None => { if trace { eprintln!("[diskmeta] info {} timed out/killed", id); } }
         }
     }
-    // 访达口径的可用空间：对每个已挂载的卷问一次（带超时，见 important_available_many）
     let mut mounts: Vec<String> = infos.values().filter(|i| i.mounted).filter_map(|i| i.mount.clone()).collect();
     mounts.sort();
     mounts.dedup();
@@ -672,7 +683,8 @@ mod tests {
 
     #[test]
     fn external_2tb_disk_reports_its_own_size_and_free_space() {
-        // 内置 1TB（APFS 容器 disk3）+ 外置 2TB SATA（exFAT 分区）+ 外置 TB NVMe（APFS 容器 disk7）
+        // Internal 1 TB (APFS container disk3) + external 2 TB SATA (exFAT partition) + external 1 TB NVMe
+        // (APFS container disk7).
         let mut m = BTreeMap::new();
         m.insert("disk0".to_string(), info(&["Device / Media Name: APPLE SSD AP1024Z", "Disk Size: 1.0 TB (1000555581440 Bytes)", "Device Location: Internal"]));
         m.insert("disk3".to_string(), info(&["APFS Physical Store: disk0s2", "Disk Size: 994.7 GB (994662584320 Bytes)"]));
@@ -688,14 +700,14 @@ mod tests {
         let meta = build_meta(&wholes, &m);
 
         let d0 = &meta["disk0"];
-        assert_eq!(d0.display_name, "Macintosh HD"); // 根卷名优先
+        assert_eq!(d0.display_name, "Macintosh HD"); // the root volume's name wins
         assert!((d0.size_gb.unwrap() - 1000.555581440).abs() < 1e-6);
-        assert!((d0.free_gb.unwrap() - 307.455836160).abs() < 1e-6); // 同容器两个卷只计一次
+        assert!((d0.free_gb.unwrap() - 307.455836160).abs() < 1e-6); // two volumes of one container count once
         assert!(!d0.external);
 
         let d4 = &meta["disk4"];
-        assert_eq!(d4.display_name, "Media"); // 已挂载卷优先于未挂载的 EFI
-        assert!((d4.size_gb.unwrap() - 2000.398934016).abs() < 1e-6); // 2TB，不受内置盘影响
+        assert_eq!(d4.display_name, "Media"); // a mounted volume beats the unmounted EFI
+        assert!((d4.size_gb.unwrap() - 2000.398934016).abs() < 1e-6); // 2 TB, unaffected by the internal disk
         assert!((d4.free_gb.unwrap() - 1200.0).abs() < 1e-6);
         assert!(d4.external);
 
@@ -704,7 +716,7 @@ mod tests {
         assert!((d6.free_gb.unwrap() - 500.0).abs() < 1e-6);
     }
 
-    /// fixtures/diskutil_info_m1_mini.txt："=== diskN" 分节，每节是一份 `diskutil info diskN` 的输出
+    /// fixtures/diskutil_info_m1_mini.txt: "=== diskN" starts a section; each section is one `diskutil info diskN` output.
     fn fixture_infos(text: &str) -> BTreeMap<String, DuInfo> {
         let mut out = BTreeMap::new();
         for section in text.split("=== ").skip(1) {
@@ -714,9 +726,10 @@ mod tests {
         out
     }
 
-    // 256 GB 的 M1 Mac mini（内置 APPLE SSD AP0256Q：iBoot 系统容器 + 主容器 245.1 GB + 恢复容器），
-    // 外接一块 1 TB APFS 盘，另挂着一个安装器磁盘映像。行的格式照本机（macOS 27.2）`diskutil list` /
-    // `diskutil info` 的实际输出，分区大小是 256 GB Apple Silicon 机型的真实数字；不是从出问题的那台机器上采的。
+    // A 256 GB M1 Mac mini (internal APPLE SSD AP0256Q: iBoot system container + 245.1 GB main container +
+    // recovery container) with an external 1 TB APFS disk and a mounted installer disk image. The line format
+    // follows real `diskutil list` / `diskutil info` output on macOS 27.2, and the partition sizes are the real
+    // figures of a 256 GB Apple Silicon model. The data was not captured from the machine that had the problem.
     const M1_LIST: &str = include_str!("fixtures/diskutil_list_m1_mini.txt");
     const M1_INFO: &str = include_str!("fixtures/diskutil_info_m1_mini.txt");
     const M1_CONTAINER_FREE: f64 = 19.083452416;
@@ -729,7 +742,8 @@ mod tests {
     fn m1_mini_fixture_parses_like_the_real_command_output() {
         let ids = ids_in_list(M1_LIST);
         let infos = fixture_infos(M1_INFO);
-        // list 里出现的每个标识符都有一节 info（disk1 / disk2 只在 "Container diskN" 里出现，没有卷）
+        // Every identifier in the list has an info section (disk1 / disk2 appear only in "Container diskN";
+        // they have no volumes).
         for id in &ids {
             assert!(infos.contains_key(id), "no info section for {id}");
         }
@@ -745,7 +759,6 @@ mod tests {
         assert_eq!(infos["disk0s2"].apfs_container.as_deref(), Some("disk3"));
         assert_eq!(infos["disk3"].apfs_store.as_deref(), Some("disk0s2"));
         assert!(!infos["disk3s1"].mounted && infos["disk3s1s1"].mount.as_deref() == Some("/"));
-        // 标题行
         assert_eq!(list_header("/dev/disk0 (internal, physical):"), Some(("disk0", "internal, physical")));
         assert_eq!(list_header("/dev/disk3 (synthesized):"), Some(("disk3", "synthesized")));
         assert_eq!(list_header("   2:                 Apple_APFS Container disk3         245.1 GB   disk0s2"), None);
@@ -760,7 +773,7 @@ mod tests {
         let d0 = &meta["disk0"];
         assert_eq!(d0.display_name, "Macintosh HD");
         assert!((d0.size_gb.unwrap() - 251.000193024).abs() < 1e-9);
-        // 容器里 6 个卷 / 快照报的是同一份空闲空间，只计一次
+        // The 6 volumes / snapshots of the container report the same free space: count it once.
         assert!((d0.free_gb.unwrap() - M1_CONTAINER_FREE).abs() < 1e-9, "{:?}", d0.free_gb);
         assert!(!d0.external);
         let d4 = &meta["disk4"];
@@ -771,7 +784,8 @@ mod tests {
     #[test]
     fn free_space_matches_finder_when_purgeable_space_exists() {
         let infos = fixture_infos(M1_INFO);
-        // 访达口径（含可清除空间）：根卷和数据卷报同一个数，Preboot / VM 这类角色卷报不出来
+        // Finder figure (purgeable space included): the root and data volumes report the same number;
+        // role volumes such as Preboot / VM report none.
         let finder = |m: &str| match m {
             "/" => Some(42_712_137_728u64),
             "/System/Volumes/Data" => Some(42_712_100_864),
@@ -779,16 +793,16 @@ mod tests {
             _ => None,
         };
         let meta = build_meta_with(&m1_wholes(), &infos, &finder);
-        // 内置盘：19.1 GB（diskutil / df）→ 42.7 GB（访达 / 「关于本机」）
+        // Internal disk: 19.1 GB (diskutil / df) → 42.7 GB (Finder / "About This Mac").
         assert!((meta["disk0"].free_gb.unwrap() - 42.712137728).abs() < 1e-9, "{:?}", meta["disk0"].free_gb);
         assert!((meta["disk4"].free_gb.unwrap() - 388.1).abs() < 1e-9);
 
-        // 不可信的值不采用：0、比 diskutil 的数还小、比容器还大
+        // Implausible values are ignored: 0, below the diskutil figure, above the container.
         for bad in [0u64, 1_000_000_000, 300_000_000_000] {
             let meta = build_meta_with(&m1_wholes(), &infos, &|m| (m == "/").then_some(bad));
             assert!((meta["disk0"].free_gb.unwrap() - M1_CONTAINER_FREE).abs() < 1e-9, "bad={bad}");
         }
-        // 没挂载的卷不问（挂载点为空）
+        // Unmounted volumes are not queried (they have no mount point).
         let asked = std::cell::RefCell::new(Vec::new());
         build_meta_with(&m1_wholes(), &infos, &|m| {
             asked.borrow_mut().push(m.to_string());
@@ -801,8 +815,8 @@ mod tests {
 
     #[test]
     fn internal_disk_free_space_survives_a_failed_container_query() {
-        // 合成盘 disk3 那一次 `diskutil info` 超时 / 没有 "APFS Physical Store" 行：
-        // 卷自己的 info 里也写着物理存储，照样能归到 disk0（旧逻辑会让内置盘的可用空间变成未知）
+        // `diskutil info` of the synthesized disk disk3 timed out, or has no "APFS Physical Store" line:
+        // the volume's own info names the physical store too, so the volume still maps to disk0.
         let mut infos = fixture_infos(M1_INFO);
         infos.remove("disk3");
         let meta = build_meta(&m1_wholes(), &infos);
@@ -812,8 +826,9 @@ mod tests {
 
     #[test]
     fn hidden_system_containers_do_not_inflate_free_space() {
-        // 假如某个版本的 diskutil list 把 iBoot 系统容器 / 恢复容器的卷也列了出来（本机实测的数字：
-        // 空闲 558.7 MB 和 3.5 GB），内置盘的可用空间和盘名都不该受影响
+        // If some diskutil version also lists the volumes of the iBoot system container / recovery container
+        // (free space observed on this machine: 558.7 MB and 3.5 GB), neither the free space nor the name of the
+        // internal disk may change.
         let mut infos = fixture_infos(M1_INFO);
         infos.insert("disk1s1".into(), info(&[
             "Volume Name:               iSCPreboot", "Mounted:                   Yes", "Mount Point:               /System/Volumes/iSCPreboot",
@@ -831,7 +846,8 @@ mod tests {
         assert!((meta["disk0"].free_gb.unwrap() - M1_CONTAINER_FREE).abs() < 1e-9, "{:?}", meta["disk0"].free_gb);
         assert_eq!(meta["disk0"].display_name, "Macintosh HD");
 
-        // 物理存储分区自己也报容器空闲空间的写法：和容器里的卷算同一个容器，不重复计
+        // A physical-store partition that reports container free space itself is the same container as its
+        // volumes: no double count.
         let mut infos = fixture_infos(M1_INFO);
         let store = infos.get_mut("disk0s2").unwrap();
         store.container_free = Some(19_083_452_416);
@@ -841,7 +857,7 @@ mod tests {
 
     #[test]
     fn list_identifiers_survive_bidi_isolates_and_old_headers() {
-        // macOS 11 / 12 的 diskutil 在名字两边加了 U+2068 / U+2069，内置盘标题行没有 "physical"
+        // diskutil on macOS 11 / 12 wraps names in U+2068 / U+2069, and the internal disk's header has no "physical".
         let old = "/dev/disk0 (internal):\n   1:             Apple_APFS_ISC \u{2068}\u{2069}                        524.3 MB   disk0s1\n   2:                 Apple_APFS \u{2068}Container disk3\u{2069}         245.1 GB   disk0s2\n";
         assert_eq!(ids_in_list(old), vec!["disk0", "disk0s1", "disk3", "disk0s2"]);
         assert_eq!(list_header(old.lines().next().unwrap()), Some(("disk0", "internal")));
@@ -849,8 +865,8 @@ mod tests {
 
     #[test]
     fn finder_available_space_is_readable_for_the_boot_volume() {
-        // 真机冒烟：根卷的访达口径可用空间应当不小于 statfs 的空闲空间、不大于卷容量。
-        // 查不到（沙盒 / CI 上返回 0）就跳过。
+        // Smoke test on real hardware: the Finder free space of the root volume must not exceed the volume size.
+        // Skipped when the query returns nothing (0 in a sandbox / on CI).
         let Some(v) = important_available("/", Duration::from_secs(10)) else { return };
         let mut st: libc::statfs = unsafe { std::mem::zeroed() };
         assert_eq!(unsafe { libc::statfs(c"/".as_ptr(), &mut st) }, 0);

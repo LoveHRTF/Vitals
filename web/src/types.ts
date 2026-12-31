@@ -1,12 +1,12 @@
-// 与 vitalsd API 对齐的类型（server/src/types.rs）
+// Types of the vitalsd API; they mirror server/src/types.rs
 
 export interface DeviceInfo {
   model: string
-  /** 产品名，如 "MacBook Air (13-inch, M2, 2022)"；旧服务端 / 读不到时为空 */
+  /** e.g. "MacBook Air (13-inch, M2, 2022)"; empty when the server cannot tell */
   product_name?: string
   chip: string
   cores: { p: number; e: number }
-  /** 核心类型，按 CPU 序号顺序（per_core 的排列）；level 0 = 性能最高 */
+  /** Core types in CPU index order (the order of per_core); level 0 = fastest */
   core_types?: { label: string; name: string; count: number; level: number }[]
   ram_gb: number
   os: string
@@ -20,9 +20,9 @@ export interface DeviceInfo {
   display_h?: number
   refresh_hz?: number | null
   filevault?: string
-  /** 内核版本（"Darwin 27.2.0"） */
+  /** e.g. "Darwin 27.2.0" */
   kernel?: string
-  /** 开机时间（Unix 秒） */
+  /** Unix seconds */
   boot_ts?: number
   model_number?: string
   firmware?: string
@@ -43,13 +43,13 @@ export interface CpuMetrics {
   p_residency: number
   e_residency: number
   package_w: number | null
-  /// 板级/整机功率（SMC PSTR）；None/缺省 → 回落 cpu+gpu+ane
+  /** Whole-system power (SMC PSTR). When it is missing, use cpu + gpu + ane. */
   board_w?: number | null
   temp_c: number | null
   load?: [number, number, number]
   freq_p_mhz?: number | null
   freq_e_mhz?: number | null
-  /** 第三级核心（perflevel2，M6 的 E 核）；两级机型没有 */
+  /** Third core level (perflevel2, the E cores of an M6); absent on chips with two levels */
   l2_residency?: number | null
   freq_l2_mhz?: number | null
   throttled?: boolean
@@ -68,9 +68,9 @@ export interface MemMetrics {
 }
 export interface DiskDevIo {
   name: string; display_name?: string; read_mbs: number; write_mbs: number
-  /** 整盘容量（GB，十进制） */
+  /** Whole disk, decimal GB */
   size_gb?: number
-  /** 该物理盘上的可用空间（APFS 容器可用 + 其它已挂载卷可用）；未知 = null */
+  /** Free space on this physical disk: the APFS container plus other mounted volumes. null = unknown */
   free_gb?: number | null
   external?: boolean
 }
@@ -89,9 +89,9 @@ export interface SsdInfo {
   temp_c: number | null; pct_used: number | null; available_spare: number | null
   poh: number | null; tb_read: number | null; tb_written: number | null
   media_errors: number | null; critical_warning: number | null
-  /** PASSED / FAILED / ""（盘没给出结论） */
+  /** PASSED / FAILED / "" (the drive gave no verdict) */
   overall: string
-  /** 剩余寿命 %（NVMe = 100 − percentage_used；SATA = 磨损属性归一化值） */
+  /** Remaining life in %. NVMe: 100 − percentage_used. SATA: the normalized wear attribute. */
   life_pct?: number | null
 }
 export interface ProcessInfo {
@@ -111,7 +111,7 @@ export interface HistoryBlock {
 }
 
 export interface Snapshot {
-  /** 配置版本号：和手里的配置对不上就重新取 */
+  /** Config revision: refetch the config when it differs from the one we hold */
   config_rev?: number
   ts: string
   ts_ms: number
@@ -151,9 +151,9 @@ export interface ConfigResponse {
   language: 'en' | 'zh'
   build?: string
   port: number
-  /** 生效值：持久化配置或本次启动的 --lan */
+  /** Effective value: the saved config, or --lan on this launch */
   lan_enabled: boolean
-  /** config.json 里的值；与 lan_enabled 不同说明本次是 --lan 临时打开的 */
+  /** Value in config.json. It differs from lan_enabled when --lan turned LAN access on for this launch only. */
   lan_persisted?: boolean
   powermetrics_enabled: boolean
   autostart: boolean
@@ -169,23 +169,22 @@ export interface ConfigResponse {
   /** Floating window: its own card order and hidden cards */
   gauge_order?: string[]
   gauge_hidden?: string[]
-  /** 卡片大小档位：0=小 1=大(2列) 2=特大(2列×2倍高)；缺省按内置默认 */
+  /** Size step per card: 0 = small, 1 = large (2 columns), 2 = extra large (2 columns, double height). Missing = built-in default. */
   card_sizes?: Record<string, number>
   custom_series?: string[]
   tray_readout?: boolean
-  /** 点菜单栏图标时弹出状态面板 */
+  /** A click on the menu bar icon opens the status panel */
   tray_popover?: boolean
-  /** 配置版本号，每次保存 +1 */
+  /** Incremented on every save */
   rev?: number
-  /** 日志最大保留天数（默认 7；更早采样删除） */
+  /** Days of history to keep (default 7); older samples are deleted */
   log_retention_days?: number
-  /** CPU 卡显示模式（补17）：total / type / core */
+  /** total / type / core */
   cpu_display_mode?: string
-  /** 界面风格：classic / metal / frosted / glass / skeuo / web / pink */
+  /** One of THEMES in theme.ts */
   theme?: string
-  /** 明暗模式：auto 跟随系统 / light / dark */
+  /** auto = follow the system */
   color_scheme?: 'auto' | 'light' | 'dark'
-  /** Dock 里显不显示图标 */
   dock_icon?: boolean
 }
 

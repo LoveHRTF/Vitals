@@ -1,7 +1,7 @@
-//! 温度：HID AppleVendor 传感器（macOS 27 上 SMC 不可用时的主温度路径，Stats 同款）。
-//! page 0xff00 usage 0x05 = 温度传感器；event type 15；值 = °C。
-//! 分组见 classify()：按关键词（tdie/pACC/eACC → cpu，名字含 GPU → gpu，…）；
-//! tdev 只在没有明确 GPU 传感器时才当作 GPU。
+//! Temperature: HID AppleVendor sensors (the main temperature source, as in Stats).
+//! Usage page 0xff00, usage 0x05 = temperature sensor; event type 15; the value is °C.
+//! Groups come from classify(), by keyword (tdie / pACC / eACC → cpu, a name with "GPU" → gpu, …);
+//! tdev counts as GPU only when there is no explicit GPU sensor.
 
 use std::time::{Duration, Instant};
 
@@ -19,7 +19,7 @@ pub struct TempCollector {
     last_discovery: Option<Instant>,
 }
 
-// HID client/service 指针只被 tick 线程经 Mutex<CollectorSet> 单线程访问
+// SAFETY: the HID client / service pointers are only touched by the tick thread, through Mutex<CollectorSet>.
 unsafe impl Send for TempCollector {}
 unsafe impl Sync for TempCollector {}
 
@@ -30,7 +30,6 @@ impl TempCollector {
             if client.is_null() {
                 return Self { client: std::ptr::null_mut(), services: Vec::new(), names: Vec::new(), last_discovery: None };
             }
-            // matching: PrimaryUsagePage=0xff00, PrimaryUsage=0x05
             let dict = CFDictionaryCreateMutable(
                 std::ptr::null_mut(),
                 2,
@@ -116,7 +115,7 @@ impl TempCollector {
                 out.push(TempSensor { name, temp_c: v, group: group.into() });
             }
         }
-        // tdev（"device"）是谁的温度没有文档；没有任何明确的 GPU 传感器时沿用旧行为把它当 GPU
+        // What tdev ("device") measures is undocumented. Without any explicit GPU sensor it is treated as the GPU.
         if !out.iter().any(|t| t.group == "gpu") {
             for t in out.iter_mut().filter(|t| t.group == "tdev") {
                 t.group = "gpu".into();
@@ -126,10 +125,10 @@ impl TempCollector {
     }
 }
 
-/// 传感器名 → 分组。不同 SoC 代际命名不同，这里按关键词而不是固定前缀：
-/// - M3："PMU tdie1"（CPU 裸片）、"PMU tdev1"、"PMU tcal"、"gas gauge battery"、"NAND CH0 temp"
-/// - 其他代际见过："PMU2 tdie1"、"pACC MTR Temp Sensor0"、"eACC MTR Temp Sensor0"、
-///   "GPU MTR Temp Sensor1"、"SOC MTR Temp Sensor0"
+/// Sensor name → group. Names differ between SoC generations, so this matches keywords, not fixed prefixes:
+/// - M3: "PMU tdie1" (CPU die), "PMU tdev1", "PMU tcal", "gas gauge battery", "NAND CH0 temp"
+/// - other generations: "PMU2 tdie1", "pACC MTR Temp Sensor0", "eACC MTR Temp Sensor0",
+///   "GPU MTR Temp Sensor1", "SOC MTR Temp Sensor0"
 pub fn classify(name: &str) -> &'static str {
     let n = name.to_ascii_lowercase();
     if n.contains("gpu") {
@@ -154,10 +153,10 @@ mod tests {
     #[test]
     fn classifies_sensor_names_across_generations() {
         assert_eq!(classify("PMU tdie1"), "cpu");
-        assert_eq!(classify("PMU2 tdie3"), "cpu"); // 旧代码 starts_with("PMU tdie") 会漏
+        assert_eq!(classify("PMU2 tdie3"), "cpu"); // a "PMU tdie" prefix match would miss this
         assert_eq!(classify("pACC MTR Temp Sensor0"), "cpu");
         assert_eq!(classify("eACC MTR Temp Sensor2"), "cpu");
-        assert_eq!(classify("GPU MTR Temp Sensor1"), "gpu"); // 旧代码归到 other → GPU 温度消失
+        assert_eq!(classify("GPU MTR Temp Sensor1"), "gpu"); // in "other" the GPU temperature would be lost
         assert_eq!(classify("PMU tdev1"), "tdev");
         assert_eq!(classify("PMU2 tdev4"), "tdev");
         assert_eq!(classify("gas gauge battery"), "battery");
@@ -167,15 +166,16 @@ mod tests {
 
     #[test]
     fn m1_generation_sensor_names() {
-        // M1 这一代 HID 传感器的名字（Stats values.swift 的 HIDSensorsList；macmon 的 HID 路径也只认
-        // pACC / eACC / GPU MTR 这三种）。CPU 与 GPU 都有名字明确的传感器，所以不需要靠 tdie / tdev 猜。
+        // HID sensor names of the M1 generation (HIDSensorsList in Stats values.swift; the HID path of macmon also
+        // knows only pACC / eACC / GPU MTR). CPU and GPU both have explicitly named sensors, so no tdie / tdev
+        // guessing is needed.
         for n in ["pACC MTR Temp Sensor2", "pACC MTR Temp Sensor9", "eACC MTR Temp Sensor0", "eACC MTR Temp Sensor3"] {
             assert_eq!(classify(n), "cpu", "{n}");
         }
         for n in ["GPU MTR Temp Sensor1", "GPU MTR Temp Sensor4"] {
             assert_eq!(classify(n), "gpu", "{n}");
         }
-        // 有读数但不归 CPU / GPU：SoC、神经引擎、图像处理器、电源管理芯片
+        // Sensors with readings that are neither CPU nor GPU: SoC, Neural Engine, image signal processor, power manager.
         for n in ["SOC MTR Temp Sensor0", "ANE MTR Temp Sensor1", "ISP MTR Temp Sensor5", "PMGR SOC Die Temp Sensor0"] {
             assert_eq!(classify(n), "other", "{n}");
         }
@@ -184,7 +184,7 @@ mod tests {
     }
 }
 
-// CFDictionary/CFNumber 构造（cf.rs 未包的可变字典 API）
+// Mutable-dictionary and CFNumber constructors that cf.rs does not wrap.
 extern "C" {
     fn CFDictionaryCreateMutable(
         alloc: *mut libc::c_void,

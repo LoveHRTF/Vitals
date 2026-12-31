@@ -1,8 +1,8 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-// 开发服务器把 /api 转给哪个 vitalsd：默认是本机在跑的那个；
-// 想用隔离的测试实例（不碰真实配置）时设 VITALS_DEV_API=http://127.0.0.1:<端口>
+// The vitalsd that the dev server proxies /api to. The default is the one that runs on this Mac.
+// For an isolated test instance (which leaves the real config alone), set VITALS_DEV_API=http://127.0.0.1:<port>
 const API = process.env.VITALS_DEV_API ?? 'http://127.0.0.1:8787'
 
 export default defineConfig({

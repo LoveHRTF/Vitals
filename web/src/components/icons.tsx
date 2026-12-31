@@ -1,4 +1,3 @@
-// 极简内联 SVG 图标（18px，stroke 风格）
 interface P { size?: number; color?: string }
 
 const base = (size: number, color: string) => ({
@@ -37,9 +36,7 @@ export const IconFan = ({ size = 18, color = "currentColor" }: P) => (
   <svg {...base(size, color)}><circle cx="12" cy="12" r="2" /><path d="M12 10c0-4 1.5-6 4-6 1.5 0 2.5 1 2.5 2.5 0 2.5-2.5 3.5-6.5 3.5M14 12c3.4 0 5.6 1 6.4 3.2.5 1.4-.2 2.7-1.5 3.2-2.3.9-4-1.2-5.4-4.9M10.5 13.5c-1.7 3-3.9 4.2-6 3.3-1.3-.6-1.8-2-1.2-3.3 1-2.2 3.6-2.6 7.2-1.5" /></svg>
 )
 
-// ---- 设置图标：每套界面风格用它那一代 macOS 的“设置”的样子 ----
-
-/** 齿轮轮廓：teeth 个齿，齿顶半径 ro、齿根半径 ri；top / root 是齿顶、齿根各占一个齿距的比例 */
+/** Gear outline with tip radius ro and root radius ri. top / root are the fractions of one tooth pitch that the tip and the root take. */
 function gear(teeth: number, ro: number, ri: number, top = 0.42, root = 0.3): string {
   const step = (Math.PI * 2) / teeth
   const at = (r: number, a: number) => `${(12 + r * Math.sin(a)).toFixed(2)} ${(12 - r * Math.cos(a)).toFixed(2)}`
@@ -57,9 +54,9 @@ const GEAR_OUTLINE = gear(8, 10, 7.6)
 const GEAR_LION = gear(8, 10.6, 7.9, 0.4, 0.24) + ring(3.5)
 const GEAR_YOSEMITE = gear(12, 10.6, 9, 0.46, 0.3) + ring(6.4)
 const GEAR_SHAPE = gear(8, 10, 7.5, 0.5, 0.16)
-// iOS 5 的“设置”图标：一圈细齿的大齿轮环，里面套一个小齿轮
+// The iOS 5 Settings icon: a fine-toothed gear ring around a small gear
 const GEAR_IOS = gear(18, 10.9, 9.7, 0.46, 0.34) + ring(7.9) + gear(10, 6.5, 5.2, 0.44, 0.3) + ring(2.3)
-// 一圈圆花瓣，中间挖一颗心
+// A ring of round petals; HEART is cut out of its middle
 const FLOWER = (() => {
   const n = 8, R = 8.2, r = 3.5
   const at = (i: number) => {
@@ -72,15 +69,7 @@ const FLOWER = (() => {
 })()
 const HEART = 'M12 16.1C7.9 13.2 7.6 10.3 9.2 9.2 10.4 8.4 11.6 9 12 10 12.4 9 13.6 8.4 14.8 9.2 16.4 10.3 16.1 13.2 12 16.1Z'
 
-/**
- * - 经典金属（Lion）：实心的八齿齿轮，工具栏“操作”按钮和系统偏好设置图标的那种
- * - 毛玻璃（Yosemite 之后）：细齿的扁平齿轮圈加轮毂，系统偏好设置图标的简化
- * - 液态玻璃：SF Symbols 的 gearshape，圆润的线条齿轮
- * - 拟物（iOS 5）：“设置”图标上那种大齿轮环套小齿轮
- * - 现代 Web：线性图标库里的齿轮
- * - 樱花粉：花朵形，中间一颗心
- * - 默认：线条齿轮
- */
+/** Each theme draws the Settings icon of its design era: Lion's solid gear (metal), Yosemite's flat gear ring (frosted), the SF Symbols gearshape (glass), the iOS 5 gear (skeuo), a flower (pink). */
 export function SettingsIcon({ size = 18 }: { size?: number }) {
   const theme = document.documentElement.dataset.theme
   const svg = { width: size, height: size, viewBox: '0 0 24 24', className: 'settings-icon' }
@@ -109,7 +98,6 @@ export function SettingsIcon({ size = 18 }: { size?: number }) {
   return <svg {...svg} {...line} strokeWidth={1.7}><path d={GEAR_OUTLINE} /><circle cx="12" cy="12" r="3" /></svg>
 }
 
-/** 悬浮窗（只放几张图、一直在最前面的小窗）：一扇小窗，里面一条曲线 */
 export function GaugeIcon({ size = 18 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" className="gauge-icon">
@@ -119,7 +107,6 @@ export function GaugeIcon({ size = 18 }: { size?: number }) {
   )
 }
 
-/** 回到完整界面：向外展开的两个角 */
 export function ExpandIcon({ size = 16 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">

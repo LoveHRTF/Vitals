@@ -1,10 +1,10 @@
-/* 默认风格：基础样式在 styles.css，这里是它独有的质感和动效。
-   性格：一块专业的监控面板——近黑的底、一层层浮起来的表面（细亮边 + 顶部一线高光 + 软投影）、
-   绿色只用在“选中”和“在线”上；动效干脆、克制，不回弹。
-   颜色变量（--bg / --card / --green …）沿用 styles.css 的值，这里只加表面用的几个量。 */
+/* Default theme. The base styles live in styles.css; this file adds the surface treatment and motion.
+   A professional monitoring panel: near-black base, layered raised surfaces (hairline border, top highlight,
+   soft shadow), green only for "selected" and "online", crisp motion with no bounce.
+   Color variables (--bg, --card, --green …) keep their styles.css values. */
 
 :root[data-theme="classic"] {
-  /* 细线、凹槽、凸起的控件、投影：深色是在黑底上叠白，浅色（见下）是在白底上叠墨 */
+  /* Hairlines, wells, raised controls, shadows: white over black in dark mode, ink over white in light mode (below). */
   --c-hair: rgba(255, 255, 255, 0.075);
   --c-hair-strong: rgba(255, 255, 255, 0.16);
   --c-rule: rgba(255, 255, 255, 0.055);
@@ -21,13 +21,13 @@
   --c-glow-a: rgba(16, 185, 129, 0.09);
   --c-glow-b: rgba(59, 130, 246, 0.07);
   --c-knob-shadow: 0 1px 3px rgba(0, 0, 0, 0.5), 0 0 0 0.5px rgba(0, 0, 0, 0.3);
-  /* 压在表面上的强调色文字（选中的标签、菜单里的勾） */
+  /* Accent-colored text on a surface (selected chips, menu check marks). */
   --accent-text: #34d399;
   --accent-top: #34d399;
   --menu-bg: var(--c-pop);
   --spark-fill-top: 0.3;
   --spark-fill-bottom: 0;
-  /* 动效：比基础值快一档，不回弹 */
+  /* Motion: one step faster than the base values, no bounce. */
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --spring: cubic-bezier(0.3, 1.18, 0.4, 1);
   --t-fast: 0.1s;
@@ -55,7 +55,7 @@
   --spark-fill-top: 0.22;
 }
 
-/* ---- 页面：顶上两团很淡的环境光，内容往下滚时它不动 ---- */
+/* Page: two faint ambient glows at the top that do not scroll with the content. */
 :root[data-theme="classic"] .app {
   background-image:
     radial-gradient(900px 440px at 10% -12%, var(--c-glow-a), transparent 62%),
@@ -68,7 +68,7 @@
   outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: 2px;
 }
 
-/* ---- 顶栏：压在内容上面一线，时间范围是一个整体的分段控件 ---- */
+/* Top bar */
 :root[data-theme="classic"] .topbar {
   position: relative; z-index: 5;
   border-bottom-color: var(--c-hair);
@@ -110,7 +110,7 @@
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 6px 14px -6px color-mix(in srgb, var(--accent) 80%, transparent);
 }
 
-/* ---- 卡片：表面有一点自上而下的光，细亮边，投影收在下方；悬停时浮起一点 ---- */
+/* Cards */
 :root[data-theme="classic"] .card,
 :root[data-theme="classic"] .about-card {
   background-image: var(--c-sheen);
@@ -120,7 +120,6 @@
 :root[data-theme="classic"] .card { padding-top: 14px; }
 :root[data-theme="classic"] .card:hover { border-color: var(--c-hair-strong); box-shadow: var(--c-card-shadow-hover); translate: 0 -1px; }
 :root[data-theme="classic"] .card.danger { border-color: color-mix(in srgb, var(--red) 45%, transparent); box-shadow: var(--c-card-shadow), 0 0 0 3px color-mix(in srgb, var(--red) 10%, transparent); }
-/* 图标放进一块带它自己颜色的小底板里 */
 :root[data-theme="classic"] .card .card-icon {
   width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px;
   background: color-mix(in srgb, currentColor 13%, transparent);
@@ -142,7 +141,7 @@
 :root[data-theme="classic"] .mem-bar .mem-bar-free { background: var(--c-well); }
 :root[data-theme="classic"] .spark-yaxis { opacity: 0.85; }
 
-/* 卡片右上角的 ⋯ 和它的菜单 */
+/* Card menu */
 :root[data-theme="classic"] .icon-btn.card-menu-btn {
   width: 26px; height: 26px; border-radius: 7px; background: none; border-color: transparent; box-shadow: none; color: var(--text2);
 }
@@ -160,14 +159,13 @@
 :root[data-theme="classic"] .card-menu-pop .menu-check { width: 18px; text-align: center; color: var(--accent-text); font-weight: 700; }
 :root[data-theme="classic"] .card-menu-sep { background: var(--c-rule); }
 
-/* 悬停提示 */
 :root[data-theme="classic"] .spark-tooltip {
   background: var(--c-pop); border-color: var(--c-hair-strong); border-radius: 9px; padding: 6px 10px;
   box-shadow: var(--c-pop-shadow);
 }
 :root[data-theme="classic"] .resize-tip { border-radius: 7px; box-shadow: var(--c-pop-shadow); }
 
-/* ---- 展开视图 ---- */
+/* Expanded view */
 :root[data-theme="classic"] .modal-backdrop {
   background: rgba(4, 5, 7, 0.6);
   -webkit-backdrop-filter: blur(6px) saturate(1.15); backdrop-filter: blur(6px) saturate(1.15);
@@ -192,7 +190,7 @@
 :root[data-theme="classic"] .prompt-box input { background: var(--c-well); border-color: var(--c-hair); }
 :root[data-theme="classic"] .event-row { background: var(--c-raise); border-color: var(--c-hair); }
 
-/* ---- 设置页 ---- */
+/* Settings page */
 :root[data-theme="classic"] .about-card h3 { display: flex; align-items: center; gap: 9px; font-size: 14px; font-weight: 650; letter-spacing: -0.005em; margin-bottom: 14px; }
 :root[data-theme="classic"] .about-card h3::before {
   content: ""; flex: none; width: 3px; height: 13px; border-radius: 2px; background: linear-gradient(180deg, var(--accent-top), var(--accent));
@@ -211,7 +209,7 @@
 :root[data-theme="classic"] .error-screen button:hover { background: var(--c-raise-hover); border-color: var(--c-hair-strong); }
 :root[data-theme="classic"] .chip { background: var(--c-raise); border-color: var(--c-hair); text-decoration: none; }
 :root[data-theme="classic"] .chip:hover { background: var(--c-raise-hover); border-color: var(--c-hair-strong); color: var(--text); }
-/* 选中的标签：染上强调色，而不是整块涂满（一排里选中的很多，涂满太吵） */
+/* Selected chips are tinted, not filled: a row often has many selected, and solid fills are too loud. */
 :root[data-theme="classic"] .chip.on {
   background: color-mix(in srgb, var(--accent) 15%, transparent); border-color: color-mix(in srgb, var(--accent) 50%, transparent);
   color: var(--accent-text); font-weight: 600;
@@ -227,7 +225,6 @@
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.18), 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
 }
 :root[data-theme="classic"] .toggle .knob { box-shadow: var(--c-knob-shadow); transition: left var(--t-slow) var(--ease), width var(--t) var(--ease); }
-/* 按住时圆钮拉长一点，松手滑过去 */
 :root[data-theme="classic"] .toggle:not(:disabled):active .knob { width: 22px; }
 :root[data-theme="classic"] .toggle.on:not(:disabled):active .knob { left: 16px; }
 :root[data-theme="classic"] .status-dot.ok { box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 20%, transparent); }
@@ -235,12 +232,11 @@
 :root[data-theme="classic"] .status-dot.missing { box-shadow: 0 0 0 3px color-mix(in srgb, var(--red) 20%, transparent); }
 :root[data-theme="classic"] .link-btn { text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }
 
-/* ---- 菜单栏面板 ---- */
+/* Menu bar panel */
 :root[data-theme="classic"] .app.panel { border-color: var(--c-hair-strong); }
 :root[data-theme="classic"] .panel-head, :root[data-theme="classic"] .panel-foot { border-color: var(--c-hair); }
 
-/* ---- 动效：干脆、克制。进场是淡入 + 上移几个像素；弹层从来处出现；没有回弹 ----
-   卡片进场用 translate 而不是 transform：拖拽时 JS 写在卡片上的 transform 不会被盖掉。 */
+/* Motion. The card entrance animates translate, not transform: JS writes transform on the card during a drag. */
 @keyframes classic-card-in { from { opacity: 0; translate: 0 8px; } }
 @keyframes classic-view-in { from { opacity: 0; transform: translateY(5px); } }
 @keyframes classic-pop { from { opacity: 0; transform: translateY(-4px) scale(0.96); } }
@@ -265,14 +261,14 @@
 :root[data-theme="classic"] .chip:active,
 :root[data-theme="classic"] .copy-row button:active,
 :root[data-theme="classic"] .error-screen button:active { transform: scale(0.965); }
-/* “运行中”那一个点：一圈慢慢散开的涟漪（只有这一处是常驻动画） */
+/* The "running" dot pulses: the only always-on animation in this theme. */
 :root[data-theme="classic"] .kv .status-dot.ok { position: relative; }
 :root[data-theme="classic"] .kv .status-dot.ok::after {
   content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--green);
   animation: classic-ping 2.4s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
 }
 
-/* ---- 手机：展开视图占满整屏时不要圆角、投影和缩放 ---- */
+/* Mobile */
 @media (max-width: 640px), (max-height: 480px) {
   :root[data-theme="classic"] .modal { box-shadow: none; background-image: none; animation: sheet-in 0.22s var(--ease); }
   :root[data-theme="classic"] .modal-backdrop.closing .modal { animation: sheet-out 0.13s ease-in forwards; }

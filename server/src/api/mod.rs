@@ -1,4 +1,4 @@
-//! axum 服务：REST + WS + 内嵌 SPA + Prometheus。DESIGN §3/§5。
+//! The HTTP server: REST API, WebSocket stream, embedded SPA and Prometheus metrics.
 
 pub mod routes;
 
@@ -19,52 +19,53 @@ pub struct AppState {
     pub ring: Arc<Ring>,
     pub collectors: Mutex<CollectorSet>,
     pub power: Arc<Mutex<crate::collectors::PowerState>>,
-    /// powermetrics 即时重试信号（sudoers 装好后 poke）
+    /// Asks for an immediate powermetrics retry (after the sudoers rule is installed).
     pub power_wake: Arc<tokio::sync::Notify>,
     pub tx: broadcast::Sender<Frame>,
     pub started_ms: i64,
     pub mdns: Mutex<Option<crate::mdns::MdnsHandle>>,
     pub device: crate::types::DeviceInfo,
     pub last_snapshot: Mutex<Snapshot>,
-    /// 配置每保存一次 +1，随快照和配置响应发给页面（见 Snapshot::config_rev）
+    /// +1 on every config save; sent with snapshots and config responses (see `Snapshot::config_rev`).
     pub config_rev: std::sync::atomic::AtomicU64,
-    /// 每个访问 token 上次被用来通过鉴权的时间（token id → Unix 秒）。只记在内存里，设置页显示“上次使用”。
+    /// When each access token last passed auth (token id → Unix seconds). In memory only; shown as "last used".
     pub token_used: Mutex<std::collections::HashMap<String, i64>>,
-    /// 本次启动带了 --lan：只对本进程生效，不写回 config.json。
-    /// 以前 --lan 会持久化 lan_enabled=true，而界面已无关闭开关 → 用过一次就永久暴露。
+    /// Started with `--lan`: applies to this process only and is not written to config.json, so that
+    /// one use does not leave the machine exposed for good.
     pub lan_override: bool,
-    /// 启动时给了 --require-token：本机（loopback）的请求也要出示 token。
-    /// 用在反向代理 / SSH 隧道后面——那里所有请求看上去都来自本机，不能再默认信任。
+    /// Started with `--require-token`: loopback requests need a token too. For use behind a reverse
+    /// proxy or an SSH tunnel, where every request looks local.
     pub require_token: bool,
-    /// 启动时给了 --bind：监听地址由用户指定，远程请求是否可达不归 LAN 开关管。
+    /// Started with `--bind`: the user chose the listen address, so the LAN switch does not decide whether
+    /// remote requests are served.
     pub bind_override: bool,
 }
 
 impl AppState {
-    /// 实际是否暴露到 LAN：持久化配置（POST /api/v1/config 设的）或本次启动的 --lan
     pub fn lan_effective(&self) -> bool {
         self.lan_override || self.config.read().unwrap().lan_enabled
     }
 
-    /// 非 loopback 请求是否应被受理。关掉 LAN 后 listener 重新绑定到 127.0.0.1，但已建立的
-    /// keep-alive 连接和 WebSocket 仍然活着，所以每个请求、每一帧都要再问一次。
+    /// Whether a non-loopback request may be served. Turning LAN off rebinds the listener to 127.0.0.1, but
+    /// open keep-alive connections and WebSockets stay alive, so every request and every frame asks again.
     pub fn remote_allowed(&self) -> bool {
         self.bind_override || self.lan_effective()
     }
 
-    /// 这个连接不出示 token 就能用吗：只有本机的连接，而且没开 --require-token
+    /// True when the connection needs no token.
     pub fn trusted(&self, addr: &std::net::SocketAddr) -> bool {
         addr.ip().is_loopback() && !self.require_token
     }
 
-    /// 出示的密钥对应哪个 token（返回它的 id），顺手记下使用时间
+    /// Returns the id of the token the secret belongs to, and records the time of use.
     pub fn check_token(&self, presented: &str) -> Option<String> {
         let id = self.config.read().unwrap().token_matching(presented)?.id.clone();
         self.token_used.lock().unwrap().insert(id.clone(), chrono::Utc::now().timestamp());
         Some(id)
     }
 
-    /// 这个 token 现在还有效吗（没被删，密钥也没轮换过）。已经连上的 WebSocket 每帧都问一次。
+    /// Whether the token still exists with the same secret (not removed, not rotated). An open WebSocket
+    /// asks on every frame.
     pub fn token_alive(&self, id: &str, secret: &str) -> bool {
         self.config.read().unwrap().tokens.iter().any(|t| t.id == id && t.token == secret)
     }
@@ -74,7 +75,6 @@ impl AppState {
     }
 }
 
-/// 内嵌服务模式入口（Tauri App 进程内也走这里）
 pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
     let mut config = Config::load();
     if opts.port != 0 {
@@ -114,7 +114,7 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
         require_token: opts.require_token,
     });
 
-    // 重启自动注释（ROADMAP 功能 #10）：uptime < 1h → 写一条 kind=service 注释
+    // Mark a recent reboot (uptime under 1 h) on the timeline.
     if device.uptime_s > 0 && device.uptime_s < 3600 {
         let mins = device.uptime_s / 60;
         let _ = db.add_annotation(
@@ -127,13 +127,14 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
         );
     }
 
-    // ---- tick loop：1Hz 采集 → ring/db/broadcast ----
+    // Tick loop: sample at 1 Hz, then feed the ring, the database and the WebSocket subscribers.
     {
         let st = state.clone();
         tokio::spawn(async move {
             let mut compaction_at = Instant::now();
-            // 先空采一轮再开始记：CPU 利用率、磁盘 / 网络速率都是两次采样的差，第一轮没有“上一次”，
-            // 算出来是 0。以前这一帧也入库，于是每次启动图上都多一根直插到 0 的线。
+            // Sample once and discard the result before recording: CPU utilisation and the disk and network
+            // rates are differences between two samples, so the first round reads 0 and would draw a drop to
+            // zero on the charts at every start.
             {
                 let mut cols = st.collectors.lock().unwrap();
                 let _ = cols.sample(0.001, &st.power);
@@ -155,7 +156,8 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
                 let snap = Snapshot {
                     ts: iso.clone(),
                     ts_ms: now_ms,
-                    // 采集器那份会刷新（根卷可用空间每 60 秒、运行时间每轮）；st.device 是启动时的快照
+                    // The collectors' copy is refreshed (root volume free space every 60 s, uptime every
+                    // round); `st.device` is the startup snapshot.
                     device: parts.device.clone(),
                     cpu: parts.cpu.clone(),
                     gpu: parts.gpu.clone(),
@@ -174,18 +176,17 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
                     wifi: parts.wifi.clone(),
                     tcp_established: parts.tcp,
                     history: None,
-                    config_rev: 0, // 请求时填（routes::snapshot）
+                    config_rev: 0, // filled in per request, see routes::snapshot
                 };
                 let frame = Frame::from_snapshot(&snap);
                 st.ring.push(frame.clone());
                 if let Err(e) = st.db.insert_sample(now_s, &frame) {
-                    // 以前这里 `let _ =` 吞错，列数写错时整库一条都没写进去也没人知道
+                    // Log it: with a wrong column count every insert fails, and nobody would notice.
                     tracing::warn!("insert_sample failed: {}", e);
                 }
                 let _ = st.tx.send(frame);
                 *st.last_snapshot.lock().unwrap() = snap;
 
-                // 每小时 compaction
                 if compaction_at.elapsed().as_secs() >= 3600 {
                     compaction_at = Instant::now();
                     let db2 = st.db.clone();
@@ -202,7 +203,7 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
         });
     }
 
-    // ---- LAN 开关 → mDNS ----
+    // Advertise over mDNS while LAN access is on.
     {
         let st = state.clone();
         tokio::spawn(async move {
@@ -233,7 +234,7 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
         });
     }
 
-    // ---- HTTP listener 生命周期：LAN/端口变化时重建 bind（DESIGN §5）----
+    // Rebind the listener when the LAN setting or the port changes.
     let app = routes::router(state.clone());
     let st2 = state.clone();
     let bind_override = opts.bind.clone();
@@ -272,7 +273,8 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
                     }
                     Err(e) => {
                         tracing::error!("bind {} failed: {}", bind_addr, e);
-                        // 不更新 last / serve_handle 保持 None → 睡 1s 重试（端口被占时等待而非永久放弃）
+                        // Leave `last` and `serve_handle` unset so that the loop retries in 1 s: a busy port is
+                        // waited for, not given up on.
                         tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
                         continue;
                     }
@@ -283,7 +285,7 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
         }
     });
 
-    // 保持主任务存活直到进程退出
+    // Keep the main task alive until the process is told to exit.
     tokio::signal::ctrl_c().await.ok();
     Ok(())
 }
@@ -308,9 +310,9 @@ pub fn build_spa_response(path: &str) -> axum::response::Response {
             };
             let mut headers = axum::http::HeaderMap::new();
             headers.insert(header::CONTENT_TYPE, mime.parse().unwrap());
-            // index.html 必须 no-store：否则 WKWebView 缓存旧 html → 引用旧哈希 JS →
-            // 重启 app 后 webview 仍跑旧前端（之前磁盘单位固定 MB/s 就是这么来的）。
-            // 带哈希的 js/css 文件名随内容变，可长缓存。
+            // index.html must be no-store: otherwise WKWebView caches the old HTML, which references the old
+            // hashed JS, and the webview keeps running the old front end after an app restart.
+            // Hashed js/css names change with their content, so those can be cached.
             let cache = if ext == "html" {
                 "no-store, no-cache, must-revalidate"
             } else {

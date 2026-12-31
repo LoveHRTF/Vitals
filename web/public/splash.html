@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vitals</title>
-<!-- App 窗口在本机服务就绪之前显示的页面（Tauri 从包内直接给，不依赖服务）。
-     服务起来后由 App 导航到真正的界面；等得久了 App 会调 vitalsStatus() 把原因写在下面。 -->
+<!-- Shown in the app window until the local server is ready. Tauri serves it from the bundle, so it does not need
+     the server. The app then navigates to the real UI; if the wait is long, it calls vitalsStatus() with the reason. -->
 <style>
   :root { color-scheme: light dark; --bg: #ececec; --text: #1d1d1f; --text2: #6e6e73; --track: rgba(0, 0, 0, 0.12); --accent: #0a84ff; }
   @media (prefers-color-scheme: dark) { :root { --bg: #1c1c1e; --text: #f5f5f7; --text2: #98989d; --track: rgba(255, 255, 255, 0.16); } }

@@ -13,7 +13,6 @@ import { useStore } from './store'
 import { applyScheme, applyTheme, storedScheme, storedTheme } from './theme'
 import { startWs, stopWs } from './ws'
 
-// 崩溃兜底：React 树任何未捕获渲染错误 → 恢复界面而非白屏
 class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { error: Error | null }> {
   constructor(props: { children: React.ReactNode }) {
     super(props)
@@ -40,7 +39,7 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { 
   }
 }
 
-// 菜单栏面板：一列卡片 + 底部的“打开 / 退出”。卡片只读——点击、拖拽都在这里拦掉。
+// Menu bar panel. The cards are read-only: clicks and drags are stopped here.
 function Panel() {
   const snapshot = useStore((s) => s.snapshot)
   const stop = (e: React.SyntheticEvent) => { e.stopPropagation(); e.preventDefault() }
@@ -64,14 +63,15 @@ function Panel() {
   </>)
 }
 
-// 悬浮窗：一列图，一直在最前面。顶上一行是名字、CPU / 内存一句话，和“回到完整界面”。卡片同样只读。
+// Floating window. The cards are read-only, as in the panel.
 function Gauge() {
   const snapshot = useStore((s) => s.snapshot)
   const stop = (e: React.SyntheticEvent) => { e.stopPropagation(); e.preventDefault() }
   const cpu = snapshot?.cpu?.util
   const mem = snapshot?.mem
-  // App 里窗口高度跟着内容走：卡片排好、或者卡片数变了，把内容高度报给原生一侧（它按屏幕高度收一收）。
-  // 用户自己把窗口拖高拖矮不会触发——单列、定高的卡片，内容高度不随窗口变。
+  // In the app the window height follows the content: when the grid changes height, report the
+  // content height to the native side, which clamps it to the screen. A manual window resize does
+  // not trigger this, because one column of fixed-height cards keeps its height.
   useEffect(() => {
     if (!IN_APP) return
     let sent = 0
@@ -114,8 +114,8 @@ function Gauge() {
 export default function App() {
   const { view, setSnapshot, setConfig, config, auth, authInfo, setAuth } = useStore()
 
-  // 先问服务端“我登录了吗”。本机（loopback）永远是；别的设备要有 token，没有就停在登录页。
-  // 没登录时不取数据、不连数据流——以前是照常加载，结果是一屏没有数据的空卡片，也没地方输入 token。
+  // Ask the server whether we are signed in. Loopback always is; other devices need a token.
+  // Until then, fetch no data and open no stream: the login page is shown instead.
   useEffect(() => {
     api.auth()
       .then((info) => {
@@ -124,7 +124,7 @@ export default function App() {
         setAuth(info.ok ? 'ok' : 'login', info, hadToken ? 'revoked' : null)
       })
       .catch(() => setAuth('unreachable'))
-    // 用着用着被拒：token 在 Mac 上被删掉或轮换了
+    // A 401 while signed in: the token was deleted or rotated on the Mac
     setUnauthorizedHandler(() => {
       if (useStore.getState().auth !== 'ok') return
       setToken(null)
@@ -136,10 +136,11 @@ export default function App() {
   const language = config?.language ?? authInfo?.language ?? 'en'
   useEffect(() => { document.documentElement.lang = language === 'zh' ? 'zh-CN' : 'en' }, [language])
 
-  // 界面风格：配置到手前沿用上次的；系统深浅色切换时一并重画。
-  // 图表（canvas / uPlot）的颜色是画的时候读的，所以换风格时整棵树重新挂载。
+  // Until the config arrives, use the theme and scheme stored last time.
+  // Charts (canvas / uPlot) read their colors when they draw, so a theme or scheme change
+  // remounts the whole tree (the key on .app).
   const [theme, setTheme] = useState(storedTheme)
-  // 明暗模式：设置里的 color_scheme（auto = 跟随系统）决定 <html data-scheme>；配置到手前沿用上次的
+  // color_scheme (auto = follow the system) sets <html data-scheme>
   const schemeSetting = config?.color_scheme ?? authInfo?.color_scheme ?? storedScheme()
   const [scheme, setScheme] = useState(() => applyScheme(storedScheme()))
   const themeSetting = config?.theme ?? authInfo?.theme
@@ -154,7 +155,7 @@ export default function App() {
     return () => dark.removeEventListener('change', onChange)
   }, [schemeSetting])
 
-  // JS 错误遥测（白屏排查）+ WS 断连 watchdog
+  // Send JS errors to the server log, and watch for a dead WebSocket
   useEffect(() => {
     let lastLog = 0
     const logErr = (kind: string, msg: string, stack?: string) => {
@@ -167,7 +168,7 @@ export default function App() {
     const onRej = (e: PromiseRejectionEvent) => logErr('unhandledrejection', e.reason?.message ?? e.reason, e.reason?.stack)
     window.addEventListener('error', onErr)
     window.addEventListener('unhandledrejection', onRej)
-    // watchdog：WS 断 >15s → 探活；服务活着但 WS 死 → 自动刷新（10 分钟内最多 3 次）
+    // WebSocket down for more than 15 s while the server still answers: reload, at most 3 times in 10 minutes
     let discSince: number | null = null
     const wd = setInterval(async () => {
       const st = useStore.getState()
@@ -175,7 +176,7 @@ export default function App() {
       if (discSince == null) { discSince = Date.now(); return }
       if (Date.now() - discSince < 15000) return
       try {
-        // 用带 token 的那套请求：远程设备上不带 token 的探活永远是 401
+        // Probe with an authenticated request: without the token a remote device always gets 401
         const alive = await api.snapshot().then(() => true, () => false)
         if (alive) {
           const key = 'vitals.reloads'
@@ -188,17 +189,16 @@ export default function App() {
             location.reload()
           }
         }
-      } catch { /* 服务真死了，刷了也没用 */ }
+      } catch { /* the server is down: a reload would not help */ }
     }, 5000)
     return () => { clearInterval(wd); window.removeEventListener('error', onErr); window.removeEventListener('unhandledrejection', onRej); }
   }, [])
 
-  // 首屏：snapshot + config；WS 启动（登录之后）
   useEffect(() => {
     if (auth !== 'ok') return
-    // 配置：首屏取一次；之后每秒的快照带着配置版本号，和手里的对不上就重新取。
-    // 原生菜单切换后发的 vitals-config 事件只是让它快一步——事件丢了、那一次请求失败了、
-    // 或者是局域网里另一台设备上的网页，都靠版本号在一两秒内跟上。
+    // The config is fetched once, then again whenever the rev in the 1 Hz snapshot differs from ours.
+    // The native menu's vitals-config event only makes this faster: the rev check also covers a lost
+    // event, a failed request, and pages open on other devices.
     let fetching = false
     const refreshConfig = () => {
       if (fetching) return
@@ -220,7 +220,7 @@ export default function App() {
     return () => { clearInterval(iv); stopWs(); window.removeEventListener('vitals-config', refreshConfig) }
   }, [setSnapshot, setConfig, auth])
 
-  // 主界面和设置页共用一个滚动区：换页时回到顶部，不带着上一页滚到一半的位置
+  // The monitor and settings views share one scroll container: start each view at the top
   useEffect(() => { document.querySelector('.app > .main')?.scrollTo(0, 0) }, [view])
 
   return (
