@@ -80,7 +80,7 @@ Monitor 卡：CPU、统一内存（大）+ GPU、温度、功耗、风扇、磁�
 | 6 | 通知渠道扩展 | ❌ | webhook/Bark/ntfy 实现过（curl POST 零依赖），随告警系统删除 |
 | 7 | Hub 多机同图对比 | ✅ | HostCompare：序列选择 + host 多选 → uPlot 每机一条（30s 刷新，共享 crosshair） |
 | 8 | 移动端响应式 | ❌ | 未做未验证 |
-| 9 | API 文档页 | ❌ | 未做（README API 表兼任） |
+| 9 | API 文档页 | ❌ | 未做（REFERENCE.md 的 API 表兼任） |
 | 10 | 重启自动注释 | ✅ | 启动时 uptime < 1h → kind=service 注释 |
 
 ## 3. 计划外实际发生的事（v0.1 没预见到的）

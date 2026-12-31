@@ -3,7 +3,7 @@
 
 > 版本 v0.5 · 2026-12-29 · **本文描述当前代码的实际设计**（按代码核对重写；v0.4 及以前的"设计意图 vs 实现差异"对照表已删除——差异已不存在）。
 > 命名：App `Vitals.app` · 服务二进制 `vitalsd` · root 助手 `vitals-helper` · mDNS `_vitals._tcp`（target 固定 `vitals.local`）· LaunchAgent `dev.vitals.server.plist` · root LaunchDaemon `com.vitals.helper`
-> 配套：实际行为速查见 [`README.md`](../README.md)，决策与实测记录见 `IMPLEMENTATION_PUZZLE.md` / `IMPLEMENTATION_LOG.md`。
+> 配套：实际行为速查见 [`REFERENCE.md`](REFERENCE.md)（项目的目的和用法见 [`README.md`](../README.md)），决策与实测记录见 `IMPLEMENTATION_PUZZLE.md` / `IMPLEMENTATION_LOG.md`。
 
 ---
 
@@ -178,7 +178,7 @@ selector 恒 2。读一个 key 两遍：`command=9 GET_KEY_INFO` 取 info.size/t
 - **前端**（`cores.ts`）：一种核心一个分组，分组记的是 CPU 序号列表（`indices`）而不是起止位置；逐核标签在类型内跨段连续编号。
 - **排查工具**：`vitalsd --probe` 打印以上每一步的输入和结论。
 
-已知缺口见 README "机型适配"。
+已知缺口见 [REFERENCE.md](REFERENCE.md) "机型适配"。
 
 ## 5. 服务与网络暴露
 
