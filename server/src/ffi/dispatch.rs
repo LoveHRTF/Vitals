@@ -1,5 +1,6 @@
-//! libdispatch FFI：memory pressure dispatch source（实测：type 是特殊指针常量，
-//! 等级 NORMAL=0x01 WARN=0x02 CRITICAL=0x04 位掩码，handler 用 set_event_handler_f）
+//! libdispatch FFI: the memory-pressure dispatch source. The source type is a special pointer constant, the
+//! levels are a bit mask (NORMAL = 0x01, WARN = 0x02, CRITICAL = 0x04), and the handler is set with
+//! set_event_handler_f.
 
 use libc::{c_char, c_void};
 use std::sync::Arc;
@@ -28,7 +29,7 @@ extern "C" {
     pub fn dispatch_source_cancel(source: DispatchSource);
     pub fn dispatch_release(obj: DispatchObject);
 
-    // &_dispatch_source_type_memorypressure —— 宏展开取地址
+    // DISPATCH_SOURCE_TYPE_MEMORYPRESSURE expands to the address of this symbol.
     static _dispatch_source_type_memorypressure: [u8; 64];
 }
 
@@ -36,19 +37,23 @@ pub const DISPATCH_MEMORYPRESSURE_NORMAL: u64 = 0x01;
 pub const DISPATCH_MEMORYPRESSURE_WARN: u64 = 0x02;
 pub const DISPATCH_MEMORYPRESSURE_CRITICAL: u64 = 0x04;
 
+/// Levels the handler stores. 0 = no event yet, or back to normal.
+pub const LEVEL_WARN: u64 = 1;
+pub const LEVEL_CRITICAL: u64 = 2;
+
 pub struct MemoryPressureSource {
     source: DispatchSource,
     queue: DispatchQueue,
-    /// 最近一次 handler 报告的等级位掩码；0 = 尚未收到事件
+    /// The level reported by the last handler call; 0 = no event yet.
     pub level: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
-// dispatch source + 队列是一次性资源，Move 安全（指针语义）
+// SAFETY: the dispatch source and queue are owned handles (plain pointers), so moving them between threads is safe.
 unsafe impl Send for MemoryPressureSource {}
 unsafe impl Sync for MemoryPressureSource {}
 
 impl MemoryPressureSource {
-    /// 创建并 resume。ctx 指向 level AtomicU64。
+    /// Creates and resumes the source. The handler context points to the `level` AtomicU64.
     pub fn new(level: std::sync::Arc<std::sync::atomic::AtomicU64>) -> Option<Self> {
         unsafe {
             let queue = dispatch_queue_create(b"dev.vitals.memp\0".as_ptr() as *const c_char, std::ptr::null());
@@ -66,10 +71,6 @@ impl MemoryPressureSource {
             dispatch_resume(source);
             Some(Self { source, queue, level })
         }
-    }
-
-    pub fn current_level_mask(&self) -> u64 {
-        self.level.load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 
@@ -89,11 +90,11 @@ extern "C" fn mempressure_handler(source: DispatchSource, ctx: *mut c_void) {
     }
     let level = ctx as *mut std::sync::atomic::AtomicU64;
     let data = unsafe { dispatch_source_get_data(source) };
-    // 位掩码归一化为最高位优先：critical > warn > normal
+    // Reduce the bit mask to its highest level: critical > warn > normal.
     let norm = if data & DISPATCH_MEMORYPRESSURE_CRITICAL != 0 {
-        2
+        LEVEL_CRITICAL
     } else if data & DISPATCH_MEMORYPRESSURE_WARN != 0 {
-        1
+        LEVEL_WARN
     } else {
         0
     };

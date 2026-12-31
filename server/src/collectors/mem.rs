@@ -1,14 +1,14 @@
-//! 内存：vm_statistics64 + memory-pressure dispatch source + vm.swapusage。
-//! used 口径 = Activity Monitor 近似：anonymous(internal) + wired + compressor occupied。
-//! pressure：dispatch source 报 normal/warn/critical；未收到事件前用启发式兜底。
+//! Memory: vm_statistics64, the memory-pressure dispatch source and vm.swapusage.
+//! "Used" approximates Activity Monitor: anonymous (internal) + wired + compressor pages.
+//! Pressure comes from the dispatch source (normal / warn / critical), with a heuristic until the first event.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use crate::ffi::dispatch::{MemoryPressureSource, DISPATCH_MEMORYPRESSURE_CRITICAL, DISPATCH_MEMORYPRESSURE_WARN};
+use crate::ffi::dispatch::{MemoryPressureSource, LEVEL_CRITICAL, LEVEL_WARN};
 use crate::ffi::mach::*;
 
-/// 内存按 GiB（2^30）计，对齐 macOS「关于本机」的 64 GB 约定（hw.memsize=64GiB=68.72e9B）
+/// Memory is counted in GiB (2^30), to match the "64 GB" in "About This Mac" (hw.memsize = 64 GiB = 68.72e9 B).
 const GIB: f64 = 1073741824.0;
 use crate::types::MemMetrics;
 
@@ -81,14 +81,14 @@ impl MemCollector {
 
             let swap_gb = swap_usage().map(|(_, used)| used as f64 / GIB).unwrap_or(0.0);
 
-            // pressure：dispatch 事件优先；没事件时启发式（compressor 占用 >8% 或 swap 用了 >50% → warn）
-            let mask = self.level.load(Ordering::Relaxed);
-            if mask != 0 {
+            // Dispatch events win. Until the first event, a heuristic: compressor above 8% of RAM or swap above 4 GiB → warn.
+            let level = self.level.load(Ordering::Relaxed);
+            if level != 0 {
                 self.saw_event = true;
             }
-            let pressure = if mask & DISPATCH_MEMORYPRESSURE_CRITICAL != 0 {
+            let pressure = if level == LEVEL_CRITICAL {
                 "critical"
-            } else if mask & DISPATCH_MEMORYPRESSURE_WARN != 0 {
+            } else if level == LEVEL_WARN {
                 "warn"
             } else if !self.saw_event {
                 let comp_ratio = vm.compressor_page_count as f64 / (self.memsize as f64 / page as f64).max(1.0);
@@ -101,13 +101,11 @@ impl MemCollector {
                 "normal"
             };
 
-            // App/Cached/Purgeable（R2.1 #2 分解条）：内部页≈App Memory（Activity Monitor 口径），
-            // external=文件缓存，purgeable=可清除
+            // Internal pages ≈ "App Memory" in Activity Monitor; external pages are the file cache.
             let app_gb = vm.internal_page_count as f64 * page / GIB;
             let cache_gb = vm.external_page_count as f64 * page / GIB;
             let purgeable_gb = vm.purgeable_count as f64 * page / GIB;
 
-            // 换页速率（R2.2）：pageins/pageouts 累计值差分
             let (pagein_ps, pageout_ps) = if dt > 0.0 && self.prev_pageins > 0 {
                 ((vm.pageins.wrapping_sub(self.prev_pageins)) as f64 / dt, (vm.pageouts.wrapping_sub(self.prev_pageouts)) as f64 / dt)
             } else {
@@ -128,7 +126,8 @@ impl MemCollector {
                 purgeable_gb,
                 pagein_ps,
                 pageout_ps,
-                // 内存带宽：macOS 27 powermetrics 无 bandwidth sampler（实测 unrecognized），IOReport 值 API 已死 → None
+                // No source for memory bandwidth: powermetrics on macOS 27 has no bandwidth sampler, and the
+                // IOReport value API no longer works.
                 bw_read_gbs: None,
                 bw_write_gbs: None,
             }
