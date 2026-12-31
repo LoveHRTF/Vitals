@@ -1,10 +1,35 @@
 // 手写 SVG sparkline（DESIGN §6：单序列面积图，线 2px，填充 12%，≤300 点，零依赖）
 // 补17：yDomain 固定纵轴（CPU 卡三模式 0–100%）；multi 多序列线（分类型/逐核心）。
 // hover：crosshair + tooltip（时间 + 数值；多序列逐序列列值）。
-import { useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { splitAtGaps } from '../gaps'
 
 export interface SparkPoint { t: number; v: number }
+
+// 悬停提示框。画到 <body> 下（portal）、钉在视口上：它不属于任何卡片，所以不会被卡片裁掉，
+// 也不会被下面的图表、旁边的卡片盖住（菜单栏面板里卡片又窄又矮，以前提示框一半被下一张图压着）。
+// 默认在光标右上方；右边放不下就翻到左边，上下不出视口。
+function SparkTip({ x, y, rows, children }: { x: number; y: number; rows: number; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const w = el.offsetWidth
+    const h = el.offsetHeight
+    let left = x + 12
+    if (left + w > window.innerWidth - 6) left = x - 12 - w
+    left = Math.max(6, Math.min(left, window.innerWidth - w - 6))
+    const top = Math.max(6, Math.min(y - 30 - rows * 6, window.innerHeight - h - 6))
+    el.style.left = `${Math.round(left)}px`
+    el.style.top = `${Math.round(top)}px`
+    el.style.visibility = 'visible'
+  })
+  return createPortal(
+    <div ref={ref} className="spark-tooltip" style={{ left: 0, top: 0, visibility: 'hidden' }}>{children}</div>,
+    document.body,
+  )
+}
 export interface SparkSeries { points: SparkPoint[]; color: string; label?: string; dash?: number[] }
 
 interface Props {
@@ -33,7 +58,7 @@ export function Sparkline({ points, color, height = 44, formatValue, formatTime,
   const plotRef = useRef<HTMLDivElement>(null)
   // 面积填充的渐变（上下两端的不透明度由界面风格的 CSS 变量给；默认风格两端相同 = 平涂）
   const gradientId = `spark${useId().replace(/[^a-zA-Z0-9]/g, '')}`
-  const [hover, setHover] = useState<{ x: number; y: number; t: number } | null>(null)
+  const [hover, setHover] = useState<{ x: number; y: number; px: number; py: number; t: number } | null>(null)
 
   const series: SparkSeries[] = multi && multi.length ? multi : [{ points, color }]
 
@@ -109,8 +134,22 @@ export function Sparkline({ points, color, height = 44, formatValue, formatTime,
     if (!best) return
     const H = height
     const Y = (v: number) => H - 3 - ((v - min) / Math.max(1e-9, max - min)) * (H - 6)
-    setHover({ x: fx * rect.width, y: Y(best.v) * (rect.height / H), t: best.t })
+    const x = fx * rect.width
+    const y = Y(best.v) * (rect.height / H)
+    setHover({ x, y, px: rect.left + x, py: rect.top + y, t: best.t })
   }
+  // 提示框钉在视口上：页面一滚，光标下面就不是原来那一点了，收起来
+  const hovering = hover != null
+  useEffect(() => {
+    if (!hovering) return
+    const hide = () => setHover(null)
+    document.addEventListener('scroll', hide, true)
+    window.addEventListener('resize', hide)
+    return () => {
+      document.removeEventListener('scroll', hide, true)
+      window.removeEventListener('resize', hide)
+    }
+  }, [hovering])
 
   const fmtV = formatValue ?? ((v: number) => (v == null ? '—' : v.toFixed(1)))
   const fmtT = formatTime ?? ((t: number) => new Date(t * 1000).toLocaleTimeString())
@@ -193,7 +232,7 @@ export function Sparkline({ points, color, height = 44, formatValue, formatTime,
               )}
             </svg>
             {hover && (
-              <div className="spark-tooltip" style={{ left: hover.x + 12, top: Math.max(0, hover.y - 30 - hoverRows.length * 6) }}>
+              <SparkTip x={hover.px} y={hover.py} rows={hoverRows.length}>
                 <div className="t">{fmtT(hover.t)}</div>
                 {hoverRows.map((r, i) => (
                   <div key={i}>
@@ -202,7 +241,7 @@ export function Sparkline({ points, color, height = 44, formatValue, formatTime,
                     <b style={{ color: r.color }}>{r.v != null ? fmtV(r.v) : '—'}</b>
                   </div>
                 ))}
-              </div>
+              </SparkTip>
             )}
           </div>
         </>

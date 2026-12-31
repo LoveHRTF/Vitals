@@ -1,7 +1,7 @@
 // 菜单栏面板（设置里的 tray_popover）：同一个前端加 ?panel=1。所有卡片排成一列、跟着当前风格，
 // 底部是“打开 / 退出”；卡片不能拖、不能改大小、点了不展开。开关在设置页里，默认关。
 import assert from 'node:assert/strict'
-import { settle, withUi } from './ui_fixture.mjs'
+import { onTop, settle, withUi } from './ui_fixture.mjs'
 
 await withUi(async page => {
   const config = async () => (await page.request.get('/api/v1/config')).json()
@@ -23,7 +23,8 @@ await withUi(async page => {
   const disks = (await (await page.request.get('/api/v1/snapshot')).json()).disk.devices.map(d => d.name)
   assert.ok(disks.length >= 1)
   for (const theme of ['classic', 'metal', 'frosted', 'glass', 'skeuo', 'pink']) {
-    assert.ok((await page.request.post('/api/v1/config', { data: { theme } })).ok())
+    // CPU 用“逐核心·分类型”：一张卡里上下几张图，提示框最容易被下面那张盖住
+    assert.ok((await page.request.post('/api/v1/config', { data: { theme, cpu_display_mode: 'core-type' } })).ok())
     await page.setViewportSize({ width: 372, height: 660 })
     await page.goto('/?panel=1')
     await page.locator('[data-card="cpu"] .spark-line').first().waitFor()
@@ -55,6 +56,27 @@ await withUi(async page => {
         cpuItems: document.querySelectorAll('[data-card="cpu"] .cluster-values > span').length,
       }
     })
+    // 鼠标放到图上：提示框（时间 + 各项读数）完整地压在最上面——不被下面那张图、下一张卡盖住，
+    // 也不伸出面板（面板很窄，靠右时翻到光标左边）
+    for (const chart of ['[data-card="cpu"] .card-chart:first-child .spark-plot', '[data-card="cpu"] .card-chart:last-child .spark-plot', '[data-card="mem"] .spark-plot', '[data-card="temp"] .spark-plot']) {
+      const plot = page.locator(chart).first()
+      await plot.scrollIntoViewIfNeeded()
+      for (const at of [0.04, 0.5, 0.97]) {
+        const box = await plot.boundingBox()
+        // 滚动会收起提示框（滚完光标下面就不是原来那一点了），所以等滚动停了再把鼠标移过去
+        await page.waitForTimeout(120)
+        await page.mouse.move(box.x + box.width * at, box.y + box.height / 2 - 1)
+        await page.mouse.move(box.x + box.width * at, box.y + box.height / 2)
+        const tip = page.locator('.spark-tooltip')
+        await tip.waitFor({ timeout: 4000 }).catch(e => { throw new Error(`${theme}: no tooltip over ${chart} at ${at}: ${e.message.split('\n')[0]}`) })
+        await page.waitForFunction(() => document.querySelector('.spark-tooltip')?.style.visibility === 'visible')
+        await settle(page)
+        assert.deepEqual(await onTop(page, '.spark-tooltip'), { covered: [], inView: true, whole: true, readable: true, parent: 'BODY' }, `${theme}: tooltip over ${chart} at ${at}`)
+        assert.match(await tip.textContent(), /\d/, 'the tooltip shows readings')
+      }
+    }
+    await page.mouse.move(2, 2)
+    await page.locator('.spark-tooltip').waitFor({ state: 'detached' })
     assert.equal(got.theme, theme, `${theme}: the panel follows the theme`)
     assert.equal(got.panel, true)
     assert.equal(got.transparent, 'rgba(0, 0, 0, 0)', `${theme}: the page behind the rounded panel is transparent`)

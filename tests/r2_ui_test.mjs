@@ -4,6 +4,11 @@ import { settle, withUi, menuOnTop } from './ui_fixture.mjs'
 
 await withUi(async page => {
   const card = id => page.locator(`[data-card="${id}"]`)
+  // 换时间范围后的一瞬间图表会重新取数；机器忙的时候这一瞬间更长。数图上的元素前先等它画出来
+  const countOf = async (locator, want, what) => {
+    for (let i = 0; i < 50 && await locator.count() !== want; i++) await page.waitForTimeout(100)
+    assert.equal(await locator.count(), want, what)
+  }
   const ids = () => page.locator('[data-card]').evaluateAll(cs => cs.map(c => c.dataset.card))
   const sub = id => card(id).locator('.card-sub').textContent()
   const about = page.getByTitle('关于', { exact: true })
@@ -204,8 +209,8 @@ await withUi(async page => {
     await card(id).locator('.spark-yaxis span').first().waitFor()
     const labels = await card(id).locator('.spark-yaxis span').allTextContents()
     assert.deepEqual(labels, id === 'mem' ? [s.mem.total_gb.toFixed(1) + ' GB', '0.0 GB'] : ['100%', '0%'], id)
-    assert.equal(await card(id).locator('svg g line').count(), 6)
-    assert.equal(await card(id).locator('svg g line[stroke-dasharray]').count(), 4)
+    await countOf(card(id).locator('svg g line'), 6, id + ': grid lines')
+    await countOf(card(id).locator('svg g line[stroke-dasharray]'), 4, id + ': dashed grid lines')
   }
   if (s.gpu.util != null) {
     await card('gpu').click()
@@ -219,7 +224,7 @@ await withUi(async page => {
     await page.locator('.time-presets').getByText('5m', { exact: true }).click()
   }
   if (s.cpu.temp_c != null) {
-    assert.equal(await temp.locator('.spark-plot path[fill="none"]').count(), s.gpu.temp_c != null ? 2 : 1)
+    await countOf(temp.locator('.spark-plot path[fill="none"]'), s.gpu.temp_c != null ? 2 : 1, 'temperature lines')
   }
 
   console.log('Network, processes, exports and per-disk SMART')
@@ -482,36 +487,45 @@ await withUi(async page => {
     assert.notEqual(await pop.evaluate(el => getComputedStyle(el).backdropFilter), 'none')
     await save(() => pop.getByText(label, { exact: false }).click())
   }
-  // across = 几张图横着并排（单倍高）；否则上下排（双倍高）
-  const checkCharts = async (counts, across = false) => {
-    await page.waitForFunction(([counts, across]) => {
+  // 几张图始终上下排（单倍高、双倍高都一样，只是每张图的高度不同）
+  const checkCharts = async counts => {
+    await page.waitForFunction(counts => {
       const charts = [...document.querySelectorAll('[data-card="cpu"] .card-chart')]
       const box = c => c.getBoundingClientRect()
       return charts.length === counts.length && charts.every((c, i) =>
         c.querySelectorAll('.spark-plot path[fill="none"][d]:not([d=""])').length === counts[i] &&
-        (!i || (across ? box(c).left > box(charts[i - 1]).right - 1 && Math.abs(box(c).top - box(charts[0]).top) < 1 : box(c).top > box(charts[i - 1]).top)))
-    }, [counts, across])
+        (!i || (box(c).top >= box(charts[i - 1]).bottom - 1 && Math.abs(box(c).left - box(charts[0]).left) < 1 && Math.abs(box(c).width - box(charts[0]).width) < 1)))
+    }, counts)
   }
   const axes = () => cpu.locator('.spark-yaxis').evaluateAll(els => els.filter(el => el.getBoundingClientRect().width > 0).length)
   const setSize = async size => {
     assert.ok((await page.request.post('/api/v1/config', { data: { card_sizes: { cpu: size } } })).ok())
     await page.evaluate(() => window.dispatchEvent(new Event('vitals-config')))
   }
-  // 分核心类型 / 逐核心·分类型：单倍高也能用，几张图并排，只有第一张带纵坐标
+  // 分核心类型 / 逐核心·分类型：单倍高也能用，版面和双倍高时一样——上下排、每张图各带纵坐标，只是矮一些
+  const fitsCard = () => page.evaluate(() => {
+    const v = document.querySelector('[data-card="cpu"] .card-charts')
+    const labels = [...v.querySelectorAll('.spark-yaxis span')].map(el => el.getBoundingClientRect()).filter(r => r.width > 0)
+    const clash = labels.some((a, i) => labels.some((b, j) => j > i && a.left < b.right && b.left < a.right && a.top < b.bottom - 1 && b.top < a.bottom - 1))
+    return [v.scrollWidth <= v.clientWidth + 1, v.scrollHeight <= v.clientHeight + 1, clash]
+  })
   await setMode('分核心类型')
   await tier('cpu', 'big').waitFor()
-  await checkCharts(groups.map(() => 1), true)
+  await checkCharts(groups.map(() => 1))
   assert.equal((await cpu.boundingBox()).height, gpu.height, 'by core type keeps the single height')
-  assert.equal(await axes(), 1)
-  assert.deepEqual(await page.evaluate(() => { const v = document.querySelector('[data-card="cpu"] .card-charts'); return [v.scrollWidth <= v.clientWidth + 1, v.scrollHeight <= v.clientHeight + 1] }), [true, true], 'side-by-side charts fit the card')
+  assert.equal(await axes(), groups.length, 'every chart keeps its own axis at single height')
+  assert.deepEqual(await fitsCard(), [true, true, false], 'stacked charts fit the single-height card and their axis labels do not collide')
   await setMode('逐核心·分类型')
   await tier('cpu', 'big').waitFor()
-  await checkCharts(groups.map(g => g.count), true)
+  await checkCharts(groups.map(g => g.count))
   assert.equal((await cpu.boundingBox()).height, gpu.height)
-  // 拉成双倍高：上下排，每张图各有纵坐标
+  assert.deepEqual(await fitsCard(), [true, true, false])
+  const shortChart = (await cpu.locator('.card-chart').first().boundingBox()).height
+  // 拉成双倍高：同一个版面，每张图变高
   await setSize(2)
   await tier('cpu', 'tall').waitFor()
   await checkCharts(groups.map(g => g.count))
+  await page.waitForFunction(h => document.querySelector('[data-card="cpu"] .card-chart').getBoundingClientRect().height > h * 2, shortChart)
   await page.waitForFunction(() => document.querySelector('[data-card="cpu"] .card-charts').getBoundingClientRect().height > 250)
   assert.equal(await axes(), groups.length)
   await setSize(1)

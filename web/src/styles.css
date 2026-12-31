@@ -179,12 +179,10 @@ body {
 .card-charts:not(.compact) .card-chart { align-items: stretch; position: relative; }
 /* .card .spark 的 margin-top:auto（单图沉底用）在 row 容器里会吃光 cross 自由空间废掉 stretch，清掉 */
 .card-charts:not(.compact) .card-chart .spark { margin-top: 0; }
-.card-charts:not(.compact) .card-chart-label { position: absolute; top: 2px; right: 6px; z-index: 1; }
+/* 角标不拦鼠标：压在图的右上角，拦了的话鼠标移到那一块提示框就没了 */
+.card-charts:not(.compact) .card-chart-label { position: absolute; top: 2px; right: 6px; z-index: 1; pointer-events: none; }
 .card-chart .spark { flex: 1 1 auto; min-width: 0; min-height: 0; height: auto !important; }
-/* 单倍高的卡片里（分核心类型 / 逐核心·分类型）：几张图横着并排，只有第一张带纵坐标 */
-.grid-item:not(.size-tall) .card-charts:not(.compact) { flex-direction: row; gap: 10px; }
-.grid-item:not(.size-tall) .card-charts:not(.compact) .card-chart { min-width: 0; }
-.grid-item:not(.size-tall) .card-charts:not(.compact) .card-chart + .card-chart .spark-yaxis { display: none; }
+/* 单倍高的卡片里（分核心类型 / 逐核心·分类型）版面不变：还是上下排、每张图各带纵坐标，只是每张图矮一些 */
 .card-charts.compact .card-chart { flex: none; }
 /* 补21：细图行 spark 必须 flex 撑满卡宽（flex:none 会缩回 svg  intrinsic 300px → 右边空一大段） */
 .card-charts.compact .card-chart .spark { flex: 1 1 auto; min-width: 0; height: 18px !important; }
@@ -340,7 +338,8 @@ body {
 }
 .spark-plot { position: relative; flex: 1; min-width: 0; }
 .spark-tooltip {
-  position: absolute; pointer-events: none; z-index: 50;
+  /* 画在 <body> 下、钉在视口上（Sparkline.tsx::SparkTip），压在所有卡片和图表上面 */
+  position: fixed; pointer-events: none; z-index: 80; white-space: nowrap;
   background: var(--card); border: 1px solid var(--border); border-radius: 8px;
   padding: 6px 10px; font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.4);
   font-variant-numeric: tabular-nums;
