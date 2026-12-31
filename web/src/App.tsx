@@ -58,7 +58,6 @@ function Panel() {
       <Monitor />
     </div>
     <div className="panel-foot">
-      <button className="chip" onClick={() => panelAction('gauge')}>{tr('Floating window', '悬浮窗')}</button>
       <button className="chip" onClick={() => panelAction('open')}>{tr('Open Vitals', '打开 Vitals')}</button>
       <button className="chip" onClick={() => panelAction('quit')}>{tr('Quit', '退出')}</button>
     </div>

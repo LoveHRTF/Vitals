@@ -202,7 +202,7 @@ await withUi(async page => {
     const shown = await cards()
     assert.deepEqual(shown.slice(0, 2), ['mem', 'cpu'])
     assert.ok(!shown.includes('gpu') && shown.includes('disks') && shown.includes('net'))
-    assert.deepEqual(await page.locator('.panel-foot .chip').allTextContents(), ['Floating window', 'Open Vitals', 'Quit'])
+    assert.deepEqual(await page.locator('.panel-foot .chip').allTextContents(), ['Open Vitals', 'Quit'])
   }
 
   console.log('Floating window')

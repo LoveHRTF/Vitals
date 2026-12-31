@@ -99,10 +99,10 @@ fn show_main(app: &AppHandle) {
 /// 名字按设计语言起，不按系统版本。
 const THEMES: [(&str, &str, &str); 6] = [
     ("classic", "Default", "默认"),
-    ("metal", "Classic Metal", "经典金属"),
-    ("frosted", "Frosted Glass", "毛玻璃"),
     ("glass", "Liquid Glass", "液态玻璃"),
+    ("frosted", "Frosted Glass", "毛玻璃"),
     ("skeuo", "Skeuomorphic", "拟物"),
+    ("metal", "Classic Metal", "经典金属"),
     ("pink", "Sakura Pink", "樱花粉"),
 ];
 
@@ -924,6 +924,18 @@ fn replay_test_actions(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn appearance_menu_lists_the_themes_in_the_agreed_order() {
+        let order: Vec<&str> = THEMES.iter().map(|(id, _, _)| *id).collect();
+        assert_eq!(order, ["classic", "glass", "frosted", "skeuo", "metal", "pink"]);
+        // Every theme the server accepts is in the menu, and nothing else
+        let mut ours = order.clone();
+        let mut theirs = vitalsd::config::THEMES.to_vec();
+        ours.sort();
+        theirs.sort();
+        assert_eq!(ours, theirs);
+    }
 
     #[test]
     fn floating_window_sits_in_the_top_right_corner_and_stays_on_screen() {

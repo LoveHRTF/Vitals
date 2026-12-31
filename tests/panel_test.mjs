@@ -90,7 +90,7 @@ await withUi(async page => {
     assert.equal(got.diskOverflow, 0, `${theme}: disk rows fit`)
     assert.ok(got.cpuItems >= 2 && got.cpuStacked === 0, `${theme}: CPU readings sit on one line`)
     assert.ok(got.footInView, `${theme}: Open / Quit stay at the bottom`)
-    assert.deepEqual(got.chips, ['Floating window', 'Open Vitals', 'Quit'])
+    assert.deepEqual(got.chips, ['Open Vitals', 'Quit'])
     assert.match(got.summary, /^CPU \d+% · MEM [\d.]+ GB$/)
     assert.equal(await page.locator('.topbar').count(), 0)
     assert.equal(await page.locator('.card-menu-btn').first().isVisible(), false)
@@ -107,16 +107,16 @@ await withUi(async page => {
     await page.mouse.up()
   }
 
-  // “悬浮窗 / 打开 / 退出”各是一次导航，原生外壳拦下来执行（这里用路由代替外壳）
+  // “打开 / 退出”各是一次导航，原生外壳拦下来执行（这里用路由代替外壳）
   await page.route('**/__panel/*', route => { actions.push(new URL(route.request().url()).pathname); return route.fulfill({ status: 204 }) })
   for (const chip of await page.locator('.panel-foot .chip').all()) await chip.click()
   await page.waitForFunction(() => true)
-  assert.deepEqual(actions, ['/__panel/gauge', '/__panel/open', '/__panel/quit'])
+  assert.deepEqual(actions, ['/__panel/open', '/__panel/quit'])
 
   // 中文
   assert.ok((await page.request.post('/api/v1/config', { data: { language: 'zh' } })).ok())
   await page.goto('/?panel=1')
   await page.locator('.panel-foot .chip').first().waitFor()
-  assert.deepEqual(await page.locator('.panel-foot .chip').allTextContents(), ['悬浮窗', '打开 Vitals', '退出'])
+  assert.deepEqual(await page.locator('.panel-foot .chip').allTextContents(), ['打开 Vitals', '退出'])
   console.log('Menu bar panel passed')
 })
