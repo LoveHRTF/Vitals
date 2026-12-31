@@ -1,0 +1,285 @@
+/* 默认风格：基础样式在 styles.css，这里是它独有的质感和动效。
+   性格：一块专业的监控面板——近黑的底、一层层浮起来的表面（细亮边 + 顶部一线高光 + 软投影）、
+   绿色只用在“选中”和“在线”上；动效干脆、克制，不回弹。
+   颜色变量（--bg / --card / --green …）沿用 styles.css 的值，这里只加表面用的几个量。 */
+
+:root[data-theme="classic"] {
+  /* 细线、凹槽、凸起的控件、投影：深色是在黑底上叠白，浅色（见下）是在白底上叠墨 */
+  --c-hair: rgba(255, 255, 255, 0.075);
+  --c-hair-strong: rgba(255, 255, 255, 0.16);
+  --c-rule: rgba(255, 255, 255, 0.055);
+  --c-well: rgba(0, 0, 0, 0.28);
+  --c-well-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+  --c-raise: rgba(255, 255, 255, 0.045);
+  --c-raise-hover: rgba(255, 255, 255, 0.09);
+  --c-row-hover: rgba(255, 255, 255, 0.08);
+  --c-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0) 44%);
+  --c-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.45), 0 16px 30px -20px rgba(0, 0, 0, 0.8);
+  --c-card-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 2px 4px rgba(0, 0, 0, 0.45), 0 22px 40px -18px rgba(0, 0, 0, 0.9);
+  --c-pop: rgba(27, 30, 34, 0.985);
+  --c-pop-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.6), 0 18px 40px -12px rgba(0, 0, 0, 0.75);
+  --c-glow-a: rgba(16, 185, 129, 0.09);
+  --c-glow-b: rgba(59, 130, 246, 0.07);
+  --c-knob-shadow: 0 1px 3px rgba(0, 0, 0, 0.5), 0 0 0 0.5px rgba(0, 0, 0, 0.3);
+  /* 压在表面上的强调色文字（选中的标签、菜单里的勾） */
+  --accent-text: #34d399;
+  --accent-top: #34d399;
+  --menu-bg: var(--c-pop);
+  --spark-fill-top: 0.3;
+  --spark-fill-bottom: 0;
+  /* 动效：比基础值快一档，不回弹 */
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --spring: cubic-bezier(0.3, 1.18, 0.4, 1);
+  --t-fast: 0.1s;
+  --t: 0.16s;
+  --t-slow: 0.26s;
+}
+:root[data-theme="classic"]:where([data-scheme="light"]) {
+  --c-hair: rgba(15, 23, 42, 0.09);
+  --c-hair-strong: rgba(15, 23, 42, 0.2);
+  --c-rule: rgba(15, 23, 42, 0.07);
+  --c-well: rgba(15, 23, 42, 0.045);
+  --c-well-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.08);
+  --c-raise: rgba(255, 255, 255, 0.9);
+  --c-raise-hover: #ffffff;
+  --c-row-hover: rgba(15, 23, 42, 0.06);
+  --c-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0), rgba(15, 23, 42, 0.018));
+  --c-card-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 14px 28px -20px rgba(15, 23, 42, 0.28);
+  --c-card-shadow-hover: 0 2px 4px rgba(15, 23, 42, 0.07), 0 22px 40px -20px rgba(15, 23, 42, 0.36);
+  --c-pop: rgba(255, 255, 255, 0.985);
+  --c-pop-shadow: 0 0 0 0.5px rgba(15, 23, 42, 0.12), 0 18px 40px -12px rgba(15, 23, 42, 0.3);
+  --c-glow-a: rgba(16, 185, 129, 0.1);
+  --c-glow-b: rgba(59, 130, 246, 0.07);
+  --c-knob-shadow: 0 1px 3px rgba(15, 23, 42, 0.3), 0 0 0 0.5px rgba(15, 23, 42, 0.12);
+  --accent-text: #047857;
+  --spark-fill-top: 0.22;
+}
+
+/* ---- 页面：顶上两团很淡的环境光，内容往下滚时它不动 ---- */
+:root[data-theme="classic"] .app {
+  background-image:
+    radial-gradient(900px 440px at 10% -12%, var(--c-glow-a), transparent 62%),
+    radial-gradient(820px 420px at 94% -14%, var(--c-glow-b), transparent 62%);
+  background-repeat: no-repeat;
+}
+:root[data-theme="classic"] ::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+:root[data-theme="classic"] button:focus-visible,
+:root[data-theme="classic"] .card:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: 2px;
+}
+
+/* ---- 顶栏：压在内容上面一线，时间范围是一个整体的分段控件 ---- */
+:root[data-theme="classic"] .topbar {
+  position: relative; z-index: 5;
+  border-bottom-color: var(--c-hair);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.25), 0 12px 24px -22px rgba(0, 0, 0, 0.9);
+}
+:root[data-theme="classic"]:where([data-scheme="light"]) .topbar { box-shadow: 0 12px 24px -22px rgba(15, 23, 42, 0.45); }
+:root[data-theme="classic"] .topbar .brand { font-weight: 750; letter-spacing: -0.01em; }
+:root[data-theme="classic"] .brand .dot { text-shadow: 0 0 12px color-mix(in srgb, var(--accent) 80%, transparent); }
+:root[data-theme="classic"] .time-presets {
+  gap: 2px; padding: 2px; border-radius: 10px;
+  background: var(--c-well); border: 1px solid var(--c-hair); box-shadow: var(--c-well-shadow);
+}
+:root[data-theme="classic"] .time-presets button { border-color: transparent; border-radius: 7px; font-weight: 500; }
+:root[data-theme="classic"] .time-presets button:hover { background: var(--c-raise-hover); border-color: transparent; color: var(--text); }
+:root[data-theme="classic"] .time-presets button.active,
+:root[data-theme="classic"] .seg button.active {
+  background: linear-gradient(180deg, var(--accent-top), var(--accent)); border-color: transparent; color: var(--accent-ink); font-weight: 650;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 1px 2px rgba(0, 0, 0, 0.35), 0 6px 14px -6px color-mix(in srgb, var(--accent) 80%, transparent);
+}
+:root[data-theme="classic"] .custom-range input {
+  background: var(--c-well); border-color: var(--c-hair); box-shadow: var(--c-well-shadow);
+}
+:root[data-theme="classic"]:where([data-scheme="light"]) .custom-range input { color-scheme: light; }
+:root[data-theme="classic"] input:focus {
+  outline: none; border-color: color-mix(in srgb, var(--accent) 70%, transparent) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+:root[data-theme="classic"] .icon-btn {
+  background: var(--c-raise); border-color: var(--c-hair); border-radius: 9px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+:root[data-theme="classic"] .icon-btn:hover { background: var(--c-raise-hover); border-color: var(--c-hair-strong); }
+:root[data-theme="classic"] .icon-btn.active {
+  background: color-mix(in srgb, var(--accent) 15%, transparent); border-color: color-mix(in srgb, var(--accent) 55%, transparent); color: var(--accent-text);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+:root[data-theme="classic"] .icon-btn.primary {
+  background: linear-gradient(180deg, var(--accent-top), var(--accent)); color: var(--accent-ink);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 6px 14px -6px color-mix(in srgb, var(--accent) 80%, transparent);
+}
+
+/* ---- 卡片：表面有一点自上而下的光，细亮边，投影收在下方；悬停时浮起一点 ---- */
+:root[data-theme="classic"] .card,
+:root[data-theme="classic"] .about-card {
+  background-image: var(--c-sheen);
+  border-color: var(--c-hair);
+  box-shadow: var(--c-card-shadow);
+}
+:root[data-theme="classic"] .card { padding-top: 14px; }
+:root[data-theme="classic"] .card:hover { border-color: var(--c-hair-strong); box-shadow: var(--c-card-shadow-hover); translate: 0 -1px; }
+:root[data-theme="classic"] .card.danger { border-color: color-mix(in srgb, var(--red) 45%, transparent); box-shadow: var(--c-card-shadow), 0 0 0 3px color-mix(in srgb, var(--red) 10%, transparent); }
+/* 图标放进一块带它自己颜色的小底板里 */
+:root[data-theme="classic"] .card .card-icon {
+  width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px;
+  background: color-mix(in srgb, currentColor 13%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 16%, transparent);
+  transition: background-color var(--t) var(--ease), box-shadow var(--t) var(--ease);
+}
+:root[data-theme="classic"] .card .card-icon svg { width: 16px; height: 16px; }
+:root[data-theme="classic"] .card:hover .card-icon {
+  background: color-mix(in srgb, currentColor 20%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 30%, transparent);
+}
+:root[data-theme="classic"] .card .card-title { font-size: 12.5px; font-weight: 600; letter-spacing: 0.01em; }
+:root[data-theme="classic"] .card .card-value { letter-spacing: -0.028em; }
+:root[data-theme="classic"] .card .card-unit { font-size: 14px; letter-spacing: 0; }
+:root[data-theme="classic"] .card .card-sub { opacity: 0.92; }
+:root[data-theme="classic"] .card-resize { right: 6px; bottom: 6px; }
+:root[data-theme="classic"] .mem-bar { border-radius: 999px; gap: 1.5px; }
+:root[data-theme="classic"] .mem-bar > span { border-radius: 1px; }
+:root[data-theme="classic"] .mem-bar .mem-bar-free { background: var(--c-well); }
+:root[data-theme="classic"] .spark-yaxis { opacity: 0.85; }
+
+/* 卡片右上角的 ⋯ 和它的菜单 */
+:root[data-theme="classic"] .icon-btn.card-menu-btn {
+  width: 26px; height: 26px; border-radius: 7px; background: none; border-color: transparent; box-shadow: none; color: var(--text2);
+}
+:root[data-theme="classic"] .icon-btn.card-menu-btn:hover,
+:root[data-theme="classic"] .icon-btn.card-menu-btn.open { background: var(--c-row-hover); color: var(--text); opacity: 1; }
+:root[data-theme="classic"] .card-menu-pop {
+  background: var(--c-pop); border-color: var(--c-hair-strong); border-radius: 11px; padding: 5px; min-width: 176px;
+  box-shadow: var(--c-pop-shadow);
+}
+:root[data-theme="classic"] .card-menu-pop button {
+  display: flex; align-items: center; border-radius: 7px; padding: 6px 12px 6px 6px; font-size: 12.5px; white-space: nowrap;
+}
+:root[data-theme="classic"] .card-menu-pop button:hover:not(:disabled) { background: var(--c-row-hover); }
+:root[data-theme="classic"] .card-menu-pop button.on { color: var(--text); font-weight: 600; }
+:root[data-theme="classic"] .card-menu-pop .menu-check { width: 18px; text-align: center; color: var(--accent-text); font-weight: 700; }
+:root[data-theme="classic"] .card-menu-sep { background: var(--c-rule); }
+
+/* 悬停提示 */
+:root[data-theme="classic"] .spark-tooltip {
+  background: var(--c-pop); border-color: var(--c-hair-strong); border-radius: 9px; padding: 6px 10px;
+  box-shadow: var(--c-pop-shadow);
+}
+:root[data-theme="classic"] .resize-tip { border-radius: 7px; box-shadow: var(--c-pop-shadow); }
+
+/* ---- 展开视图 ---- */
+:root[data-theme="classic"] .modal-backdrop {
+  background: rgba(4, 5, 7, 0.6);
+  -webkit-backdrop-filter: blur(6px) saturate(1.15); backdrop-filter: blur(6px) saturate(1.15);
+}
+:root[data-theme="classic"]:where([data-scheme="light"]) .modal-backdrop { background: rgba(15, 23, 42, 0.32); }
+:root[data-theme="classic"] .modal {
+  background-image: var(--c-sheen); border-color: var(--c-hair-strong);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 40px 90px -24px rgba(0, 0, 0, 0.85);
+}
+:root[data-theme="classic"]:where([data-scheme="light"]) .modal { box-shadow: 0 40px 90px -24px rgba(15, 23, 42, 0.45); }
+:root[data-theme="classic"] .modal h2 { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
+:root[data-theme="classic"] .chart-block .chart-label { font-weight: 600; }
+:root[data-theme="classic"] .chart-block .chart-label .stat { font-weight: 400; }
+:root[data-theme="classic"] .section-title { font-size: 11px; letter-spacing: 0.07em; text-transform: uppercase; }
+:root[data-theme="classic"] .annot-list { border-top-color: var(--c-rule); }
+:root[data-theme="classic"] .proc-table th { font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; border-bottom-color: var(--c-hair); }
+:root[data-theme="classic"] .proc-table td { border-bottom-color: var(--c-rule); }
+:root[data-theme="classic"] .proc-table tbody tr { transition: background-color var(--t-fast) var(--ease); }
+:root[data-theme="classic"] .proc-table tbody tr:hover { background: var(--c-row-hover); }
+:root[data-theme="classic"] .smart-details pre { background: var(--c-well); box-shadow: var(--c-well-shadow); }
+:root[data-theme="classic"] .prompt-box { border-color: var(--c-hair-strong); box-shadow: var(--c-pop-shadow); background-image: var(--c-sheen); }
+:root[data-theme="classic"] .prompt-box input { background: var(--c-well); border-color: var(--c-hair); }
+:root[data-theme="classic"] .event-row { background: var(--c-raise); border-color: var(--c-hair); }
+
+/* ---- 设置页 ---- */
+:root[data-theme="classic"] .about-card h3 { display: flex; align-items: center; gap: 9px; font-size: 14px; font-weight: 650; letter-spacing: -0.005em; margin-bottom: 14px; }
+:root[data-theme="classic"] .about-card h3::before {
+  content: ""; flex: none; width: 3px; height: 13px; border-radius: 2px; background: linear-gradient(180deg, var(--accent-top), var(--accent));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+:root[data-theme="classic"] .kv { padding: 6px 0; border-bottom-color: var(--c-rule); }
+:root[data-theme="classic"] .kv .v { font-weight: 500; }
+:root[data-theme="classic"] .diag-row { border-bottom-color: var(--c-rule); }
+:root[data-theme="classic"] .copy-row input { background: var(--c-well); border-color: var(--c-hair); box-shadow: var(--c-well-shadow); }
+:root[data-theme="classic"] .copy-row button,
+:root[data-theme="classic"] .error-screen button {
+  background: var(--c-raise); border-color: var(--c-hair); color: var(--text);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.18);
+}
+:root[data-theme="classic"] .copy-row button:hover,
+:root[data-theme="classic"] .error-screen button:hover { background: var(--c-raise-hover); border-color: var(--c-hair-strong); }
+:root[data-theme="classic"] .chip { background: var(--c-raise); border-color: var(--c-hair); text-decoration: none; }
+:root[data-theme="classic"] .chip:hover { background: var(--c-raise-hover); border-color: var(--c-hair-strong); color: var(--text); }
+/* 选中的标签：染上强调色，而不是整块涂满（一排里选中的很多，涂满太吵） */
+:root[data-theme="classic"] .chip.on {
+  background: color-mix(in srgb, var(--accent) 15%, transparent); border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+  color: var(--accent-text); font-weight: 600;
+}
+:root[data-theme="classic"] .chip.on:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); border-color: color-mix(in srgb, var(--accent) 70%, transparent); color: var(--accent-text); }
+:root[data-theme="classic"] .seg { border-color: var(--c-hair); border-radius: 9px; background: var(--c-well); box-shadow: var(--c-well-shadow); padding: 2px; gap: 2px; overflow: visible; }
+:root[data-theme="classic"] .seg button { border-radius: 6px; padding: 3px 13px; }
+:root[data-theme="classic"] .seg button + button { border-left: 0; }
+:root[data-theme="classic"] .seg button:hover:not(.active) { background: var(--c-raise-hover); color: var(--text); }
+:root[data-theme="classic"] .toggle { background: var(--c-hair-strong); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.28); }
+:root[data-theme="classic"] .toggle.on {
+  background: linear-gradient(180deg, var(--accent-top), var(--accent));
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.18), 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+:root[data-theme="classic"] .toggle .knob { box-shadow: var(--c-knob-shadow); transition: left var(--t-slow) var(--ease), width var(--t) var(--ease); }
+/* 按住时圆钮拉长一点，松手滑过去 */
+:root[data-theme="classic"] .toggle:not(:disabled):active .knob { width: 22px; }
+:root[data-theme="classic"] .toggle.on:not(:disabled):active .knob { left: 16px; }
+:root[data-theme="classic"] .status-dot.ok { box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 20%, transparent); }
+:root[data-theme="classic"] .status-dot.warn { box-shadow: 0 0 0 3px color-mix(in srgb, var(--amber) 20%, transparent); }
+:root[data-theme="classic"] .status-dot.missing { box-shadow: 0 0 0 3px color-mix(in srgb, var(--red) 20%, transparent); }
+:root[data-theme="classic"] .link-btn { text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }
+
+/* ---- 菜单栏面板 ---- */
+:root[data-theme="classic"] .app.panel { border-color: var(--c-hair-strong); }
+:root[data-theme="classic"] .panel-head, :root[data-theme="classic"] .panel-foot { border-color: var(--c-hair); }
+
+/* ---- 动效：干脆、克制。进场是淡入 + 上移几个像素；弹层从来处出现；没有回弹 ----
+   卡片进场用 translate 而不是 transform：拖拽时 JS 写在卡片上的 transform 不会被盖掉。 */
+@keyframes classic-card-in { from { opacity: 0; translate: 0 8px; } }
+@keyframes classic-view-in { from { opacity: 0; transform: translateY(5px); } }
+@keyframes classic-pop { from { opacity: 0; transform: translateY(-4px) scale(0.96); } }
+@keyframes classic-tip { from { opacity: 0; transform: translateY(3px); } }
+@keyframes classic-modal-in { from { opacity: 0; transform: translateY(8px) scale(0.955); } }
+@keyframes classic-modal-out { to { opacity: 0; transform: translateY(4px) scale(0.975); } }
+@keyframes classic-select { from { opacity: 0.55; transform: scale(0.94); } }
+@keyframes classic-ping { from { opacity: 0.55; transform: scale(1); } to { opacity: 0; transform: scale(2.6); } }
+:root[data-theme="classic"] .main > div { animation: classic-view-in var(--t-slow) var(--ease); }
+:root[data-theme="classic"] .grid-item > .card,
+:root[data-theme="classic"] .about-card { animation-name: classic-card-in; animation-duration: 0.3s; }
+:root[data-theme="classic"] .card-menu-pop { animation: classic-pop 0.13s var(--ease); }
+:root[data-theme="classic"] .prompt-box { animation: classic-pop 0.16s var(--ease); transform-origin: center; }
+:root[data-theme="classic"] .spark-tooltip { animation: classic-tip 0.09s ease-out; }
+:root[data-theme="classic"] .modal { animation: classic-modal-in 0.22s var(--ease); }
+:root[data-theme="classic"] .modal-backdrop.closing .modal { animation: classic-modal-out 0.13s ease-in forwards; }
+:root[data-theme="classic"] .time-presets button.active,
+:root[data-theme="classic"] .seg button.active,
+:root[data-theme="classic"] .chip.on { animation: classic-select 0.16s var(--ease); }
+:root[data-theme="classic"] .time-presets button:active,
+:root[data-theme="classic"] .icon-btn:active,
+:root[data-theme="classic"] .chip:active,
+:root[data-theme="classic"] .copy-row button:active,
+:root[data-theme="classic"] .error-screen button:active { transform: scale(0.965); }
+/* “运行中”那一个点：一圈慢慢散开的涟漪（只有这一处是常驻动画） */
+:root[data-theme="classic"] .kv .status-dot.ok { position: relative; }
+:root[data-theme="classic"] .kv .status-dot.ok::after {
+  content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--green);
+  animation: classic-ping 2.4s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
+}
+
+/* ---- 手机：展开视图占满整屏时不要圆角、投影和缩放 ---- */
+@media (max-width: 640px), (max-height: 480px) {
+  :root[data-theme="classic"] .modal { box-shadow: none; background-image: none; animation: sheet-in 0.22s var(--ease); }
+  :root[data-theme="classic"] .modal-backdrop.closing .modal { animation: sheet-out 0.13s ease-in forwards; }
+}
+@media (hover: none) {
+  :root[data-theme="classic"] .card:hover { border-color: var(--c-hair); box-shadow: var(--c-card-shadow); translate: none; }
+}
+@media (pointer: coarse) {
+  :root[data-theme="classic"] .icon-btn.card-menu-btn { width: 32px; height: 30px; margin-block: -2px; }
+}

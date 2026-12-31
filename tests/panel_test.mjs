@@ -22,7 +22,7 @@ await withUi(async page => {
   const actions = []
   const disks = (await (await page.request.get('/api/v1/snapshot')).json()).disk.devices.map(d => d.name)
   assert.ok(disks.length >= 1)
-  for (const theme of ['classic', 'metal', 'frosted', 'glass', 'skeuo', 'web', 'pink']) {
+  for (const theme of ['classic', 'metal', 'frosted', 'glass', 'skeuo', 'pink']) {
     assert.ok((await page.request.post('/api/v1/config', { data: { theme } })).ok())
     await page.setViewportSize({ width: 372, height: 660 })
     await page.goto('/?panel=1')

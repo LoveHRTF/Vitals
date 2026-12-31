@@ -2,6 +2,7 @@
 import { PRESETS } from './types'
 import { create } from 'zustand'
 import type { Annotation, ConfigResponse, Frame, Snapshot, TimeMode } from './types'
+import type { AuthInfo } from './api'
 
 
 interface VitalsStore {
@@ -13,6 +14,12 @@ interface VitalsStore {
   annotations: Annotation[]
   expanded: string | null    // 展开的卡片 id
   wsConnected: boolean
+  /** 登录状态：checking 还在问 · ok 可以用 · login 要输入 token · unreachable 连不上服务 */
+  auth: 'checking' | 'ok' | 'login' | 'unreachable'
+  /** 服务端对“我登录了吗”的回答（登录前界面的风格、语言也从这里来） */
+  authInfo: AuthInfo | null
+  /** 登录页上要说的话：token 失效了之类 */
+  authNote: 'revoked' | null
 
   setView: (v: VitalsStore['view']) => void
   setTimeMode: (m: TimeMode) => void
@@ -22,6 +29,7 @@ interface VitalsStore {
   setAnnotations: (a: Annotation[]) => void
   setExpanded: (id: string | null) => void
   setWsConnected: (b: boolean) => void
+  setAuth: (auth: VitalsStore['auth'], info?: AuthInfo | null, note?: VitalsStore['authNote']) => void
 }
 
 export const useStore = create<VitalsStore>((set) => ({
@@ -33,6 +41,9 @@ export const useStore = create<VitalsStore>((set) => ({
   annotations: [],
   expanded: null,
   wsConnected: false,
+  auth: 'checking',
+  authInfo: null,
+  authNote: null,
 
   setView: (view) => set({ view }),
   setTimeMode: (timeMode) => set({ timeMode }),
@@ -46,6 +57,7 @@ export const useStore = create<VitalsStore>((set) => ({
   setAnnotations: (annotations) => set({ annotations }),
   setExpanded: (expanded) => set({ expanded }),
   setWsConnected: (wsConnected) => set({ wsConnected }),
+  setAuth: (auth, info, note = null) => set((state) => ({ auth, authInfo: info === undefined ? state.authInfo : info, authNote: note })),
 }))
 
 // 当前时间范围（秒级 unix）

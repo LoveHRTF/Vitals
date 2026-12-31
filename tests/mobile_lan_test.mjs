@@ -26,11 +26,15 @@ await withUi(async page => {
   const toggle = row.locator('.toggle')
   const pressed = value => page.waitForFunction(
     v => document.querySelector('[data-section="service"] .switch-row .toggle')?.getAttribute('aria-pressed') === v, value)
-  const fields = () => page.locator('.copy-row input').evaluateAll(els => els.map(el => el.value))
+  // 地址类的只读框（访问地址、mDNS 名字）；token 列表里的框另算
+  const fields = () => page.locator('.copy-row input').evaluateAll(els => els.filter(el => !el.closest('.tokens')).map(el => el.value))
   await pressed('false')
   assert.equal(await page.locator('.switch-hint').count(), 0)
   assert.match((await fields())[0], /^http:\/\/127\.0\.0\.1:\d+$/)
-  assert.equal((await fields()).length, 2, 'mDNS name is only shown while LAN access is on')
+  assert.equal((await fields()).length, 1, 'mDNS name is only shown while LAN access is on')
+  // token 不再是一个孤零零的只读框：是一张列表，默认有一个，值不直接露出来
+  assert.equal(await page.locator('[data-section="tokens"] .token-row').count(), 1)
+  assert.doesNotMatch(await page.locator('[data-section="tokens"] .token-row input').first().inputValue(), /^[A-Za-z0-9_-]{20,}$/)
   // 开关排在第一位：页面上没有“开机自启”，托盘菜单里的两项也不回来
   assert.equal(await page.locator('[data-section="service"] .switch-row').first().textContent(), 'Local network access')
   assert.doesNotMatch(await page.locator('.about-grid').textContent(), /autostart|Launch at login/i)
@@ -40,7 +44,7 @@ await withUi(async page => {
   assert.deepEqual(posted, [{ lan_enabled: true }])
   assert.match(await page.locator('.switch-hint').textContent(), /not encrypted/)
   assert.match((await fields())[0], /^http:\/\/192\.0\.2\.10:\d+$/)
-  assert.equal((await fields())[2], 'vitals.local')
+  assert.equal((await fields())[1], 'vitals.local')
   // 本机页面关闭时不弹确认框
   let dialogs = 0
   page.on('dialog', d => { dialogs++; d.dismiss() })
@@ -97,7 +101,7 @@ await withUi(async page => {
     assert.ok(await p.locator('[data-card="cpu"] .card-menu-btn').evaluate(el => parseFloat(getComputedStyle(el).opacity) > 0.5))
     assert.equal(await p.locator('[data-card="cpu"] .card-resize').evaluate(el => getComputedStyle(el).display), 'none')
     await p.locator('[data-card="cpu"] .card-menu-btn').tap()
-    await p.locator('[data-card="cpu"] .card-menu-pop').waitFor()
+    await p.locator('.card-menu-pop').waitFor()
     await p.locator('[data-card="cpu"] .card-menu-btn').tap()
     // 时间预设单行横向滑动，设置按钮留在首行
     const bar = await p.evaluate(() => {

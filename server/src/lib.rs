@@ -28,11 +28,13 @@ pub struct ServeOpts {
     pub lan: bool,
     pub bind: Option<String>,
     pub token: Option<String>,
+    /// 本机的请求也要 token（见 AppState::require_token）
+    pub require_token: bool,
 }
 
 impl Default for ServeOpts {
     fn default() -> Self {
-        Self { port: 8787, lan: false, bind: None, token: None }
+        Self { port: 8787, lan: false, bind: None, token: None, require_token: false }
     }
 }
 

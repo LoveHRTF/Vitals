@@ -97,13 +97,12 @@ fn show_main(app: &AppHandle) {
 
 /// 外观菜单里的界面风格：(配置值, 英文名, 中文名)。配置值与 vitalsd::config::THEMES 一致。
 /// 名字按设计语言起，不按系统版本。
-const THEMES: [(&str, &str, &str); 7] = [
+const THEMES: [(&str, &str, &str); 6] = [
     ("classic", "Default", "默认"),
     ("metal", "Classic Metal", "经典金属"),
     ("frosted", "Frosted Glass", "毛玻璃"),
     ("glass", "Liquid Glass", "液态玻璃"),
     ("skeuo", "Skeuomorphic", "拟物"),
-    ("web", "Modern Web", "现代 Web"),
     ("pink", "Sakura Pink", "樱花粉"),
 ];
 
@@ -138,7 +137,6 @@ fn chrome_color(theme: &str) -> Option<((u8, u8, u8), (u8, u8, u8))> {
         "frosted" => Some(((0x26, 0x26, 0x28), (0xec, 0xec, 0xec))),
         "glass" => Some(((0x17, 0x17, 0x1a), (0xf2, 0xf2, 0xf7))),
         "skeuo" => Some(((0x3a, 0x3a, 0x3c), (0xb0, 0xbc, 0xcd))),
-        "web" => Some(((0x09, 0x09, 0x0b), (0xff, 0xff, 0xff))),
         "pink" => Some(((0xff, 0xe6, 0xef), (0xff, 0xe6, 0xef))),
         _ => None,
     }
@@ -184,13 +182,12 @@ fn apply_theme_everywhere(app: &AppHandle, theme: &str, scheme: &str) {
 // ---- Dock 图标：每套界面风格一张，和菜单栏图标是同一条心电线（scripts/make-icons.mjs 生成） ----
 
 /// (风格, 深色版, 浅色版)。只有一种配色的风格两栏是同一张。
-const DOCK_ICONS: [(&str, &[u8], &[u8]); 7] = [
+const DOCK_ICONS: [(&str, &[u8], &[u8]); 6] = [
     ("classic", include_bytes!("../icons/dock/classic-dark.png"), include_bytes!("../icons/dock/classic-light.png")),
     ("metal", include_bytes!("../icons/dock/metal-dark.png"), include_bytes!("../icons/dock/metal-light.png")),
     ("frosted", include_bytes!("../icons/dock/frosted-dark.png"), include_bytes!("../icons/dock/frosted-light.png")),
     ("glass", include_bytes!("../icons/dock/glass-dark.png"), include_bytes!("../icons/dock/glass-light.png")),
     ("skeuo", include_bytes!("../icons/dock/skeuo-dark.png"), include_bytes!("../icons/dock/skeuo-light.png")),
-    ("web", include_bytes!("../icons/dock/web-dark.png"), include_bytes!("../icons/dock/web-light.png")),
     ("pink", include_bytes!("../icons/dock/pink-light.png"), include_bytes!("../icons/dock/pink-light.png")),
 ];
 
@@ -480,7 +477,7 @@ pub fn run() {
             let port = server_port();
             std::thread::spawn(move || {
                 loop {
-                    let opts = vitalsd::ServeOpts { port, lan: false, bind: None, token: None };
+                    let opts = vitalsd::ServeOpts { port, lan: false, bind: None, token: None, require_token: false };
                     match vitalsd::run_serve(opts) {
                         Ok(()) => break, // ctrl_c 正常退出 → 整个 app 也在退
                         Err(e) => {
@@ -512,11 +509,12 @@ pub fn run() {
                 &quit_item,
             ])?;
 
-            // App 自己的菜单栏：保留系统的编辑 / 窗口 / 帮助菜单和快捷键，插入语言和外观
+            // App 自己的菜单栏：保留系统的编辑 / 窗口 / 帮助菜单和快捷键，语言和外观排在最后面
+            //（用户反馈 2026-12-30：不要放在最前面）
             let app_set = menu_set(&handle, "", zh, &cfg.theme)?;
             let main_menu = Menu::default(app.handle())?;
-            main_menu.insert(&app_set.language, 1)?;
-            main_menu.insert(&app_set.appearance, 2)?;
+            main_menu.append(&app_set.language)?;
+            main_menu.append(&app_set.appearance)?;
             app.set_menu(main_menu)?;
             app.manage(Menus { open_item, quit_item, sets: vec![app_set, tray_set] });
 
@@ -773,8 +771,8 @@ mod tests {
                 seen.insert(icon.as_ptr());
             }
         }
-        // 六套风格各有明暗两张，樱花粉只有一张
-        assert_eq!(seen.len(), 13);
+        // 五套风格各有明暗两张，樱花粉只有一张
+        assert_eq!(seen.len(), 11);
         assert_eq!(dock_icon_png("no such theme", true).as_ptr(), dock_icon_png("classic", true).as_ptr());
     }
 

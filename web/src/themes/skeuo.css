@@ -335,6 +335,9 @@
   text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.6);
 }
 :root[data-theme="skeuo"] .card-menu-pop button.on { color: #8fc0ff; }
+:root[data-theme="skeuo"] .card-menu-pop button { display: flex; align-items: center; padding-left: 6px; }
+:root[data-theme="skeuo"] .card-menu-pop .menu-check { width: 18px; text-align: center; }
+:root[data-theme="skeuo"] .icon-btn.card-menu-btn.open { opacity: 1; filter: brightness(1.25); }
 :root[data-theme="skeuo"] .card-menu-pop button:hover:not(:disabled) { background: var(--btn-press); color: #ffffff; }
 :root[data-theme="skeuo"] .card-menu-sep { background: rgba(255, 255, 255, 0.22); margin: 4px 2px; }
 
@@ -478,7 +481,8 @@
   background: var(--field); border-radius: 6px; box-shadow: 0 0 0 1px var(--field-edge), var(--field-shadow);
 }
 
-/* ---- 动效：模态页从下面滑上来、往下滑走；其余干脆 ---- */
+/* ---- 动效：模态页从下面滑上来、往下滑走；设置页像导航栏推进来一页、回主界面是退回去；
+   卡片像主屏幕图标那样从外面缩进来；气泡（菜单、提示）弹一下；提示框有回弹；按钮按下就是按下。 ---- */
 :root[data-theme="skeuo"] { --spring: cubic-bezier(0.25, 1, 0.3, 1); --ease: cubic-bezier(0.25, 0.8, 0.25, 1); }
 @keyframes skeuo-sheet-in { from { transform: translateY(100vh); } }
 @keyframes skeuo-sheet-out { to { transform: translateY(100vh); } }
@@ -487,7 +491,28 @@
 :root[data-theme="skeuo"] .modal-backdrop.closing { animation-duration: 0.26s; }
 :root[data-theme="skeuo"] .modal-backdrop.closing .modal { animation: skeuo-sheet-out 0.26s cubic-bezier(0.5, 0, 0.8, 0.4) forwards; }
 :root[data-theme="skeuo"] .prompt-box { animation: skeuo-alert-in 0.34s ease-out; }
-:root[data-theme="skeuo"] .card-menu-pop { animation: pop-in 0.14s var(--ease); }
+@keyframes skeuo-bubble-in { 0% { opacity: 0; transform: scale(0.7); } 60% { opacity: 1; transform: scale(1.06); } }
+@keyframes skeuo-push-in { from { transform: translateX(100%); } }
+@keyframes skeuo-pop-back { from { opacity: 0.3; transform: translateX(-28%); } }
+/* 用 scale / translate 而不是 transform：不盖掉拖拽时 JS 写在卡片上的 transform */
+@keyframes skeuo-card-in { from { opacity: 0; scale: 1.14; } }
+@keyframes skeuo-switch-label { from { opacity: 0; } }
+:root[data-theme="skeuo"] .card-menu-pop { animation: skeuo-bubble-in 0.2s ease-out; }
+:root[data-theme="skeuo"] .spark-tooltip { animation: skeuo-bubble-in 0.16s ease-out; transform-origin: 0 100%; }
+:root[data-theme="skeuo"] .main { overflow-x: hidden; }
+:root[data-theme="skeuo"] .main > .about-grid { animation: skeuo-push-in 0.36s cubic-bezier(0.25, 0.8, 0.25, 1); }
+:root[data-theme="skeuo"] .main > div:not(.about-grid) { animation: skeuo-pop-back 0.36s cubic-bezier(0.25, 0.8, 0.25, 1); }
+/* 菜单栏面板里没有“页”可推 */
+:root[data-theme="skeuo"] .app.panel .main > div { animation: fade-in 0.2s ease-out; }
+:root[data-theme="skeuo"] .grid-item > .card { animation-name: skeuo-card-in; animation-duration: 0.34s; animation-timing-function: cubic-bezier(0.2, 0.8, 0.25, 1); }
+/* 设置页整页推进来，里面的卡片不再各自进场 */
+:root[data-theme="skeuo"] .about-card { animation: none; }
+/* 开关：圆钮匀速滑过去，ON / OFF 字样跟着换 */
+:root[data-theme="skeuo"] .toggle { transition: background 0.22s linear; }
+:root[data-theme="skeuo"] .toggle .knob { transition: left 0.22s cubic-bezier(0.3, 0, 0.3, 1); }
+:root[data-theme="skeuo"] .toggle::before { animation: skeuo-switch-label 0.22s linear; }
+:root[data-theme="skeuo"] .toggle.on::before { animation-name: fade-in; }
+:root[data-theme="skeuo"] .time-presets button, :root[data-theme="skeuo"] .seg button { transition-duration: 0.06s; }
 
 /* ---- 菜单栏面板 ---- */
 :root[data-theme="skeuo"] .panel-head {

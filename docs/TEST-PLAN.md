@@ -97,8 +97,14 @@
 | T6-03 | 持久化 lan_enabled 后局域网访问 `vitals.local` | mDNS 解析成功；About 显示该地址 | M |
 | T6-04 | 10 个浏览器客户端同时连 WS | 全部稳定 1Hz，无断流 | A |
 | T6-05 | 开着 LAN 改端口（POST config） | listener 运行期重绑，旧端口关闭，mDNS 跟随 | A |
-| T6-06 | token 三种传法（?token= / Bearer / X-Vitals-Token）+ token 置空 | 三种都 200；置空后无 token 也 200 | A |
-| T6-07 | About 页打开"允许局域网访问" | 开关即时生效并持久化；同卡出现 LAN 地址 / token / mDNS 与未加密提示；局域网 IP 无 token 401、带 token 200 | H（界面状态 A：`mobile_lan_test.mjs`；真实绑定 M） |
+| T6-06 | token 三种传法（?token= / Bearer / X-Vitals-Token）；错的 token；一个 token 都没有 | 三种都 200；错的 401；列表为空时带不带 token 都 401（不是关闭鉴权） | A（`login_test.mjs`） |
+| T6-12 | 没登录的设备打开页面 | 只有登录页：没有卡片、没发任何数据请求、没连数据流；登录页的风格和语言与桌面一致 | A（`login_test.mjs`，服务带 `--require-token`） |
+| T6-13 | 输入错的 token / 对的 token | 错的：报错、留在登录页；对的：进入主界面，地址栏没有 token；刷新后仍然登录（勾了保持登录）或回到登录页（没勾、关了标签页） | A |
+| T6-14 | 在 Mac 的设置页生成、显示、复制、轮换、删除 token | 新 token 是 43 个 base64url 字符；列表里默认打码，点“显示”才露出；轮换 / 删除要点两次；轮换后旧值 401、新值 200 | A |
+| T6-15 | 第二台设备用登录链接进来，然后在 Mac 上轮换它的 token | 那台设备约一秒内回到登录页并提示 token 已失效；别的设备不受影响 | A |
+| T6-16 | 远程设备调 `/api/v1/tokens*` | 带着有效 token 也是 403；`/api/v1/config` 的响应里没有 token | A |
+| T6-17 | 登录页在六种风格 × 明暗 × 1180 / 390 宽度 | 卡片和控件都在视口内、不横向滚动、输入框可读、手机上字号 ≥ 16px | A |
+| T6-07 | About 页打开"允许局域网访问" | 开关即时生效并持久化；同卡出现 LAN 地址 / mDNS 与未加密提示，token 列表在下面；局域网 IP 无 token 401、带 token 200 | H（界面状态 A：`mobile_lan_test.mjs`；真实绑定 M） |
 | T6-08 | 远程设备开着页面时，在 Mac 上关闭开关 | 原 keep-alive 连接 403，远程 WS 被服务端关闭，新连接拒连；本机页面不受影响 | M |
 | T6-09 | 带 `--lan` 启动后看 About | 开关显示打开且置灰，提示由启动参数打开 | A |
 | T6-10 | 从远程设备点关闭开关 | 先弹确认框；取消则配置不变 | M |
@@ -196,7 +202,7 @@
 | ID | 用户动作 / 场景 | 期望结果 | 自动化 |
 |----|-----------------|----------|--------|
 | T14-01 | `nettop`/pf 观察空闲 10min | 零外联（mDNS 仅本地组播）；本地优先成立 | A |
-| T14-02 | 翻配置目录 | token 明文在 config.json（0600）——**这就是现状**，无 Keychain；目录外无泄漏 | A |
+| T14-02 | 翻配置目录 | 访问 token 明文在 config.json（0600）——**这就是现状**，无 Keychain；目录外无泄漏；`/api/v1/auth`（不鉴权）只回六个字段 | A |
 | T14-03 | `lsof -i` 看绑定 | 默认仅 127.0.0.1；--lan/持久化后 0.0.0.0 | A |
 | T14-04 | 特权助手 socket | /var/run/vitals-helper.sock 0666——本机任意用户可读广播（含 token 无关的功耗/风扇数据），已知接受 | A |
 | T14-05 | SPA 响应头 | index.html no-store；带哈希资产 immutable；CSP 未设（tauri.conf csp:null，WKWebView 本地源） | A |

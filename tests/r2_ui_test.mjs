@@ -1,6 +1,6 @@
 // 用真实的本机采集值核对卡片；配置、注释和历史仅写入临时测试实例。
 import assert from 'node:assert/strict'
-import { settle, withUi } from './ui_fixture.mjs'
+import { settle, withUi, menuOnTop } from './ui_fixture.mjs'
 
 await withUi(async page => {
   const card = id => page.locator(`[data-card="${id}"]`)
@@ -10,7 +10,12 @@ await withUi(async page => {
   const menu = async id => {
     await card(id).hover()
     await card(id).locator('.card-menu-btn').click()
-    return card(id).locator('.card-menu-pop')
+    const pop = page.locator('.card-menu-pop')
+    await pop.waitFor()
+    await settle(page)
+    // 菜单压在图表和卡片内容上面，不被盖住、不被卡片裁掉（它画在 <body> 下面）
+    assert.deepEqual(await menuOnTop(page), { covered: [], inView: true, whole: true, readable: true, parent: 'BODY' }, `${id}: card menu is on top`)
+    return pop
   }
   const save = async action => {
     const response = page.waitForResponse(r => r.url().endsWith('/config') && r.request().method() === 'POST')
@@ -306,7 +311,7 @@ await withUi(async page => {
   // “本机配置”里不再列 Time Machine 备份和 USB 设备
   assert.doesNotMatch(await section('mac').textContent(), /Time Machine|USB|备份/)
   await toggle('菜单栏读数')
-  await save(() => settings.getByText('cpu.load1', { exact: true }).click())
+  await save(() => settings.locator('[data-series="cpu.load1"]').click())
   await reload()
   await card('custom-cpu.load1').waitFor()
   // 时间控件没有开关了，始终显示
@@ -314,7 +319,7 @@ await withUi(async page => {
   await about.click()
   await checkDays('3')
   assert.equal(await settings.locator('.switch-row').filter({ hasText: '菜单栏读数' }).locator('.toggle').getAttribute('aria-pressed'), 'true')
-  await save(() => settings.getByText('cpu.load1', { exact: true }).click())
+  await save(() => settings.locator('[data-series="cpu.load1"]').click())
   await about.click()
   await page.locator('.time-presets').waitFor()
   assert.equal(await card('custom-cpu.load1').count(), 0)
@@ -347,6 +352,25 @@ await withUi(async page => {
   await settle(page)
   const src = await temp.boundingBox()
   const dst = await card('power').boundingBox()
+  // 全程逐帧记下每张卡看上去的位置：让位的卡片只能滑，不能跳（哪怕上一次让位还没走完又换了一次），
+  // 也不能重播进场动画（透明度始终是 1）
+  await page.evaluate(() => {
+    const seen = new Map()
+    window.__motion = { speed: 0, faded: [], stop: false }
+    const tick = now => {
+      for (const card of document.querySelectorAll('.grid-item:not(.dragging) > [data-card]')) {
+        const r = card.getBoundingClientRect()
+        const last = seen.get(card)
+        // 松手那一下被拖的卡片从手里落回格子，不算“让位的卡片”
+        if (last && last.dragging === false && now > last.now) window.__motion.speed = Math.max(window.__motion.speed, Math.hypot(r.left - last.x, r.top - last.y) / (now - last.now))
+        if (Number(getComputedStyle(card).opacity) < 0.99) window.__motion.faded.push(card.dataset.card)
+        seen.set(card, { x: r.left, y: r.top, now, dragging: false })
+      }
+      for (const card of document.querySelectorAll('.grid-item.dragging > [data-card]')) seen.delete(card)
+      if (!window.__motion.stop) requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+  })
   await page.mouse.move(src.x + 40, src.y + 16)
   await page.mouse.down()
   await page.mouse.move(src.x + 80, src.y + 16, { steps: 5 })
@@ -360,13 +384,37 @@ await withUi(async page => {
     const order = [...document.querySelectorAll('[data-card]')].map(c => c.dataset.card)
     return order.indexOf('temp') === order.indexOf('power') - 1
   })
-  await page.locator('.grid-item[style*="transition: transform"] [data-card="power"]').waitFor()
-  // 浮起的卡片还在光标下（没有跟着格子跳走）
-  const held = await temp.boundingBox()
-  assert.ok(Math.abs(held.x + 40 - (dst.x + 50)) < 24 && Math.abs(held.y + 16 - (dst.y + 50)) < 24, 'the dragged card stays under the pointer')
+  // 让位用的是弹簧动画（Web Animations），不是瞬移
+  await page.waitForFunction(() => document.querySelector('[data-card="power"]').closest('.grid-item').getAnimations().some(a => a.id === 'reflow'))
+  // 浮起的卡片带一点惯性地跟到光标下（没有跟着格子跳走），停稳后回正
+  await page.waitForFunction(([x, y]) => {
+    const card = document.querySelector('[data-card="temp"]')
+    const r = card.getBoundingClientRect()
+    return Math.abs(r.left + 40 - x) < 8 && Math.abs(r.top + 16 - y) < 8 && /rotate\(-?0\.[01]\ddeg\)/.test(card.style.transform)
+  }, [dst.x + 50, dst.y + 50])
+  await page.waitForFunction(() => !document.querySelector('[data-card="power"]').closest('.grid-item').getAnimations().some(a => a.id === 'reflow'))
+  assert.equal(await card('power').evaluate(el => getComputedStyle(el.closest('.grid-item')).transform), 'none', 'cards rest exactly in their slots after making way')
+  // 让位还没走完就来回再换两次：每次都从卡片此刻的位置接着走
+  for (const x of [src.x + 60, dst.x + 50, src.x + 60, dst.x + 50]) {
+    await page.mouse.move(x, dst.y + 50, { steps: 6 })
+    await page.waitForTimeout(120)
+  }
+  await page.waitForFunction(() => {
+    const order = [...document.querySelectorAll('[data-card]')].map(c => c.dataset.card)
+    return order.indexOf('temp') === order.indexOf('power') - 1
+  })
   await save(() => page.mouse.up())
-  // 松手：卡片从手里的位置飞进落点
-  await page.locator('[data-card="temp"][style*="transition: transform"]').waitFor()
+  // 松手：卡片用弹簧落进格子（不是瞬移），落定后没有残留的位移
+  assert.ok(await temp.evaluate(el => el.getAnimations().some(a => a.id === 'land')), 'the dropped card springs into its slot')
+  await page.waitForFunction(() => document.querySelector('[data-card="temp"]').getAnimations().every(a => a.id !== 'land'))
+  assert.deepEqual(await temp.evaluate(el => [el.style.transform, getComputedStyle(el).transform, el.closest('.grid-item').style.zIndex]), ['', 'none', ''])
+  await settle(page)
+  {
+    const motion = await page.evaluate(() => { window.__motion.stop = true; return window.__motion })
+    // 弹簧最快时大约 2 px/ms；瞬移一个卡位（≥ 280 px / 一帧）会是 15 px/ms 以上
+    assert.ok(motion.speed > 0.2 && motion.speed < 7, `cards slide out of the way without jumping (peak ${motion.speed.toFixed(2)} px/ms)`)
+    assert.deepEqual(motion.faded, [], 'no card replays its entrance animation while making way')
+  }
   await page.locator('.grid-item.dragging').waitFor({ state: 'detached' })
   const order = await ids()
   assert.equal(order.indexOf('temp'), order.indexOf('power') - 1)
@@ -408,7 +456,9 @@ await withUi(async page => {
     assert.equal(await page.locator('.resize-guide, .resize-tip').count(), 0)
   }
   await resize(160, 'tall')
-  await page.locator('.grid-item[style*="transition: transform"] [data-card="temp"]').waitFor()
+  // 换档也是弹簧动画：从手里的尺寸弹到档位尺寸
+  await page.waitForFunction(() => document.querySelector('[data-card="temp"]').closest('.grid-item').getAnimations().some(a => a.id === 'reflow'))
+  assert.equal(await temp.evaluate(el => el.style.width + el.style.height), '', 'the hand-held size is released once the new size applies')
   await reload()
   await tier('temp', 'tall').waitFor()
   // 重载时布局用 FLIP 缩放过渡，等待实际渲染高度落定。
@@ -427,29 +477,51 @@ await withUi(async page => {
   assert.equal(groups.reduce((sum, g) => sum + g.count, 0), n)
   const setMode = async label => {
     const pop = await menu('cpu')
-    for (const item of ['总利用率', '分核心类型', '逐核心·分类型', '逐核心·全部']) assert.ok((await pop.textContent()).includes(item))
+    // 菜单项只有名字，不带括号里的说明
+    assert.deepEqual((await pop.locator('button').allTextContents()).map(t => t.replace('✓', '')), ['总利用率', '分核心类型', '逐核心·分类型', '逐核心·全部'])
     assert.notEqual(await pop.evaluate(el => getComputedStyle(el).backdropFilter), 'none')
     await save(() => pop.getByText(label, { exact: false }).click())
   }
-  const checkCharts = async counts => {
-    await page.waitForFunction(counts => {
+  // across = 几张图横着并排（单倍高）；否则上下排（双倍高）
+  const checkCharts = async (counts, across = false) => {
+    await page.waitForFunction(([counts, across]) => {
       const charts = [...document.querySelectorAll('[data-card="cpu"] .card-chart')]
+      const box = c => c.getBoundingClientRect()
       return charts.length === counts.length && charts.every((c, i) =>
         c.querySelectorAll('.spark-plot path[fill="none"][d]:not([d=""])').length === counts[i] &&
-        (!i || c.getBoundingClientRect().top > charts[i - 1].getBoundingClientRect().top))
-    }, counts)
+        (!i || (across ? box(c).left > box(charts[i - 1]).right - 1 && Math.abs(box(c).top - box(charts[0]).top) < 1 : box(c).top > box(charts[i - 1]).top)))
+    }, [counts, across])
   }
+  const axes = () => cpu.locator('.spark-yaxis').evaluateAll(els => els.filter(el => el.getBoundingClientRect().width > 0).length)
+  const setSize = async size => {
+    assert.ok((await page.request.post('/api/v1/config', { data: { card_sizes: { cpu: size } } })).ok())
+    await page.evaluate(() => window.dispatchEvent(new Event('vitals-config')))
+  }
+  // 分核心类型 / 逐核心·分类型：单倍高也能用，几张图并排，只有第一张带纵坐标
   await setMode('分核心类型')
-  await tier('cpu', 'tall').waitFor()
-  await checkCharts(groups.map(() => 1))
-  assert.ok((await cpu.locator('.card-charts').boundingBox()).height > 250)
-  assert.deepEqual(await cpu.locator('.spark-yaxis span').allTextContents(), groups.flatMap(() => ['100%', '0%']))
+  await tier('cpu', 'big').waitFor()
+  await checkCharts(groups.map(() => 1), true)
+  assert.equal((await cpu.boundingBox()).height, gpu.height, 'by core type keeps the single height')
+  assert.equal(await axes(), 1)
+  assert.deepEqual(await page.evaluate(() => { const v = document.querySelector('[data-card="cpu"] .card-charts'); return [v.scrollWidth <= v.clientWidth + 1, v.scrollHeight <= v.clientHeight + 1] }), [true, true], 'side-by-side charts fit the card')
   await setMode('逐核心·分类型')
+  await tier('cpu', 'big').waitFor()
+  await checkCharts(groups.map(g => g.count), true)
+  assert.equal((await cpu.boundingBox()).height, gpu.height)
+  // 拉成双倍高：上下排，每张图各有纵坐标
+  await setSize(2)
+  await tier('cpu', 'tall').waitFor()
   await checkCharts(groups.map(g => g.count))
+  await page.waitForFunction(() => document.querySelector('[data-card="cpu"] .card-charts').getBoundingClientRect().height > 250)
+  assert.equal(await axes(), groups.length)
+  await setSize(1)
+  await tier('cpu', 'big').waitFor()
+  // 逐核心·全部：一核一行，固定双倍高
   await setMode('逐核心·全部')
+  await tier('cpu', 'tall').waitFor()
   await checkCharts(Array(n).fill(1))
   assert.equal(await cpu.locator('.spark-yaxis').count(), 0)
-  assert.equal((await cpu.boundingBox()).height, gpu.height)
+  await page.waitForFunction(h => document.querySelector('[data-card="cpu"]').getBoundingClientRect().height > h * 1.9, gpu.height)
   assert.equal(await cpu.locator('.card-charts.compact').evaluate(el => getComputedStyle(el).overflowY), 'auto')
   await reload()
   await checkCharts(Array(n).fill(1))

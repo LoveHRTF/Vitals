@@ -208,24 +208,6 @@ function skeuo(dark) {
   })
 }
 
-// 现代 Web：近黑 / 纯白的底、发丝边框、点阵网格、右上角一颗状态灯；折线是尖角的
-function web(dark) {
-  const c = dark
-    ? { bg: '#09090b', rim: '#3f3f46', dot: '#27272a', line: '#fafafa', live: '#34d399' }
-    : { bg: '#ffffff', rim: '#d4d4d8', dot: '#dcdce0', line: '#09090b', live: '#10b981' }
-  return icon({
-    defs: `<pattern id="dots" x="100" y="100" width="58.86" height="58.86" patternUnits="userSpaceOnUse"><circle cx="29.4" cy="29.4" r="5" fill="${c.dot}"/></pattern>`,
-    body: c.bg,
-    shadow: 0.26,
-    inside: `
-      <rect x="100" y="100" width="824" height="824" fill="url(#dots)"/>
-      <path d="${pulsePath()}" fill="none" stroke="${c.bg}" stroke-width="96" stroke-linejoin="miter" stroke-miterlimit="8"/>
-      <path d="${pulsePath()}" fill="none" stroke="${c.line}" stroke-width="40" stroke-linejoin="miter" stroke-miterlimit="8" stroke-linecap="butt"/>
-      <circle cx="770" cy="254" r="46" fill="${c.live}" opacity="0.22"/>
-      <circle cx="770" cy="254" r="24" fill="${c.live}"/>
-      ${rim(c.rim, 5)}`,
-  })
-}
 
 // 樱花粉：粉色波点底，一颗奶油色的贴纸爱心（底下一道实心的“厚度”），心里跳着粉色的折线。没有纯白
 function pink() {
@@ -255,7 +237,6 @@ const DOCK = {
   'frosted-dark': frosted(true), 'frosted-light': frosted(false),
   'glass-dark': glass(true), 'glass-light': glass(false),
   'skeuo-dark': skeuo(true), 'skeuo-light': skeuo(false),
-  'web-dark': web(true), 'web-light': web(false),
   'pink-light': pink(),
 }
 

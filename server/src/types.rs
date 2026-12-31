@@ -38,6 +38,53 @@ pub struct DeviceInfo {
     /// FileVault："On"/"Off"/""（fdesetup status；R2.3 标杆）
     #[serde(default)]
     pub filevault: String,
+    /// 内核版本，如 "Darwin 27.2.0"
+    #[serde(default)]
+    pub kernel: String,
+    /// 开机时间（Unix 秒；0 = 不知道）
+    #[serde(default)]
+    pub boot_ts: u64,
+    /// 销售型号 / 部件号，如 "Z1U4000E9LL/A"（system_profiler；老机型可能没有）
+    #[serde(default)]
+    pub model_number: String,
+    /// 系统固件（iBoot）版本
+    #[serde(default)]
+    pub firmware: String,
+    /// 激活锁："On" / "Off" / ""（不知道）
+    #[serde(default)]
+    pub activation_lock: String,
+    /// 系统完整性保护（SIP）："On" / "Off" / ""
+    #[serde(default)]
+    pub sip: String,
+    /// GPU 核心数
+    #[serde(default)]
+    pub gpu_cores: Option<u32>,
+    /// Metal 支持，如 "Metal 4"
+    #[serde(default)]
+    pub metal: String,
+    /// 内存类型（"LPDDR5"）和厂商
+    #[serde(default)]
+    pub memory_type: String,
+    #[serde(default)]
+    pub memory_vendor: String,
+    /// Bonjour 主机名，如 "studio.local"
+    #[serde(default)]
+    pub local_hostname: String,
+    /// 接着的每一块显示器
+    #[serde(default)]
+    pub displays: Vec<DisplayInfo>,
+}
+
+/// 一块显示器（system_profiler SPDisplaysDataType）
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct DisplayInfo {
+    pub name: String,
+    /// 物理分辨率，如 "3024 × 1964"
+    pub pixels: String,
+    /// 刷新率 Hz
+    pub hz: Option<f64>,
+    pub main: bool,
+    pub builtin: bool,
 }
 
 /// 旧字段：p = perflevel0 核数，e = perflevel1 核数（名字是历史遗留；S+P 机型上 p 实为 S 核数）。

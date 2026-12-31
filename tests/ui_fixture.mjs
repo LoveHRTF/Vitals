@@ -33,15 +33,56 @@ export const settle = page => page.evaluate(() => Promise.all(document.getAnimat
   .filter(a => a.effect?.getComputedTiming().endTime !== Infinity)
   .map(a => a.finished.catch(() => {}))).then(() => {}))
 
-export async function withUi(test) {
+// 菜单是不是完整地压在最上面：菜单范围内取一排点，每个点最上层的元素都得是菜单自己（没有图表、卡片内容盖在上面），
+// 而且整个菜单在视口里、没有被裁掉
+export const menuOnTop = page => page.evaluate(() => {
+  const pop = document.querySelector('.card-menu-pop')
+  const r = pop.getBoundingClientRect()
+  const covered = []
+  for (let i = 1; i < 6; i++) for (let j = 1; j < 6; j++) {
+    const x = r.left + r.width * i / 6, y = r.top + r.height * j / 6
+    const top = document.elementFromPoint(x, y)
+    if (!pop.contains(top)) covered.push(`${Math.round(x)},${Math.round(y)}: ${top?.className?.baseVal ?? top?.className ?? top?.tagName}`)
+  }
+  const style = getComputedStyle(pop)
+  const alpha = Number((style.backgroundColor.match(/[\d.]+/g) ?? [])[3] ?? 1)
+  const blur = Number((/blur\(([\d.]+)px\)/.exec(style.backdropFilter || style.webkitBackdropFilter || '') ?? [])[1] ?? 0)
+  return {
+    covered,
+    inView: r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth,
+    whole: pop.scrollWidth <= pop.clientWidth + 1 && pop.scrollHeight <= pop.clientHeight + 1,
+    readable: alpha >= 0.85 || blur >= 20 || style.backgroundImage !== 'none',
+    parent: pop.parentElement.tagName,
+  }
+})
+
+// 起一个独立的测试服务（自己的数据目录、系统分配的回环端口）和浏览器，用完收掉。
+// args 追加在启动参数后面（比如 --require-token）。
+export async function withServer(args, run) {
   const home = await mkdtemp(join(tmpdir(), 'vitals-ui-'))
   const env = { ...process.env, VITALS_HOME: home, RUST_LOG: 'vitalsd=info' }
   let server, browser
   try {
     execFileSync(daemon, ['--seed-fixture', '1d'], { env, timeout: 30000 })
-    server = spawn(daemon, ['--serve', '--bind', '127.0.0.1:0'], { env, stdio: ['ignore', 'pipe', 'inherit'] })
+    server = spawn(daemon, ['--serve', '--bind', '127.0.0.1:0', ...args], { env, stdio: ['ignore', 'pipe', 'inherit'] })
     const baseURL = await start(server)
     browser = await chromium.launch()
+    await run({ baseURL, browser, env, home, daemon })
+  } finally {
+    if (server?.pid && server.exitCode === null && server.signalCode === null) {
+      const stopped = once(server, 'exit')
+      server.kill('SIGINT')
+      const timer = setTimeout(() => server.kill('SIGKILL'), 3000)
+      await stopped
+      clearTimeout(timer)
+    }
+    await browser?.close()
+    await rm(home, { recursive: true, force: true })
+  }
+}
+
+export async function withUi(test) {
+  await withServer([], async ({ baseURL, browser }) => {
     const page = await browser.newPage({ baseURL, viewport: { width: 1440, height: 900 } })
     page.setDefaultTimeout(10000)
     const errors = []
@@ -59,15 +100,5 @@ export async function withUi(test) {
     await settle(page)
     await test(page)
     assert.deepEqual(errors, [], 'Browser errors: ' + errors.join('\n'))
-  } finally {
-    if (server?.pid && server.exitCode === null && server.signalCode === null) {
-      const stopped = once(server, 'exit')
-      server.kill('SIGINT')
-      const timer = setTimeout(() => server.kill('SIGKILL'), 3000)
-      await stopped
-      clearTimeout(timer)
-    }
-    await browser?.close()
-    await rm(home, { recursive: true, force: true })
-  }
+  })
 }

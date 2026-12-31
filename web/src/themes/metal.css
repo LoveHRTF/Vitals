@@ -345,8 +345,11 @@
   -webkit-backdrop-filter: none; backdrop-filter: none;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25), 0 10px 26px rgba(0, 0, 0, 0.4);
 }
-:root[data-theme="metal"] .card-menu-pop button { border-radius: 0; padding: 2px 20px; font-size: 14px; color: var(--ink-strong); white-space: nowrap; transition: none; }
+:root[data-theme="metal"] .card-menu-pop button { display: flex; align-items: center; border-radius: 0; padding: 2px 20px 2px 5px; font-size: 14px; color: var(--ink-strong); white-space: nowrap; transition: none; }
 :root[data-theme="metal"] .card-menu-pop button.on { color: var(--ink-strong); }
+/* 勾在左边一栏里，和系统菜单一样；选中条经过时跟着变白 */
+:root[data-theme="metal"] .card-menu-pop .menu-check { width: 16px; text-align: center; font-size: 12px; font-weight: bold; }
+:root[data-theme="metal"] .icon-btn.card-menu-btn.open { color: var(--ink-strong); opacity: 1; }
 :root[data-theme="metal"] .card-menu-pop button:hover:not(:disabled) { background: linear-gradient(to bottom, #6a9cf0, #2f6ad9); color: #ffffff; }
 :root[data-theme="metal"] .card-menu-sep { background: var(--menu-rule); margin: 4px 0; }
 
@@ -461,11 +464,27 @@
   background: var(--field); border-radius: 0; box-shadow: 0 0 0 1px var(--field-edge), inset 0 1px 3px rgba(0, 0, 0, 0.12);
 }
 
-/* ---- 动效：窗口是“放大弹出”的（Lion 新加的开窗动画），其余干脆利落 ---- */
-:root[data-theme="metal"] { --spring: cubic-bezier(0.2, 0.8, 0.2, 1); }
+/* ---- 动效：窗口是“放大弹出”的（Lion 新加的开窗动画），关窗缩回去；对话框是从上沿垂下来的表单；
+   面板之间交叉淡入；按钮、分段按下去就是按下去，不带过渡。菜单立刻出现。 ---- */
+:root[data-theme="metal"] { --spring: cubic-bezier(0.2, 0.8, 0.2, 1); --t-fast: 0.08s; }
 @keyframes metal-window-in { from { opacity: 0; transform: scale(0.72); } 60% { opacity: 1; } }
+@keyframes metal-window-out { to { opacity: 0; transform: scale(0.8); } }
+/* 卡片是一个个小窗口：进场也是放大弹出（用 scale 而不是 transform，不盖掉拖拽时 JS 写的 transform） */
+@keyframes metal-card-in { from { opacity: 0; scale: 0.9; } 60% { opacity: 1; } }
+@keyframes metal-sheet-in { from { transform: translateY(-100%); } }
+@keyframes metal-tip-in { 0%, 40% { opacity: 0; } }
 :root[data-theme="metal"] .modal { animation: metal-window-in 0.24s cubic-bezier(0.2, 0.9, 0.3, 1); }
+:root[data-theme="metal"] .modal-backdrop.closing .modal { animation: metal-window-out 0.15s ease-in forwards; }
+:root[data-theme="metal"] .grid-item > .card,
+:root[data-theme="metal"] .about-card { animation-name: metal-card-in; animation-duration: 0.26s; animation-timing-function: cubic-bezier(0.2, 0.9, 0.3, 1); }
+:root[data-theme="metal"] .main > div { animation: fade-in 0.2s ease-out; }
 :root[data-theme="metal"] .card-menu-pop { animation: fade-in 0.08s ease-out; }
+/* 帮助标签：停一下才淡出来 */
+:root[data-theme="metal"] .spark-tooltip { animation: metal-tip-in 0.22s ease-out; }
+/* 表单（sheet）：贴着窗口上沿垂下来 */
+:root[data-theme="metal"] .prompt-overlay { align-items: flex-start; }
+:root[data-theme="metal"] .prompt-box { border-radius: 0 0 5px 5px; animation: metal-sheet-in 0.26s cubic-bezier(0.2, 0.85, 0.3, 1); }
+:root[data-theme="metal"] .time-presets button, :root[data-theme="metal"] .seg button { transition-duration: 0.06s; }
 
 /* ---- 菜单栏面板 ---- */
 :root[data-theme="metal"] .panel-head, :root[data-theme="metal"] .panel-foot { background: var(--metal); border-color: var(--metal-line); }

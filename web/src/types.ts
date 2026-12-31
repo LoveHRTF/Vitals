@@ -20,6 +20,21 @@ export interface DeviceInfo {
   display_h?: number
   refresh_hz?: number | null
   filevault?: string
+  /** 内核版本（"Darwin 27.2.0"） */
+  kernel?: string
+  /** 开机时间（Unix 秒） */
+  boot_ts?: number
+  model_number?: string
+  firmware?: string
+  /** "On" / "Off" / "" */
+  activation_lock?: string
+  sip?: string
+  gpu_cores?: number | null
+  metal?: string
+  memory_type?: string
+  memory_vendor?: string
+  local_hostname?: string
+  displays?: { name: string; pixels: string; hz: number | null; main: boolean; builtin: boolean }[]
 }
 
 export interface CpuMetrics {
@@ -140,7 +155,6 @@ export interface ConfigResponse {
   lan_enabled: boolean
   /** config.json 里的值；与 lan_enabled 不同说明本次是 --lan 临时打开的 */
   lan_persisted?: boolean
-  token: string
   powermetrics_enabled: boolean
   autostart: boolean
   lan_url: string

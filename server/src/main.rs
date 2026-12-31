@@ -1,8 +1,8 @@
 //! vitalsd CLI。模式：
 //!   vitalsd                        内嵌服务（127.0.0.1:8787）
-//!   vitalsd --serve [--port P] [--lan] [--bind ADDR] [--token T]
+//!   vitalsd --serve [--port P] [--lan] [--bind ADDR] [--token-value T] [--require-token]
 //!   vitalsd --install-service [--lan] / --uninstall-service
-//!   vitalsd --token                打印当前 token
+//!   vitalsd --token                打印访问 token（一行一个）
 
 fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -18,6 +18,7 @@ fn main() -> anyhow::Result<()> {
     let mut lan = false;
     let mut bind: Option<String> = None;
     let mut token: Option<String> = None;
+    let mut require_token = false;
     let mut seed_days: i64 = 30;
 
     let mut i = 0;
@@ -32,6 +33,7 @@ fn main() -> anyhow::Result<()> {
                 i += 1;
             }
             "--lan" => lan = true,
+            "--require-token" => require_token = true,
             "--bind" => {
                 bind = args.get(i + 1).cloned();
                 i += 1;
@@ -66,6 +68,7 @@ fn main() -> anyhow::Result<()> {
                 lan,
                 bind,
                 token,
+                require_token,
             };
             vitalsd::run_serve(opts)
         }
@@ -81,7 +84,10 @@ fn main() -> anyhow::Result<()> {
         }
         "print-token" => {
             let c = vitalsd::Config::load();
-            println!("{}", c.token);
+            // 一行一个；第一行是最早的那个（旧版只有它）
+            for t in &c.tokens {
+                println!("{}", t.token);
+            }
             Ok(())
         }
         "seed" => {

@@ -1,23 +1,26 @@
 /* 毛玻璃：OS X Yosemite（10.10）到 macOS 10.15 那一代——“X” 的最后一代。
-   - 扁平：没有凝胶和金属渐变，控件是白色小圆角加一道细边，选中是纯色。
-   - 半透明：工具栏、菜单、窗口是磨砂的，后面的颜色模糊着透上来；
-     卡片是一层半透明的白（深色下是半透明的深灰），压在一片柔和的彩色底上。
+   - 桌面：一张有颜色的壁纸（Yosemite 的酋长岩：蓝天、金色的岩壁、一点绿和紫；深色是 Mojave 夜里的沙丘）。
+   - 半透明（vibrancy）：卡片、工具栏、菜单、窗口都是一层磨砂玻璃——半透明的白（深色下是半透明的炭灰），
+     带一点细颗粒，壁纸的颜色模糊着从后面透上来，所以每张卡片的色调都不一样。
+   - 扁平：没有凝胶和金属渐变，没有高光和反光；控件是白色小圆角加一道发丝线，选中是纯色。
    - 字体：Helvetica Neue（Yosemite 把系统字体从 Lucida Grande 换成了它），中文是同一代的冬青黑体；
-     大数字用细体，这是那一代最明显的特征。
+     大数字用极细体，这是那一代最明显的特征。
    - 配色是当时的系统色（蓝 #007aff、绿 #4cd964、橙 #ff9500、红 #ff3b30、紫 #5856d6）。
    - 展开视图是磨砂窗口，标题栏上只有一个扁平的红色关闭按钮。
-   深浅色跟随系统（10.14 起才有深色模式）。 */
+   - 动效是平静的：淡入淡出、短距离的滑动，没有回弹。
+   卡片下面是静态背景，模糊它等于没模糊，所以卡片只用半透明填充加颗粒；真正的
+   backdrop-filter 只给工具栏、菜单和窗口。 */
 
 :root[data-theme="frosted"] {
   color-scheme: dark;
   --bg: #262628;
   --chrome: #262628;
   --card: #323234;
-  --border: rgba(255, 255, 255, 0.12);
-  --text: #f2f2f2;
-  --text2: #a7a7ab;
+  --border: rgba(255, 255, 255, 0.13);
+  --text: #f4f4f4;
+  --text2: #b4b4ba;
   --bg2: rgba(255, 255, 255, 0.1);
-  --menu-bg: rgba(48, 48, 50, 0.7);
+  --menu-bg: rgba(50, 50, 54, 0.8);
 
   --green: #4cd964;
   --amber: #ff9f0a;
@@ -26,8 +29,8 @@
   --violet: #8583f2;
   --accent: #1a8cff;
   --accent-ink: #ffffff;
-  --grid: #3d3d40;
-  --track: #38383b;
+  --grid: #4a4a50;
+  --track: #3e3e44;
 
   --radius: 8px;
   --font: "Helvetica Neue", "Hiragino Sans GB", "PingFang SC", Helvetica, Arial, sans-serif;
@@ -35,13 +38,14 @@
   --spark-fill-top: 0.26;
   --spark-fill-bottom: 0.03;
 
-  --pane: rgba(58, 58, 61, 0.58);
-  --pane-hover: rgba(68, 68, 71, 0.66);
-  --pane-line: rgba(255, 255, 255, 0.11);
-  --pane-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --bar: rgba(38, 38, 40, 0.72);
-  --bar-line: rgba(0, 0, 0, 0.55);
-  --sheet: rgba(44, 44, 46, 0.93);
+  --pane: rgba(44, 44, 48, 0.5);
+  --pane-hover: rgba(62, 62, 68, 0.56);
+  --pane-line: rgba(255, 255, 255, 0.14);
+  --pane-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.5), 0 2px 10px rgba(0, 0, 0, 0.22);
+  --bar: rgba(40, 40, 43, 0.6);
+  --bar-line: rgba(0, 0, 0, 0.6);
+  --sheet: rgba(44, 44, 48, 0.92);
+  --menu-hover: #1a82fb;
   --button: #636366;
   --button-line: rgba(255, 255, 255, 0.08);
   --button-ink: #ffffff;
@@ -50,9 +54,16 @@
   --field: rgba(255, 255, 255, 0.08);
   /* 桌面的颜色：只铺在工具栏以下，工具栏要和系统标题栏接成同一个颜色 */
   --wash:
-    radial-gradient(60% 55% at 12% 58%, rgba(64, 132, 255, 0.3), transparent 72%),
-    radial-gradient(58% 55% at 92% 52%, rgba(255, 94, 138, 0.22), transparent 72%),
-    radial-gradient(75% 55% at 55% 110%, rgba(255, 159, 10, 0.2), transparent 72%);
+    radial-gradient(62% 58% at 2% 26%, rgba(52, 92, 214, 0.78), transparent 72%),
+    radial-gradient(54% 56% at 100% 22%, rgba(140, 70, 190, 0.66), transparent 72%),
+    radial-gradient(78% 52% at 62% 104%, rgba(232, 118, 58, 0.62), transparent 72%),
+    radial-gradient(48% 46% at 0% 104%, rgba(28, 138, 150, 0.56), transparent 72%),
+    radial-gradient(40% 40% at 46% 50%, rgba(214, 78, 128, 0.3), transparent 72%);
+  /* 磨砂的颗粒：很淡的一层噪点 */
+  --frost: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .5 0'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='.09'/%3E%3C/svg%3E");
+  /* 磨砂把后面的颜色匀开：面板上从上到下一道很淡的明暗 */
+  --frost-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0) 46%);
+  --ease-calm: cubic-bezier(0.25, 0.1, 0.25, 1);
 }
 
 :root[data-theme="frosted"]:where([data-scheme="light"]) {
@@ -61,10 +72,10 @@
   --chrome: #ececec;
   --card: #ffffff;
   --border: rgba(0, 0, 0, 0.12);
-  --text: #262626;
-  --text2: #737378;
+  --text: #1f1f21;
+  --text2: #63636a;
   --bg2: rgba(0, 0, 0, 0.06);
-  --menu-bg: rgba(246, 246, 246, 0.74);
+  --menu-bg: rgba(246, 246, 246, 0.82);
 
   --green: #34b74c;
   --amber: #f08a00;
@@ -72,17 +83,18 @@
   --red: #ff3b30;
   --violet: #5856d6;
   --accent: #007aff;
-  --grid: #e0e0e2;
-  --track: #e4e4e6;
+  --grid: #d2d2d8;
+  --track: #d8d8de;
   --spark-fill-top: 0.2;
 
-  --pane: rgba(255, 255, 255, 0.66);
-  --pane-hover: rgba(255, 255, 255, 0.82);
-  --pane-line: rgba(0, 0, 0, 0.11);
-  --pane-shadow: 0 1px 2px rgba(0, 0, 0, 0.07);
-  --bar: rgba(236, 236, 236, 0.74);
-  --bar-line: rgba(0, 0, 0, 0.2);
-  --sheet: rgba(244, 244, 244, 0.93);
+  --pane: rgba(255, 255, 255, 0.54);
+  --pane-hover: rgba(255, 255, 255, 0.72);
+  --pane-line: rgba(255, 255, 255, 0.6);
+  --pane-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.16), 0 2px 10px rgba(30, 30, 60, 0.1);
+  --bar: rgba(238, 238, 238, 0.6);
+  --bar-line: rgba(0, 0, 0, 0.22);
+  --sheet: rgba(246, 246, 246, 0.92);
+  --menu-hover: #1a82fb;
   --button: #ffffff;
   --button-line: rgba(0, 0, 0, 0.16);
   --button-ink: #262626;
@@ -90,25 +102,33 @@
   --button-on-ink: #ffffff;
   --field: #ffffff;
   --wash:
-    radial-gradient(60% 55% at 12% 58%, rgba(90, 170, 255, 0.42), transparent 72%),
-    radial-gradient(58% 55% at 92% 52%, rgba(255, 140, 170, 0.36), transparent 72%),
-    radial-gradient(75% 55% at 55% 110%, rgba(255, 190, 90, 0.4), transparent 72%);
+    radial-gradient(62% 58% at 2% 26%, rgba(52, 138, 255, 0.74), transparent 72%),
+    radial-gradient(54% 56% at 100% 22%, rgba(168, 120, 255, 0.6), transparent 72%),
+    radial-gradient(78% 52% at 62% 104%, rgba(255, 150, 50, 0.72), transparent 72%),
+    radial-gradient(48% 46% at 0% 104%, rgba(60, 196, 140, 0.6), transparent 72%),
+    radial-gradient(40% 40% at 46% 50%, rgba(255, 104, 150, 0.4), transparent 72%);
+  --frost: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .7 0'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='.22'/%3E%3C/svg%3E");
+  --frost-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0) 46%);
 }
 
 :root[data-theme="frosted"] body { font-size: 13px; }
-:root[data-theme="frosted"] .app { position: relative; background: var(--wash), var(--bg); }
+/* 最上沿是窗口底色（和系统标题栏接成一个颜色），往下壁纸的颜色才出来 */
+:root[data-theme="frosted"] .app {
+  position: relative;
+  background: linear-gradient(to bottom, var(--bg) 0, transparent 84px), var(--wash), var(--bg);
+}
 
 /* ---- 工具栏：磨砂，浮在内容上方 ---- */
 :root[data-theme="frosted"] .topbar {
   position: absolute; top: 0; left: 0; right: 0; z-index: 20;
   border-bottom: none;
   background: var(--bar);
-  -webkit-backdrop-filter: blur(24px) saturate(1.8);
-  backdrop-filter: blur(24px) saturate(1.8);
-  box-shadow: 0 1px 0 var(--bar-line);
+  -webkit-backdrop-filter: blur(28px) saturate(2);
+  backdrop-filter: blur(28px) saturate(2);
+  box-shadow: 0 0.5px 0 var(--bar-line), 0 1px 3px rgba(0, 0, 0, 0.08);
 }
 :root[data-theme="frosted"] .main { padding-top: calc(var(--topbar-h, 52px) + 16px); }
-:root[data-theme="frosted"] .topbar .brand { font-size: 15px; font-weight: 500; letter-spacing: 0; }
+:root[data-theme="frosted"] .topbar .brand { font-size: 16px; font-weight: 300; letter-spacing: 0.2px; }
 
 /* 扁平的分段控件 */
 :root[data-theme="frosted"] .time-presets { gap: 0; flex-wrap: nowrap; border-radius: 4px; box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.18); }
@@ -147,20 +167,23 @@
 /* ---- 卡片：一层半透明的磨砂 ---- */
 :root[data-theme="frosted"] .card,
 :root[data-theme="frosted"] .about-card {
-  background: var(--pane);
-  border: 1px solid var(--pane-line);
+  background: var(--frost), var(--frost-sheen), var(--pane);
+  border: 0.5px solid var(--pane-line);
   box-shadow: var(--pane-shadow);
 }
-:root[data-theme="frosted"] .card:hover { background: var(--pane-hover); border-color: var(--pane-line); }
+:root[data-theme="frosted"] .card:hover { background: var(--frost), var(--frost-sheen), var(--pane-hover); border-color: var(--pane-line); }
 :root[data-theme="frosted"] .grid-item.dragging > .card {
   background: var(--sheet);
   -webkit-backdrop-filter: blur(24px) saturate(1.8); backdrop-filter: blur(24px) saturate(1.8);
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.35);
 }
 :root[data-theme="frosted"] .grid-item.drag-over > .card { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
-:root[data-theme="frosted"] .card .card-title { font-weight: 500; }
-/* 细体的大数字 */
-:root[data-theme="frosted"] .card .card-value { font-family: var(--display); font-weight: 300; letter-spacing: -0.5px; }
+:root[data-theme="frosted"] .card .card-title { font-weight: 400; letter-spacing: 0.1px; }
+/* 极细体的大数字：大卡用 Thin，小卡的字小一号，用 Light 才看得清 */
+:root[data-theme="frosted"] .card .card-value { font-family: var(--display); font-weight: 200; letter-spacing: -0.6px; }
+:root[data-theme="frosted"] .card.small .card-value { font-weight: 300; letter-spacing: -0.4px; }
+:root[data-theme="frosted"] .card .card-unit { font-weight: 300; }
+:root[data-theme="frosted"] .card .card-value-meta { font-weight: 400; }
 :root[data-theme="frosted"] .reading-label,
 :root[data-theme="frosted"] .card .card-value-meta,
 :root[data-theme="frosted"] .inline-stats,
@@ -171,22 +194,33 @@
 :root[data-theme="frosted"] .resize-guide { border-radius: 8px; background: color-mix(in srgb, var(--accent) 10%, transparent); }
 :root[data-theme="frosted"] .resize-tip { border: none; border-radius: 4px; background: var(--accent); color: #ffffff; font-weight: 400; }
 :root[data-theme="frosted"] .spark-line { stroke-width: 1.25; }
-:root[data-theme="frosted"] .mem-bar { height: 4px; border-radius: 2px; gap: 1px; }
+:root[data-theme="frosted"] .mem-bar { height: 3px; border-radius: 1.5px; gap: 1px; }
 :root[data-theme="frosted"] .mem-bar > span { border-radius: 1px; }
 :root[data-theme="frosted"] .core-cell { border-radius: 1px; }
 
 /* ---- 浮层：磨砂菜单、提示 ---- */
 :root[data-theme="frosted"] .card-menu-pop,
 :root[data-theme="frosted"] .spark-tooltip {
-  background: var(--menu-bg); border: none;
-  -webkit-backdrop-filter: blur(24px) saturate(1.8); backdrop-filter: blur(24px) saturate(1.8);
-  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.25), 0 10px 28px rgba(0, 0, 0, 0.28);
+  background: var(--frost), var(--menu-bg); border: none;
+  -webkit-backdrop-filter: blur(30px) saturate(2); backdrop-filter: blur(30px) saturate(2);
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.3), 0 10px 30px rgba(0, 0, 0, 0.3);
 }
-:root[data-theme="frosted"] .card-menu-pop { border-radius: 6px; padding: 4px 0; min-width: 150px; }
-:root[data-theme="frosted"] .card-menu-pop button { border-radius: 0; padding: 3px 20px; font-size: 13px; color: var(--text); white-space: nowrap; }
+/* 卡片菜单（弹层挂在 <body> 下，位置由 JS 定）：Yosemite 的系统菜单——磨砂的小圆角方块，
+   整行高亮成蓝色，勾在左边一栏；按钮没有边框，菜单开着时保持按下的样子 */
+:root[data-theme="frosted"] .card-menu-pop { border-radius: 5px; padding: 4px 0; min-width: 168px; }
+:root[data-theme="frosted"] .card-menu-pop button {
+  display: flex; align-items: center; border-radius: 0; padding: 2px 22px 2px 6px;
+  font-size: 14px; font-weight: 400; line-height: 19px; color: var(--text); white-space: nowrap;
+  transition: none;
+}
 :root[data-theme="frosted"] .card-menu-pop button.on { color: var(--text); }
-:root[data-theme="frosted"] .card-menu-pop button:hover:not(:disabled) { background: var(--accent); color: #ffffff; }
+:root[data-theme="frosted"] .card-menu-pop .menu-check { width: 16px; font-size: 12px; text-align: center; }
+:root[data-theme="frosted"] .card-menu-pop button:hover:not(:disabled) { background: var(--menu-hover); color: #ffffff; }
+:root[data-theme="frosted"] .card-menu-pop button:active:not(:disabled) { transform: none; }
 :root[data-theme="frosted"] .card-menu-sep { margin: 4px 0; }
+:root[data-theme="frosted"] .icon-btn.card-menu-btn { width: 24px; height: 18px; border-radius: 4px; }
+:root[data-theme="frosted"] .icon-btn.card-menu-btn:hover,
+:root[data-theme="frosted"] .icon-btn.card-menu-btn.open { background: var(--bg2); color: var(--text); opacity: 1; }
 :root[data-theme="frosted"] .spark-tooltip { border-radius: 4px; padding: 4px 8px; }
 
 /* ---- 展开视图：磨砂窗口 ---- */
@@ -195,8 +229,8 @@
 :root[data-theme="frosted"] .modal {
   --modal-pad: 20px;
   padding: 0 var(--modal-pad) max(18px, env(safe-area-inset-bottom));
-  background: var(--sheet); border: none; border-radius: 6px;
-  -webkit-backdrop-filter: blur(36px) saturate(1.8); backdrop-filter: blur(36px) saturate(1.8);
+  background: var(--frost), var(--sheet); border: none; border-radius: 6px;
+  -webkit-backdrop-filter: blur(36px) saturate(2); backdrop-filter: blur(36px) saturate(2);
   box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.4), 0 22px 70px rgba(0, 0, 0, 0.5);
 }
 :root[data-theme="frosted"] .modal .close-row {
@@ -230,7 +264,7 @@
 :root[data-theme="frosted"] .uplot-wrap,
 :root[data-theme="frosted"] .heatmap-wrap canvas,
 :root[data-theme="frosted"] .timeline-wrap canvas { border-radius: 4px; }
-:root[data-theme="frosted"] .section-title { font-weight: 500; }
+:root[data-theme="frosted"] .section-title { font-weight: 400; }
 
 :root[data-theme="frosted"] .chip,
 :root[data-theme="frosted"] .copy-row button,
@@ -244,7 +278,11 @@
 :root[data-theme="frosted"] .chip.on { background: var(--accent); color: #ffffff; border-color: transparent; font-weight: 400; }
 
 /* ---- 设置页 ---- */
-:root[data-theme="frosted"] .about-card h3 { font-size: 14px; font-weight: 500; }
+:root[data-theme="frosted"] .about-card h3 { font-size: 17px; font-weight: 300; letter-spacing: 0.1px; }
+:root[data-theme="frosted"] .seg { border: 1px solid var(--button-line); border-radius: 4px; background: var(--button); box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.18); }
+:root[data-theme="frosted"] .seg button { color: var(--button-ink); padding: 2px 14px; }
+:root[data-theme="frosted"] .seg button + button { border-left: 1px solid var(--button-line); }
+:root[data-theme="frosted"] .seg button.active { background: var(--accent); color: #ffffff; font-weight: 400; }
 /* 扁平开关：绿色轨道，白色圆钮 */
 :root[data-theme="frosted"] .toggle { width: 40px; height: 24px; background: rgba(120, 120, 128, 0.36); }
 :root[data-theme="frosted"] .toggle.on { background: #4cd964; }
@@ -254,6 +292,12 @@
 :root[data-theme="frosted"] .event-row { border-radius: 4px; }
 :root[data-theme="frosted"] .proc-table td { border-bottom-color: var(--pane-line); }
 :root[data-theme="frosted"] .smart-details pre { background: var(--bg2); border-radius: 4px; }
+
+/* ---- 菜单栏面板：头尾是磨砂的栏 ---- */
+:root[data-theme="frosted"] .app.panel { border-radius: 8px; background: var(--wash), var(--bg); }
+:root[data-theme="frosted"] .panel-head,
+:root[data-theme="frosted"] .panel-foot { background: var(--frost), var(--bar); border-color: var(--bar-line); }
+:root[data-theme="frosted"] .panel-head .brand { font-weight: 300; font-size: 15px; }
 
 /* ---- 手机 ---- */
 @media (max-width: 640px), (max-height: 480px) {
@@ -268,8 +312,12 @@
   :root[data-theme="frosted"] .modal .close-row .win-close::before { font-size: 13px; }
 }
 @media (hover: none) {
-  :root[data-theme="frosted"] .card:hover { background: var(--pane); }
+  :root[data-theme="frosted"] .card:hover { background: var(--frost), var(--frost-sheen), var(--pane); }
   :root[data-theme="frosted"] .modal .close-row .win-close { color: #7e0508; }
+}
+/* 窄屏上时间段占一整行：各段平分宽度，不在右边留一截空框 */
+@media (max-width: 640px) {
+  :root[data-theme="frosted"] .topbar .time-presets button { flex: 1 0 auto; padding-left: 6px; padding-right: 6px; }
 }
 @media (pointer: coarse) {
   :root[data-theme="frosted"] .time-presets button { padding: 6px 13px; }
@@ -277,9 +325,54 @@
   :root[data-theme="frosted"] .chip, :root[data-theme="frosted"] .copy-row button { padding: 5px 13px; }
 }
 
-/* ---- 动效：展开窗口像系统窗口那样从小放大 ---- */
+/* ---- 动效：平静。淡入淡出、短距离的滑动，匀速地停下来，没有回弹；
+        窗口像系统窗口那样从小放大，菜单几乎是直接出现的（系统菜单就是这样） ---- */
+:root[data-theme="frosted"] { --spring: cubic-bezier(0.25, 0.1, 0.25, 1); --ease: cubic-bezier(0.25, 0.1, 0.25, 1); }
 @keyframes frosted-window-in { from { opacity: 0; transform: scale(0.86); } 70% { opacity: 1; } }
-:root[data-theme="frosted"] .modal { animation-name: frosted-window-in; }
+@keyframes frosted-window-out { to { opacity: 0; transform: scale(0.96); } }
+@keyframes frosted-fade { from { opacity: 0; } }
+@keyframes frosted-drop { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes frosted-sheet { from { opacity: 0; transform: translateY(-14px); } }
+
+/* 页面切换是交叉淡入；卡片一张张淡出来（只动透明度，位移留给拖拽排序的代码） */
+:root[data-theme="frosted"] .main > div { animation: frosted-fade 0.32s ease-out; }
+:root[data-theme="frosted"] .grid-item > .card,
+:root[data-theme="frosted"] .about-card { animation-name: frosted-fade; animation-duration: 0.5s; animation-timing-function: ease-out; }
+/* 悬停：面板慢慢亮一点、影子深一点，像窗口变成活跃的 */
+@media (hover: hover) {
+  :root[data-theme="frosted"] .card:hover { box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.28), 0 6px 20px rgba(0, 0, 0, 0.16); }
+}
+
+:root[data-theme="frosted"] .modal { animation: frosted-window-in 0.28s var(--ease-calm, ease-out); }
+:root[data-theme="frosted"] .modal-backdrop.closing .modal { animation: frosted-window-out 0.18s ease-in forwards; }
+:root[data-theme="frosted"] .modal-backdrop, :root[data-theme="frosted"] .prompt-overlay { animation: frosted-fade 0.25s ease-out; }
+/* 输入框是从上面滑下来的一张纸（sheet） */
+:root[data-theme="frosted"] .prompt-box { animation: frosted-sheet 0.26s ease-out; }
+:root[data-theme="frosted"] .card-menu-pop { animation: frosted-fade 0.1s ease-out; }
+:root[data-theme="frosted"] .spark-tooltip { animation: frosted-fade 0.16s ease-out; }
+:root[data-theme="frosted"] .custom-range { animation: frosted-drop 0.24s ease-out; }
+
+/* 控件：只换颜色，按下去变暗，不缩放 */
+:root[data-theme="frosted"] .time-presets button,
+:root[data-theme="frosted"] .seg button,
+:root[data-theme="frosted"] .icon-btn,
+:root[data-theme="frosted"] .chip,
+:root[data-theme="frosted"] .copy-row button {
+  transition: background-color 0.22s ease-out, color 0.22s ease-out, border-color 0.22s ease-out, filter 0.12s ease-out, opacity 0.22s ease-out;
+}
+:root[data-theme="frosted"] .time-presets button:active,
+:root[data-theme="frosted"] .icon-btn:active,
+:root[data-theme="frosted"] .chip:active,
+:root[data-theme="frosted"] .copy-row button:active,
+:root[data-theme="frosted"] .seg button:active { transform: none; filter: brightness(0.86); }
+/* 设置图标：慢慢转过去，不弹 */
+:root[data-theme="frosted"] .settings-icon { transition: transform 0.45s ease-in-out; }
+/* 开关：圆钮匀速滑过去，轨道的颜色跟着淡过去；按住时圆钮拉长一点 */
+:root[data-theme="frosted"] .toggle { transition: background-color 0.3s ease-out; }
+:root[data-theme="frosted"] .toggle .knob { transition: left 0.26s ease-out, width 0.2s ease-out; }
 :root[data-theme="frosted"] .toggle:active .knob { width: 25px; }
 :root[data-theme="frosted"] .toggle.on:active .knob { left: 13.5px; }
-@media (max-width: 640px), (max-height: 480px) { :root[data-theme="frosted"] .modal { animation-name: sheet-in; } }
+@media (max-width: 640px), (max-height: 480px) {
+  :root[data-theme="frosted"] .modal { animation-name: sheet-in; }
+  :root[data-theme="frosted"] .modal-backdrop.closing .modal { animation-name: sheet-out; }
+}

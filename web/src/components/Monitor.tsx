@@ -1,4 +1,4 @@
-import { tr } from '../i18n'
+import { isZh, tr } from '../i18n'
 // Monitor 页：Strata 复刻布局（DESIGN §6）——2 大卡 + 小卡网格（R2 扩到 13 卡 + 自定义序列卡）。
 
 // R2.1：per-interface 网络分解、内存分解条、负载平均、热状态、磁盘容量卡、逐盘 IO、风扇全量、
@@ -8,6 +8,8 @@ import { tr } from '../i18n'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { fanSeries } from '../fans'
 import { api } from '../api'
+import { fanIndexOf, seriesAvailable, seriesInfo, seriesLabel, seriesValue, type SeriesGroup } from '../series'
+import { reducedMotion, reorderSpring, settleFrames } from '../motion'
 import { IS_PANEL } from '../panel'
 import { currentRange, useStore } from '../store'
 import type { DiskDevIo, Frame } from '../types'
@@ -18,6 +20,14 @@ import {
   IconBattery, IconCpu, IconDisk, IconFan, IconGpu, IconMem, IconNet, IconPower, IconTemp,
 } from './icons'
 
+const GROUP_ICONS: Record<SeriesGroup, typeof IconCpu> = {
+  cpu: IconCpu, gpu: IconGpu, mem: IconMem, disk: IconDisk, net: IconNet,
+  power: IconPower, temp: IconTemp, fan: IconFan, batt: IconBattery, sys: IconCpu,
+}
+const GROUP_COLORS: Record<SeriesGroup, string> = {
+  cpu: 'var(--green)', gpu: 'var(--blue)', mem: 'var(--green)', disk: 'var(--blue)', net: 'var(--blue)',
+  power: 'var(--amber)', temp: 'var(--amber)', fan: 'var(--blue)', batt: 'var(--green)', sys: 'var(--blue)',
+}
 const GREEN = 'var(--green)'
 const AMBER = 'var(--amber)'
 const BLUE = 'var(--blue)'
@@ -55,6 +65,7 @@ const FRAME_SERIES: Record<string, (f: Frame) => number | null> = {
   'gpu.util': (f) => f.gpu.util,
   'gpu.power_w': (f) => f.gpu.power_w,
   'gpu.temp_c': (f) => f.gpu.temp_c,
+  'ane.util': (f) => f.ane.util,
   'ane.power_w': (f) => f.ane.power_w,
   'mem.used_gb': (f) => f.mem.used_gb,
   'mem.pressure': (f) => (f.mem.pressure === 'critical' ? 2 : f.mem.pressure === 'warn' ? 1 : 0),
@@ -73,6 +84,9 @@ const FRAME_SERIES: Record<string, (f: Frame) => number | null> = {
   'batt.pct': (f) => f.battery?.pct ?? null,
   'batt.health_pct': (f) => f.battery?.health_pct ?? null,
   'batt.rate_w': (f) => f.battery?.rate_w ?? null,
+  'batt.charging': (f) => (f.battery ? (f.battery.charging ? 1 : 0) : null),
+  'self.cpu_pct': (f) => f.selfmon?.cpu_pct ?? null,
+  'self.rss_mb': (f) => f.selfmon?.rss_mb ?? null,
   'fan.rpm': (f) => f.fans.find(fan => fan.name === 'Fan 0')?.rpm ?? null,
   'ssd.temp_c': (f) => (f.ssds ?? []).reduce((m: number | null, s) => (s.temp_c != null ? (m == null ? s.temp_c : Math.max(m, s.temp_c)) : m), null),
   'ssd.pct_used': (f) => (f.ssds ?? []).reduce((m: number | null, s) => (s.pct_used != null ? (m == null ? s.pct_used : Math.max(m, s.pct_used)) : m), null),
@@ -283,7 +297,10 @@ export function Monitor() {
 
   const cur = snapshot
   const latest = (name: string): number | null => {
-    if (frame && Date.now() - frame.ts_ms <= 3000 && FRAME_SERIES[name]) return FRAME_SERIES[name](frame)
+    if (!frame || Date.now() - frame.ts_ms > 3000) return null
+    if (FRAME_SERIES[name]) return FRAME_SERIES[name](frame)
+    const fan = fanIndexOf(name)
+    if (fan != null) return frame.fans.find((f) => f.name === `Fan ${fan}`)?.rpm ?? null
     return null
   }
 
@@ -411,9 +428,9 @@ export function Monitor() {
     const v = config?.card_sizes?.[id]
     return v != null ? Math.min(2, Math.max(0, Math.floor(v))) : (DEFAULT_SIZES[id] ?? 0)
   }
-  // 补20：分核心类型 / 逐核心·分类型 强制 CPU 卡特大档（双图要高度才放得下）；
-  // 逐核心·全部 保持档位定高，内部 16 行细图改可滚动 list（不撑高网格行）。
-  const effSize = (id: string) => (id === 'cpu' && (mode === 'type' || mode === 'core-type') ? 2 : sizeOf(id))
+  // CPU 卡的高度：只有“逐核心·全部”固定用双倍高（一核一行，单倍高放不下）；
+  // 其余三种模式都可以是单倍高（用户反馈 2026-12-30）——单倍高时几张图横着并排，双倍高时上下排。
+  const effSize = (id: string) => (id === 'cpu' && mode === 'core-all' && !IS_PANEL ? 2 : sizeOf(id))
 
   const patchCards = (next: { card_order?: string[]; card_sizes?: Record<string, number>; cpu_display_mode?: string }) => {
     api.setConfig(next).then(setConfig).catch(() => {})
@@ -425,9 +442,9 @@ export function Monitor() {
     return {
       items: [
         { label: tr('Total utilization', '总利用率'), active: mode === 'total', onClick: () => patchCards({ cpu_display_mode: 'total' }) },
-        { label: `${tr('By core type (', '分核心类型（')}${groupsByLevel.map((g) => g.label).join('/') || 'P/E'}${tr(')', '）')}`, active: mode === 'type', onClick: () => patchCards({ cpu_display_mode: 'type' }) },
+        { label: tr('By core type', '分核心类型'), active: mode === 'type', onClick: () => patchCards({ cpu_display_mode: 'type' }) },
         { label: tr('Per core by type', '逐核心·分类型'), active: mode === 'core-type', onClick: () => patchCards({ cpu_display_mode: 'core-type' }) },
-        { label: tr('All cores (individual charts)', '逐核心·全部（单图）'), active: mode === 'core-all', onClick: () => patchCards({ cpu_display_mode: 'core-all' }) },
+        { label: tr('All cores', '逐核心·全部'), active: mode === 'core-all', onClick: () => patchCards({ cpu_display_mode: 'core-all' }) },
       ],
     }
   }
@@ -439,26 +456,46 @@ export function Monitor() {
   const dragSrc = useRef<string | null>(null)
   const dragPending = useRef<{ id: string; x: number; y: number } | null>(null)
   const lastDragEnd = useRef(0)
-  // 拖拽动画（2026-12-30 重做）：
-  //   · 格子（.grid-item）留在网格里当落点，里面的卡片（.card）用 transform 浮起来跟着光标；
-  //   · 光标移到别的卡片上就实时换位（乐观序 orderOpt），其余卡片用 FLIP 滑着让位；
-  //   · 松手后卡片从手里的位置飞进落点，而不是先弹回原位再滑过去。
+  // 拖拽动画（2026-12-30 第二次重做，用户反馈“还是过于生硬”）：
+  //   · 格子（.grid-item）留在网格里当落点，里面的卡片（.card）浮起来跟着光标——每帧朝光标靠近一截，
+  //     有一点惯性；横向甩得快时顺势倾斜，停下来回正；
+  //   · 光标移到别的卡片上就实时换位（乐观序 orderOpt），其余卡片用弹簧动画滑着让位，离得远的晚一点动；
+  //   · 让位动画被下一次换位打断时，从卡片“此刻看上去在哪”接着走（rectsNow 每帧记录），不会跳一下；
+  //   · 松手后卡片从手里的位置用同一根弹簧落进格子。
   const itemRefs = useRef(new Map<string, HTMLDivElement>())
+  /** 每张卡此刻看上去的位置（含进行中的动画）。有动画或在拖的时候每帧更新，否则每次渲染更新 */
   const prevRects = useRef(new Map<string, DOMRect>())
   const drag = useRef<{
     id: string; el: HTMLDivElement; card: HTMLElement
     grabX: number; grabY: number          // 抓住卡片的哪个位置（相对卡片左上角）
     x: number; y: number                  // 光标最新位置
+    fx: number; fy: number; tilt: number; at: number // 浮起的卡片此刻的位置（视口坐标）、倾角、上一帧的时间
     swapX: number; swapY: number; swapAt: number // 上一次换位时的光标位置和时间，防止来回抖
     undo: string // 上一次换位之前的顺序：光标没怎么动就别换回去
     startOrder: string; raf: number
   } | null>(null)
-  /** 让浮起的卡片待在光标下：落点格子换了位置（换位、滚动）之后都要重算 */
-  const placeFloat = () => {
+  /** 把浮起的卡片画在 (fx, fy)：落点格子换了位置（换位、滚动）之后要重算，卡片在屏幕上不动 */
+  const renderFloat = () => {
     const d = drag.current
     if (!d) return
     const slot = d.el.getBoundingClientRect()
-    d.card.style.transform = `translate(${(d.x - d.grabX - slot.left).toFixed(1)}px, ${(d.y - d.grabY - slot.top).toFixed(1)}px)`
+    d.card.style.transform = `translate(${(d.fx - slot.left).toFixed(1)}px, ${(d.fy - slot.top).toFixed(1)}px) rotate(${d.tilt.toFixed(2)}deg)`
+  }
+  /** 每帧：朝光标靠近一截，按横向速度定倾角 */
+  const stepFloat = () => {
+    const d = drag.current
+    if (!d) return
+    const now = performance.now()
+    const dt = Math.min(64, Math.max(1, now - d.at))
+    d.at = now
+    const still = reducedMotion()
+    const k = still ? 1 : 1 - Math.exp(-dt / 50)
+    const before = d.fx
+    d.fx += (d.x - d.grabX - d.fx) * k
+    d.fy += (d.y - d.grabY - d.fy) * k
+    const want = still ? 0 : Math.max(-6, Math.min(6, ((d.fx - before) / dt) * 7))
+    d.tilt += (want - d.tilt) * (1 - Math.exp(-dt / 120))
+    renderFloat()
   }
 
   const measureRects = () => {
@@ -466,39 +503,83 @@ export function Monitor() {
     itemRefs.current.forEach((el, id) => { if (el) next.set(id, el.getBoundingClientRect()) })
     return next
   }
+  // 有动画在跑（或正在拖 / 正在调大小）时每帧记一次各卡片看上去的位置
+  const tracking = useRef({ until: 0, raf: 0 })
+  const trackRects = (ms: number) => {
+    const t = tracking.current
+    t.until = Math.max(t.until, performance.now() + ms)
+    if (t.raf) return
+    const tick = () => {
+      prevRects.current = measureRects()
+      t.raf = performance.now() < t.until || drag.current ? requestAnimationFrame(tick) : 0
+    }
+    t.raf = requestAnimationFrame(tick)
+  }
+  useEffect(() => () => cancelAnimationFrame(tracking.current.raf), [])
+  /** 调大小松手后，卡片先保持手里的尺寸，等新档位生效（下一次版面变化）再放开 */
+  const heldSize = useRef<{ card: HTMLElement; timer: number } | null>(null)
+  const releaseHeldSize = () => {
+    const h = heldSize.current
+    if (!h) return
+    heldSize.current = null
+    window.clearTimeout(h.timer)
+    h.card.style.flex = ''
+    h.card.style.width = ''
+    h.card.style.height = ''
+    h.card.style.transition = ''
+  }
+  // 进场动画只在刚打开页面时播一次。之后换位时 React 会把卡片的 DOM 节点挪位置，浏览器会把挪过的节点的
+  // CSS 动画从头再播——让位的卡片会“闪一下再淡入”。播完就标记 entered，样式里据此关掉进场动画。
+  // 一开始拖也立刻标记（进场还没播完就上手拖的情况）。
+  const [entered, setEntered] = useState(false)
+  const hasCards = snapshot != null
+  useEffect(() => {
+    if (!hasCards) return
+    const t = window.setTimeout(() => setEntered(true), 1200)
+    return () => window.clearTimeout(t)
+  }, [hasCards])
+  const setEnteredRef = useRef(setEntered)
+  setEnteredRef.current = setEntered
   const flipKeyRef = useRef<string | null>(null)
-  // FLIP：卡片顺序或大小档位真的变了才做（每秒的数据刷新不算）。正在拖的那张不参与——
-  // 它的格子直接到新位置，卡片由 placeFloat 留在光标下。
+  // 版面变了（卡片顺序、大小档位——每秒的数据刷新不算）：每张卡从“刚才看上去的位置”用弹簧滑到新位置。
+  // 正在拖的那张不参与——它的格子直接到新位置，卡片由 renderFloat 留在原地。
   useLayoutEffect(() => {
-    const next = measureRects()
-    const key = visible.join('|') + '#' + visible.map((id) => sizeOf(id)).join('')
+    const key = visible.join('|') + '#' + visible.map((id) => effSize(id)).join('')
     const keyChanged = flipKeyRef.current !== key
     flipKeyRef.current = key
-    if (keyChanged) {
-      itemRefs.current.forEach((el, id) => {
-        if (id === drag.current?.id) return
-        const prev = prevRects.current.get(id)
-        const now = next.get(id)
-        if (!prev || !now) return
-        const dx = prev.left - now.left
-        const dy = prev.top - now.top
-        const sx = prev.width / Math.max(1, now.width)
-        const sy = prev.height / Math.max(1, now.height)
-        const moved = Math.abs(dx) >= 1 || Math.abs(dy) >= 1
-        const scaled = Math.abs(sx - 1) > 0.01 || Math.abs(sy - 1) > 0.01
-        if (!moved && !scaled) return
-        el.style.transition = 'none'
-        el.style.transformOrigin = '0 0'
-        el.style.transform = `translate(${dx}px, ${dy}px) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`
-        void el.offsetHeight // reflow：先应用反变换
-        el.style.transition = 'transform 0.34s cubic-bezier(0.22, 0.9, 0.3, 1)'
-        el.style.transform = ''
-      })
-      placeFloat()
-      // 动画进行中量到的是半路的位置，记成终点位置：下一次换位从“看到的地方”出发靠的是
-      // 浏览器对 transform 的过渡接续，不靠这里
+    if (!keyChanged) {
+      if (!tracking.current.raf) prevRects.current = measureRects()
+      return
     }
-    prevRects.current = next
+    const resized = heldSize.current != null
+    releaseHeldSize()
+    const dragId = drag.current?.id
+    const items = [...itemRefs.current].filter(([id, el]) => el && id !== dragId)
+    // 先停掉还没走完的让位动画，量出每张卡在新版面里真正的位置
+    for (const [, el] of items) el.getAnimations().forEach((a) => { if (a.id === 'reflow') a.cancel() })
+    const layout = measureRects()
+    const from = prevRects.current
+    prevRects.current = layout
+    // 页面刚打开的那一会儿（配置、硬盘列表陆续到，版面还在定型）不滑：卡片直接出现在该在的位置
+    if (reducedMotion() || (!entered && !resized && !dragId)) { renderFloat(); return }
+    const s = reorderSpring()
+    const origin = dragId ? layout.get(dragId) : undefined
+    for (const [id, el] of items) {
+      const prev = from.get(id)
+      const now = layout.get(id)
+      if (!prev || !now) continue // 新出现的卡片走进场动画
+      const dx = prev.left - now.left
+      const dy = prev.top - now.top
+      const sx = prev.width / Math.max(1, now.width)
+      const sy = prev.height / Math.max(1, now.height)
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1 && Math.abs(sx - 1) <= 0.01 && Math.abs(sy - 1) <= 0.01) continue
+      // 离落点近的先让，远的晚一点：一圈一圈荡开
+      const delay = origin ? Math.min(70, Math.hypot(now.left - origin.left, now.top - origin.top) / 14) : 0
+      el.style.transformOrigin = '0 0'
+      el.animate(settleFrames(s, { dx, dy, sx, sy }), { duration: s.duration, delay, fill: 'backwards', id: 'reflow' })
+    }
+    renderFloat()
+    trackRects(s.duration + 150)
   })
 
   // window mousemove/mouseup 常挂（不随 dragging 状态挂/摘）：快速拖拽时 React effect
@@ -509,6 +590,8 @@ export function Monitor() {
   patchCardsRef.current = patchCards
   const setOrderOptRef = useRef(setOrderOpt)
   setOrderOptRef.current = setOrderOpt
+  const releaseHeldSizeRef = useRef(releaseHeldSize)
+  releaseHeldSizeRef.current = releaseHeldSize
   // 大小调整（补14）：右下角手柄拖拽。补15：拖动中卡片宽高 1:1 跟手（内联 px，
   // 夹在档位边界内），松手按最终尺寸定档 → FLIP 从跟手尺寸平滑动画到档位尺寸。
   const resizeState = useRef<{
@@ -596,9 +679,9 @@ export function Monitor() {
         if (speed) {
           const before = main.scrollTop
           main.scrollTop += Math.max(-18, Math.min(18, speed))
-          if (main.scrollTop !== before) placeFloat()
         }
       }
+      stepFloat()
       // 每帧都看一眼：光标停在目标卡片上不动（换位的冷却时间刚好没过）时，也能在冷却结束后换过去
       reorderUnderPointer()
       d.raf = requestAnimationFrame(autoScroll)
@@ -613,21 +696,25 @@ export function Monitor() {
       cancelAnimationFrame(d.raf)
       d.el.style.pointerEvents = ''
       const { el, card } = d
-      if (fly) {
-        // 落地期间格子要压在别的卡片上面；.dragging 类马上就摘了，这里用内联样式顶一会儿
+      const slot = el.getBoundingClientRect()
+      const rest = { dx: d.fx - slot.left, dy: d.fy - slot.top, tilt: d.tilt, lift: 1.035 }
+      card.style.transform = ''
+      // 取消（Esc / 松手事件丢了）：顺序没动过就和正常松手一样落回格子；动过的话顺序马上会退回去，
+      // 这张卡的格子也跟着走——把它“刚才看上去的位置”记成手里的位置，让版面变化的弹簧动画把它送回去
+      const moved = visibleRef.current.join('|') !== d.startOrder
+      if (!fly && moved) prevRects.current.set(d.id, new DOMRect(d.fx, d.fy, slot.width, slot.height))
+      if ((fly || !moved) && !reducedMotion()) {
+        // 落地：从手里的位置用弹簧落进格子。期间格子要压在别的卡片上面；.dragging 类马上就摘了，用内联样式顶一会儿
+        const s = reorderSpring()
         el.style.position = 'relative'
         el.style.zIndex = '60'
-        card.style.transition = 'transform 0.34s cubic-bezier(0.22, 0.9, 0.3, 1.12), scale 0.24s ease-out, rotate 0.24s ease-out, box-shadow 0.24s ease-out'
-        card.style.transform = ''
-        window.setTimeout(() => {
+        card.getAnimations().forEach((a) => { if (a.id === 'land') a.cancel() })
+        const landing = card.animate(settleFrames(s, rest), { duration: s.duration, id: 'land' })
+        landing.onfinish = landing.oncancel = () => {
           if (drag.current?.el === el) return // 又被拖起来了
-          card.style.transition = ''
           el.style.position = ''
           el.style.zIndex = ''
-        }, 380)
-      } else {
-        card.style.transition = ''
-        card.style.transform = ''
+        }
       }
       setDragging(null)
       lastDragEnd.current = Date.now()
@@ -663,8 +750,8 @@ export function Monitor() {
       }
       const d = drag.current
       if (d) {
+        // 位置由每帧的 stepFloat 跟上，这里只记光标
         d.x = e.clientX; d.y = e.clientY
-        placeFloat()
         reorderUnderPointer()
         return
       }
@@ -678,11 +765,16 @@ export function Monitor() {
         dragSrc.current = p.id
         drag.current = {
           id: p.id, el, card, grabX: p.x - r.left, grabY: p.y - r.top, x: e.clientX, y: e.clientY,
+          // 从卡片原来的位置出发，朝光标靠过去（不是一下子跳到光标下）
+          fx: r.left, fy: r.top, tilt: 0, at: performance.now(),
           swapX: p.x, swapY: p.y, swapAt: 0, undo: '', startOrder: visibleRef.current.join('|'), raf: 0,
         }
         el.style.pointerEvents = 'none' // elementFromPoint 能看穿浮起的卡片找到下面那张
+        card.getAnimations().forEach((a) => { if (a.id === 'land') a.cancel() })
+        setEnteredRef.current(true)
         setDragging(p.id)
-        placeFloat()
+        renderFloat()
+        trackRects(0)
         drag.current.raf = requestAnimationFrame(autoScroll)
       }
     }
@@ -692,19 +784,31 @@ export function Monitor() {
       if (rs) {
         resizeState.current = null
         const liveRect = rs.card.getBoundingClientRect()
-        rs.card.style.flex = ''
-        rs.card.style.width = ''
-        rs.card.style.height = ''
-        rs.card.style.transition = ''
         rs.guide.remove()
         rs.tip.remove()
-        prevRects.current.set(rs.id, liveRect)
         lastDragEnd.current = Date.now()
+        const clear = () => {
+          rs.card.style.flex = ''
+          rs.card.style.width = ''
+          rs.card.style.height = ''
+          rs.card.style.transition = ''
+        }
         if (rs.tier !== (configSizesRef.current[rs.id] ?? DEFAULT_SIZES[rs.id] ?? 0)) {
-          patchCardsRef.current({ card_sizes: { ...configSizesRef.current, [rs.id]: rs.tier } })
-        } else {
-          // 档位没变也刷一次 rect 记录，避免下次 FLIP 拿 stale prev
+          // 换档：卡片保持手里的尺寸，等新档位生效时（版面变化的那一刻）再放开，从这个尺寸弹到档位尺寸——
+          // 中间不闪回旧尺寸。保存失败的话半秒后自己放开。
+          releaseHeldSizeRef.current()
+          heldSize.current = { card: rs.card, timer: window.setTimeout(() => releaseHeldSizeRef.current(), 600) }
           prevRects.current.set(rs.id, liveRect)
+          patchCardsRef.current({ card_sizes: { ...configSizesRef.current, [rs.id]: rs.tier } })
+        } else if (reducedMotion()) {
+          clear()
+        } else {
+          // 档位没变：从手里的尺寸弹回原尺寸
+          clear()
+          const home = rs.card.getBoundingClientRect()
+          rs.card.style.transformOrigin = '0 0'
+          const s = reorderSpring()
+          rs.card.animate(settleFrames(s, { dx: 0, dy: 0, sx: liveRect.width / Math.max(1, home.width), sy: liveRect.height / Math.max(1, home.height) }), { duration: s.duration, id: 'land' })
         }
         return
       }
@@ -754,8 +858,6 @@ export function Monitor() {
     onMouseDown: (e: React.MouseEvent) => {
       if (e.button !== 0) return
       dragPending.current = { id, x: e.clientX, y: e.clientY }
-      // 起拖前重测旧位置：滚动后 prevRects 可能过期，让位动画会算错起点
-      prevRects.current = measureRects()
     },
     // 拖放结束后 400ms 内的 click 吞掉，避免误展开卡片
     onClickCapture: (e: React.MouseEvent) => {
@@ -1051,25 +1153,36 @@ export function Monitor() {
     ? visible.flatMap((id, i, arr) => !id.startsWith('disk-') ? [id] : arr.findIndex((x) => x.startsWith('disk-')) === i ? ['disks'] : [])
     : visible
 
-  // 自定义序列卡（R2.3 元功能）
+  // 附加指标卡：设置页“卡片 → 附加指标卡”里选的指标，一项一张卡。名字、单位、图标都按指标来（series.ts）。
   // 没有的硬件不出卡：与风扇卡 / 电池卡同一条规则（以前选过 fan.rpm 的配置换到无风扇机型上也不显示）
-  const hasHardware = (s: string) => !cur || ((!s.startsWith('fan.') || fans.length > 0) && (!s.startsWith('batt.') || batt != null))
-  const customCards = (config?.custom_series ?? []).filter((s) => FRAME_SERIES[s] && hasHardware(s)).map((name) => {
-    const v = latest(name) ?? hist?.[name]?.at(-1)?.[1]
-    return (
+  const zh = isZh()
+  const customCards = (config?.custom_series ?? []).flatMap((name) => {
+    const info = seriesInfo(name)
+    if (!info || !seriesAvailable(name, cur)) return []
+    const scale = info.scale ?? 1
+    const pts = points[name] ?? []
+    const shown = seriesValue(info, latest(name) ?? hist?.[name]?.at(-1)?.[1], zh)
+    const Icon = GROUP_ICONS[info.group]
+    return [(
       <Card
-        key={`custom-${name}`} id={`custom-${name}`} title={name} icon={<IconCpu />}
-        value={v != null && isFinite(v) ? (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(2)) : null}
-        points={points[name] ?? []} color={BLUE}
+        key={`custom-${name}`} id={`custom-${name}`} title={seriesLabel(info, cur?.device, zh)} icon={<Icon />}
+        value={shown.value} unit={shown.unit}
+        points={scale === 1 ? pts : pts.map((p) => ({ t: p.t, v: p.v * scale }))} color={GROUP_COLORS[info.group]}
+        formatValue={(v) => {
+          const f = seriesValue({ ...info, scale: 1 }, v, zh)
+          return f.value == null ? '—' : f.unit ? `${f.value}${f.unit === '%' || f.unit === '°C' ? '' : ' '}${f.unit}` : f.value
+        }}
+        yDomain={info.domain ?? (info.states ? [0, info.states.length - 1] : undefined)}
+        yFloor={info.domain || info.states ? undefined : 0}
         xDomain={xDomain}
       />
-    )
+    )]
   })
 
   return (
     <div>
       {/* 统一 4 列网格：大卡跨 2 列 → 第二行 GPU + 功耗 + 温度；整卡拖拽排序 */}
-      <div className="grid">
+      <div className={`grid${entered ? ' entered' : ''}`}>
         {shown.map((id) => {
           let node: ReactNode = null
           if (id === 'disks') {

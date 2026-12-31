@@ -18,7 +18,7 @@
   --track: #1c1e22;
   /* 补18：--bg2 此前只被引用没被定义 → 菜单/空槽全透明；补半透明毛玻璃菜单底 */
   --bg2: #1d2025;
-  --menu-bg: rgba(29, 32, 37, 0.85);
+  --menu-bg: rgba(29, 32, 37, 0.94);
   --radius: 16px;
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "PingFang SC", "Helvetica Neue", Arial, sans-serif;
   --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -33,7 +33,7 @@
   --text: #1a1c1e;
   --text2: #5f6368;
   --bg2: #eceef0;
-  --menu-bg: rgba(240, 242, 244, 0.85);
+  --menu-bg: rgba(240, 242, 244, 0.94);
   --track: #eef0f2;
 }
 
@@ -113,11 +113,29 @@ body {
 .grid-item.size-tall { grid-column: span 2; grid-row: span 2; }
 .grid-item.size-tall > .card { height: calc(var(--card-h-big) * 2 + var(--grid-gap)); }
 .grid-item.size-big { grid-column: span 2; }
-/* 补12：被拖卡浮起跟随光标（内联 transform/zIndex 由 JS 控制），原槽位留空 */
-/* 拖拽排序：格子留在原位当“落点”（虚线框），里面的卡片浮起来跟着光标；
-   其他卡片实时让位（Monitor 里的 FLIP），松手后卡片飞进落点。 */
-.grid-item.dragging { position: relative; z-index: 60; border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 9%, transparent); outline: 2px dashed color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: -2px; }
-.grid-item.dragging > .card { scale: 1.035; rotate: 1.2deg; box-shadow: 0 22px 44px rgba(0,0,0,0.45); cursor: grabbing; }
+/* 拖拽排序：格子留在原位当“落点”（一块淡淡的底 + 虚线框，淡入），里面的卡片浮起来跟着光标——
+   位置、惯性和倾角由 Monitor 每帧算（内联 transform），这里只管“拿起来”的放大和阴影。
+   其他卡片用弹簧动画让位（Monitor + motion.ts），手感由下面两个变量定：stiffness 越大越快，damping 越小回弹越明显。 */
+:root { --reorder-stiffness: 300; --reorder-damping: 28; }
+:root[data-theme="metal"] { --reorder-stiffness: 380; --reorder-damping: 36; }
+:root[data-theme="frosted"] { --reorder-stiffness: 300; --reorder-damping: 31; }
+:root[data-theme="glass"] { --reorder-stiffness: 230; --reorder-damping: 22; }
+:root[data-theme="skeuo"] { --reorder-stiffness: 290; --reorder-damping: 24; }
+:root[data-theme="pink"] { --reorder-stiffness: 250; --reorder-damping: 17; }
+/* 落点画在格子自己身上（底色 + 虚线框，淡入）；各风格只换 background / outline-color */
+@keyframes slot-in { from { background-color: transparent; outline-color: transparent; } }
+.grid-item.dragging {
+  position: relative; z-index: 60; border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  outline: 2px dashed color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: -2px;
+  animation: slot-in 0.22s ease-out backwards;
+}
+.grid-item.dragging > .card {
+  scale: 1.035; box-shadow: 0 24px 48px rgba(0,0,0,0.42), 0 6px 14px rgba(0,0,0,0.22); cursor: grabbing;
+  transition: scale 0.22s var(--spring, ease-out), box-shadow 0.22s ease-out; will-change: transform;
+}
+/* 拖着的时候别的卡片不响应悬停，免得让位时一路闪 */
+.grid:has(.grid-item.dragging) .grid-item:not(.dragging) > .card { pointer-events: none; }
 .grid-item.dropping { position: relative; z-index: 60; }
 @media (max-width: 900px) {
   .grid { grid-template-columns: repeat(2, 1fr); }
@@ -163,6 +181,10 @@ body {
 .card-charts:not(.compact) .card-chart .spark { margin-top: 0; }
 .card-charts:not(.compact) .card-chart-label { position: absolute; top: 2px; right: 6px; z-index: 1; }
 .card-chart .spark { flex: 1 1 auto; min-width: 0; min-height: 0; height: auto !important; }
+/* 单倍高的卡片里（分核心类型 / 逐核心·分类型）：几张图横着并排，只有第一张带纵坐标 */
+.grid-item:not(.size-tall) .card-charts:not(.compact) { flex-direction: row; gap: 10px; }
+.grid-item:not(.size-tall) .card-charts:not(.compact) .card-chart { min-width: 0; }
+.grid-item:not(.size-tall) .card-charts:not(.compact) .card-chart + .card-chart .spark-yaxis { display: none; }
 .card-charts.compact .card-chart { flex: none; }
 /* 补21：细图行 spark 必须 flex 撑满卡宽（flex:none 会缩回 svg  intrinsic 300px → 右边空一大段） */
 .card-charts.compact .card-chart .spark { flex: 1 1 auto; min-width: 0; height: 18px !important; }
@@ -195,7 +217,9 @@ body {
   display: flex; align-items: baseline; gap: 6px;
 }
 .card.small .card-value { font-size: 30px; }
-.card .card-unit { font-size: 15px; color: var(--text2); font-weight: 500; }
+/* 单位不折行（“GB 可用 / 1.00 TB”折成两行很难看）；挤的时候让后面的健康度 / 温度省略 */
+.card .card-unit { font-size: 15px; color: var(--text2); font-weight: 500; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
+.card .card-value-meta { flex: 0 100 auto; }
 /* 多项读数按卡片可用宽度缩放，标签与下方曲线同色标记。 */
 .card:has(.readings, .cluster-values), .card[data-card="gpu"] { container-type: inline-size; }
 .readings {
@@ -384,6 +408,14 @@ body {
 .chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip-label { margin: 12px 0 6px; color: var(--text2); font-size: 12px; }
 .chip-label:first-of-type { margin-top: 0; }
+/* 附加指标卡：按类别分组，左边一列类别名 */
+.chip-groups { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 12px; align-items: baseline; }
+.chip-group { display: contents; }
+.chip-group-name { color: var(--text3, var(--text2)); font-size: 11.5px; white-space: nowrap; }
+@media (max-width: 520px) {
+  .chip-groups { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .chip-group-name { margin-top: 6px; }
+}
 /* 二选一的分段控件（浅色 / 深色） */
 .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--bg2); }
 .seg button {
@@ -459,10 +491,11 @@ button { font-family: var(--font); }
 .card-menu { margin-left: auto; position: relative; }
 .card-menu-btn { opacity: 0; font-size: 14px; line-height: 1; padding: 2px 6px; }
 .card:hover .card-menu-btn { opacity: 0.6; }
-.card-menu-btn:hover { opacity: 1 !important; }
-/* 补18：毛玻璃菜单底（半透明 + backdrop blur），不再全透明叠字 */
+.card-menu-btn:hover, .card-menu-btn.open { opacity: 1 !important; }
+/* 菜单画在 <body> 下（Card.tsx 的 portal），位置由 JS 给 top / right：压在所有卡片和图表上面，不会被盖住或裁掉。
+   底色接近不透明再加背景模糊，后面的曲线不会透上来和文字搅在一起 */
 .card-menu-pop {
-  position: absolute; right: 0; top: 100%; z-index: 30;
+  position: fixed; z-index: 70;
   background: var(--menu-bg);
   -webkit-backdrop-filter: blur(14px) saturate(1.4);
   backdrop-filter: blur(14px) saturate(1.4);
@@ -471,12 +504,14 @@ button { font-family: var(--font); }
   box-shadow: 0 6px 20px rgba(0,0,0,0.35);
 }
 .card-menu-pop button {
-  background: none; border: none; color: var(--text); text-align: left;
-  font-size: 12px; padding: 6px 8px; border-radius: 5px; cursor: pointer;
+  background: none; border: none; color: var(--text); text-align: left; white-space: nowrap;
+  display: flex; align-items: center; font-family: var(--font);
+  font-size: 12px; padding: 6px 10px 6px 6px; border-radius: 5px; cursor: pointer;
 }
 .card-menu-pop button:hover:not(:disabled) { background: var(--bg); }
 .card-menu-pop button:disabled { opacity: 0.35; cursor: default; }
 .card-menu-pop button.on { color: var(--accent); }
+.card-menu-pop .menu-check { display: inline-block; width: 16px; flex: none; }
 .card-menu-sep { display: block; height: 1px; background: var(--border); margin: 4px 2px; }
 
 .mem-bar {
@@ -623,6 +658,8 @@ button { font-family: var(--font); }
 /* 页面切换（监控 ↔ 设置，换界面风格也会重新进场）和卡片进场 */
 .main > div { animation: view-in var(--t-slow) var(--ease); }
 .grid-item > .card, .about-card { animation: card-in 0.36s var(--ease) backwards; }
+/* 进场只播一次：之后卡片换位（DOM 节点被挪动）不能再重播进场动画，否则让位的卡片会闪一下 */
+.grid.entered > .grid-item > .card, .grid.entered > .grid-item > .card::before, .grid.entered > .grid-item > .card::after { animation: none !important; }
 .grid-item:nth-child(2) > .card, .about-card:nth-child(2) { animation-delay: 30ms; }
 .grid-item:nth-child(3) > .card, .about-card:nth-child(3) { animation-delay: 60ms; }
 .grid-item:nth-child(4) > .card, .about-card:nth-child(4) { animation-delay: 90ms; }
@@ -635,6 +672,7 @@ button { font-family: var(--font); }
 
 /* 弹层：菜单从按钮处弹出，提示淡入，展开视图从被点的卡片放大出来（transform-origin 由 ExpandedView 设） */
 .card-menu-pop { animation: pop-in var(--t-fast) var(--ease); transform-origin: top right; }
+.card-menu-pop.up { transform-origin: bottom right; }
 .spark-tooltip { animation: fade-in 0.1s ease-out; }
 .modal-backdrop, .prompt-overlay { animation: fade-in var(--t) ease-out; }
 .modal { animation: modal-in 0.26s var(--ease); }
@@ -649,6 +687,63 @@ button { font-family: var(--font); }
 /* 系统设了“减弱动态效果”就全部收掉 */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0s !important; transition-duration: 0.01ms !important; }
+}
+
+/* ---- 登录页：别的设备打开网页时的第一屏。用的都是各风格已有的零件（设置卡片、输入框、按钮），所以每套风格下都是自己的样子 ---- */
+.login {
+  flex: 1 1 auto; min-height: 100%; display: flex; align-items: center; justify-content: center;
+  padding: max(24px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  box-sizing: border-box; overflow-y: auto;
+}
+.login-card { width: min(380px, 100%); display: flex; flex-direction: column; gap: 10px; padding: 26px 24px 20px; animation: pop-in 0.32s var(--spring) backwards; }
+.login-brand { font-size: 22px; font-weight: 700; letter-spacing: -0.3px; }
+.login-brand .dot { color: var(--accent); }
+.login-card h2 { font-size: 17px; font-weight: 600; margin: 6px 0 0; }
+.login-text { font-size: 13px; line-height: 1.5; color: var(--text2); margin: 0; }
+.login-label { font-size: 12px; color: var(--text2); margin-top: 6px; }
+.login-field { display: flex; gap: 8px; }
+.login-field input {
+  flex: 1 1 auto; min-width: 0; height: 38px; padding: 0 12px; box-sizing: border-box;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+  color: var(--text); font: 14px var(--mono, ui-monospace, "SF Mono", Menlo, monospace); letter-spacing: 0.2px;
+}
+.login-field input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.login-show {
+  flex: none; height: 38px; padding: 0 12px; border-radius: 8px; cursor: pointer;
+  background: var(--bg); border: 1px solid var(--border); color: var(--text2); font: inherit; font-size: 12px;
+}
+.login-show:hover { color: var(--text); }
+.login-error { font-size: 12.5px; line-height: 1.4; color: var(--red); animation: login-shake 0.32s var(--ease); }
+.login-error[role="status"] { color: var(--amber); animation: fade-in var(--t) ease-out; }
+@keyframes login-shake { 20% { transform: translateX(-5px); } 45% { transform: translateX(4px); } 70% { transform: translateX(-2px); } }
+.login-remember { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text2); cursor: pointer; margin-top: 2px; }
+.login-remember input { width: 15px; height: 15px; accent-color: var(--accent); margin: 0; }
+.login-submit.chip { height: 38px; justify-content: center; font-size: 14px; cursor: pointer; margin-top: 6px; font-family: var(--font); }
+.login-submit.chip:disabled { opacity: 0.45; cursor: default; }
+.login-host { font-size: 11px; color: var(--text2); opacity: 0.7; text-align: center; margin-top: 4px; font-variant-numeric: tabular-nums; }
+
+/* ---- 设置页：访问 token 列表 ---- */
+.tokens { margin-top: 12px; }
+.token-row { padding: 9px 0 8px; border-top: 1px solid var(--border); }
+.token-row.fresh { animation: token-fresh 1.6s var(--ease); }
+@keyframes token-fresh { from { background: color-mix(in srgb, var(--accent) 16%, transparent); } }
+.token-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; }
+.token-name { font-size: 13px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.token-meta { flex: none; font-size: 11px; color: var(--text2); white-space: nowrap; }
+.token-row .copy-row input { font-family: var(--mono, ui-monospace, "SF Mono", Menlo, monospace); }
+.token-actions { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; }
+.token-actions .link-btn { font-size: 12px; }
+.token-actions .link-btn:disabled { opacity: 0.4; cursor: default; }
+.token-actions .link-btn.danger:hover, .token-actions .link-btn.armed { color: var(--red); }
+.token-actions .link-btn.armed { font-weight: 600; }
+.token-new { border-top: 1px solid var(--border); padding-top: 10px; margin-top: 2px; }
+.token-new input { flex: 1 1 auto; min-width: 0; }
+.token-empty { margin: 0 0 8px; }
+@media (max-width: 560px) {
+  /* iOS 在输入框字号 <16px 时聚焦会整页放大 */
+  .login-field input, .token-new input, .token-row input { font-size: 16px; }
+  .token-head { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .token-meta { white-space: normal; }
 }
 
 /* ---- 菜单栏面板（点菜单栏图标弹出的小窗）：所有卡片排成一列，底部是“打开 / 退出” ---- */

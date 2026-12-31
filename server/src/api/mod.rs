@@ -28,9 +28,14 @@ pub struct AppState {
     pub last_snapshot: Mutex<Snapshot>,
     /// 配置每保存一次 +1，随快照和配置响应发给页面（见 Snapshot::config_rev）
     pub config_rev: std::sync::atomic::AtomicU64,
+    /// 每个访问 token 上次被用来通过鉴权的时间（token id → Unix 秒）。只记在内存里，设置页显示“上次使用”。
+    pub token_used: Mutex<std::collections::HashMap<String, i64>>,
     /// 本次启动带了 --lan：只对本进程生效，不写回 config.json。
     /// 以前 --lan 会持久化 lan_enabled=true，而界面已无关闭开关 → 用过一次就永久暴露。
     pub lan_override: bool,
+    /// 启动时给了 --require-token：本机（loopback）的请求也要出示 token。
+    /// 用在反向代理 / SSH 隧道后面——那里所有请求看上去都来自本机，不能再默认信任。
+    pub require_token: bool,
     /// 启动时给了 --bind：监听地址由用户指定，远程请求是否可达不归 LAN 开关管。
     pub bind_override: bool,
 }
@@ -47,6 +52,23 @@ impl AppState {
         self.bind_override || self.lan_effective()
     }
 
+    /// 这个连接不出示 token 就能用吗：只有本机的连接，而且没开 --require-token
+    pub fn trusted(&self, addr: &std::net::SocketAddr) -> bool {
+        addr.ip().is_loopback() && !self.require_token
+    }
+
+    /// 出示的密钥对应哪个 token（返回它的 id），顺手记下使用时间
+    pub fn check_token(&self, presented: &str) -> Option<String> {
+        let id = self.config.read().unwrap().token_matching(presented)?.id.clone();
+        self.token_used.lock().unwrap().insert(id.clone(), chrono::Utc::now().timestamp());
+        Some(id)
+    }
+
+    /// 这个 token 现在还有效吗（没被删，密钥也没轮换过）。已经连上的 WebSocket 每帧都问一次。
+    pub fn token_alive(&self, id: &str, secret: &str) -> bool {
+        self.config.read().unwrap().tokens.iter().any(|t| t.id == id && t.token == secret)
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         self.last_snapshot.lock().unwrap().clone()
     }
@@ -59,7 +81,7 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
         config.port = opts.port;
     }
     if let Some(t) = opts.token {
-        config.token = t;
+        config.set_command_line_token(&t);
     }
     config.save()?;
 
@@ -86,8 +108,10 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
         device: device.clone(),
         last_snapshot: Mutex::new(Snapshot::default()),
         config_rev: std::sync::atomic::AtomicU64::new(1),
+        token_used: Mutex::new(std::collections::HashMap::new()),
         lan_override: opts.lan,
         bind_override: opts.bind.is_some(),
+        require_token: opts.require_token,
     });
 
     // 重启自动注释（ROADMAP 功能 #10）：uptime < 1h → 写一条 kind=service 注释

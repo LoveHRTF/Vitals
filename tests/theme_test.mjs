@@ -3,7 +3,7 @@
 // 展开视图在任何风格下都只有关闭按钮；每套风格有自己的设置图标和字体；粉色里没有纯白；
 // 没有原生菜单的网页（局域网里的手机 / 浏览器）不用刷新也跟着桌面换风格。
 import assert from 'node:assert/strict'
-import { withUi } from './ui_fixture.mjs'
+import { menuOnTop, settle, withUi } from './ui_fixture.mjs'
 
 // 每套风格各自的"指纹"：换了风格这些计算样式必须真的变
 const THEMES = {
@@ -13,7 +13,6 @@ const THEMES = {
   frosted: { radius: '8px', valueFont: /^"?Helvetica Neue/i, bodyFont: /^"?Helvetica Neue/i, green: '#4cd964' },
   glass: { radius: '24px', valueFont: /^-apple-system/i, bodyFont: /^-apple-system/i, green: '#30d158' },
   skeuo: { radius: '9px', valueFont: /^"?Helvetica Neue/i, bodyFont: /^"?Helvetica Neue/i, green: '#5fd068' },
-  web: { radius: '10px', valueFont: /Inter/, green: '#34d399' },
   pink: { radius: '22px', valueFont: /^"?Fredoka/i, bodyFont: /^"?Fredoka/i, green: '#1fb894', scheme: 'light' },
 }
 
@@ -81,6 +80,7 @@ async function overflow(page) {
 await withUi(async page => {
   assert.equal((await config(page)).theme, 'classic', 'a fresh config starts on the classic theme')
   const icons = {}
+  const menus = {}
 
   for (const [theme, want] of Object.entries(THEMES)) {
     await setTheme(page, theme)
@@ -90,7 +90,9 @@ await withUi(async page => {
       await page.setViewportSize({ width: 1180, height: 760 })
       await page.goto('/')
       await page.locator('[data-card="cpu"] .spark-line').first().waitFor()
-      const got = await fingerprint(page)
+      // 刚起的测试服务头一两秒只有一个采样点，曲线会短暂画不出来：等它回来再取
+      let got = await fingerprint(page)
+      for (let i = 0; i < 20 && !got.line; i++) { await page.waitForTimeout(200); got = await fingerprint(page) }
       assert.equal(got.theme, theme, `${theme}: <html data-theme>`)
       assert.equal(got.radius, want.radius, `${theme}: card corner radius`)
       assert.match(got.valueFont, want.valueFont, `${theme}: number font`)
@@ -107,12 +109,42 @@ await withUi(async page => {
       assert.ok(dark ? got.luma.text > 0.75 : got.luma.text < 0.3, `${theme} ${scheme}: number colour luminance ${got.luma.text.toFixed(2)}`)
       assert.equal(got.line, 'var(--green)', 'card sparkline follows the theme colour')
 
+      // 卡片右上角的“⋯”菜单：每种风格、明暗两套下都完整地压在最上面（图表、别的卡片都盖不住它），
+      // 看得清，长相跟着风格走（六种风格各不相同），按 Esc 收起
+      {
+        const cpu = page.locator('[data-card="cpu"]')
+        await cpu.hover()
+        await cpu.locator('.card-menu-btn').click()
+        const pop = page.locator('.card-menu-pop')
+        await pop.waitFor()
+        await settle(page)
+        assert.deepEqual(await menuOnTop(page), { covered: [], inView: true, whole: true, readable: true, parent: 'BODY' }, `${theme} ${scheme}: card menu`)
+        assert.ok(await cpu.locator('.card-menu-btn.open').count(), `${theme} ${scheme}: the menu button stays lit while its menu is open`)
+        const look = await pop.evaluate(el => {
+          const style = getComputedStyle(el)
+          const item = getComputedStyle(el.querySelector('button:not(.on)'))
+          const luma = c => { const [r, g, b] = c.match(/[\d.]+/g).map(Number); return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 }
+          return { key: [style.borderRadius, style.backgroundColor, style.backgroundImage.slice(0, 40), style.boxShadow.slice(0, 60), item.fontFamily.slice(0, 20)].join('|'), text: luma(item.color), checked: el.querySelectorAll('button.on').length }
+        })
+        menus[`${theme} ${want.scheme ?? scheme}`] = look.key
+        assert.ok(dark ? look.text > 0.6 : look.text < 0.45 || theme === 'skeuo', `${theme} ${scheme}: menu text luminance ${look.text.toFixed(2)}`)
+        assert.equal(look.checked, 1, 'exactly one display mode is ticked')
+        await page.keyboard.press('Escape')
+        await pop.waitFor({ state: 'detached' })
+      }
+
       for (const width of [1180, 905, 700, 390]) {
         await page.setViewportSize({ width, height: 800 })
         await page.waitForTimeout(150)
         assert.deepEqual(await overflow(page), [], `${theme} ${scheme} at ${width}px`)
       }
     }
+  }
+
+  // 六种风格的菜单长得各不相同（同一明暗下两两比较）
+  for (const scheme of ['dark', 'light']) {
+    const looks = Object.entries(menus).filter(([k]) => k.endsWith(scheme)).map(([, v]) => v)
+    assert.equal(new Set(looks).size, looks.length, `card menus differ between themes (${scheme})`)
   }
 
   // 展开图（uPlot / canvas）的颜色取自当前风格，而不是写死
@@ -198,19 +230,23 @@ await withUi(async page => {
   assert.ok((await config(page)).rev > current.rev, 'saving bumps the config revision')
 
   // 原生菜单切换后只发一个事件，页面不刷新就换风格
-  await setTheme(page, 'web')
+  await setTheme(page, 'skeuo')
   await page.evaluate(() => window.dispatchEvent(new Event('vitals-config')))
-  await page.waitForFunction(() => document.documentElement.dataset.theme === 'web')
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'skeuo')
   await page.locator('[data-card="cpu"] .spark-line').first().waitFor()
-  assert.equal((await fingerprint(page)).radius, '10px', 'live switch restyles the cards')
+  assert.equal((await fingerprint(page)).radius, '9px', 'live switch restyles the cards')
 
   // 上次的风格记在浏览器里，首帧前就套上（不先闪一下默认风格）
   await page.reload()
-  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'web')
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'skeuo')
 
   // 不认识的名字不改配置
   await setTheme(page, 'windows-xp')
-  assert.equal((await config(page)).theme, 'web', 'unknown theme names are ignored')
+  assert.equal((await config(page)).theme, 'skeuo', 'unknown theme names are ignored')
+
+  // 删掉的“现代 Web”风格：存着它的配置回到默认风格
+  await setTheme(page, 'web')
+  assert.equal((await config(page)).theme, 'classic', 'the removed "web" theme falls back to classic')
 
   // 改名前按系统版本起的名字仍然认，存下来的是新名字
   await setTheme(page, 'aqua')
@@ -224,7 +260,7 @@ await withUi(async page => {
   // 明暗模式：默认跟随系统；设成浅色 / 深色后不管系统是什么都用设定的那一套
   const setScheme = color_scheme => page.request.post('/api/v1/config', { data: { color_scheme } })
   assert.equal((await config(page)).color_scheme, 'auto', 'a fresh config follows the system appearance')
-  for (const theme of ['classic', 'metal', 'frosted', 'glass', 'skeuo', 'web']) {
+  for (const theme of ['classic', 'metal', 'frosted', 'glass', 'skeuo']) {
     await setTheme(page, theme)
     for (const [system, setting, want] of [['dark', 'light', 'light'], ['light', 'dark', 'dark'], ['dark', 'auto', 'dark'], ['light', 'auto', 'light']]) {
       await setScheme(setting)

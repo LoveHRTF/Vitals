@@ -26,33 +26,34 @@ Mac 硬件监控 Dashboard（Strata 风格）：单个 Rust 二进制 `vitalsd`�
 - **时间范围**默认使用滚动的 5m 窗口。可选 15m、1h、6h、24h、7d、30d 或自定义区间。预设下主界面图表每 3 秒刷新，当前读数仍按秒更新。
 - **缺数据不连线**：App 没在运行、电脑睡眠、某个传感器那段时间读不到——图上那一段就是空的，不会用一根直线把前后两点连起来。判定：相邻两点的间隔超过正常采样间隔的 3 倍（且至少多 2 秒）算缺口（`web/src/gaps.ts`），卡片小图和展开图都在缺口处断开。服务启动时先空采一轮再开始记，所以每次启动不再多出一个 0。
 - **界面语言**默认英语。在 macOS 原生菜单栏打开 **Language**（界面是中文时叫 **语言**），选择 **English** 或 **简体中文**——语言名始终用它自己的文字。选择保存在本机配置中，即时生效。
-- **界面风格**六套，按设计语言命名，在原生菜单栏的 **Appearance**（中文界面下叫 **外观**）里切换，即时生效并保存（`config.theme`）。经局域网访问的手机 / 浏览器用的是同一套风格。
+- **界面风格**六套，按设计语言命名，在原生菜单栏的 **Appearance**（中文界面下叫 **外观**）里切换（Language 和 Appearance 排在菜单栏的最后，Help 之后），即时生效并保存（`config.theme`）。经局域网访问的手机 / 浏览器用的是同一套风格。
   | 菜单项 | `theme` | 样子 |
   |---|---|---|
-  | Default / 默认 | `classic` | 原有的深色卡片风格 |
-  | Frosted Glass / 毛玻璃 | `frosted` | OS X Yosemite 之后那一代：扁平控件、磨砂工具栏和窗口、半透明卡片压在柔和的彩色底上、Helvetica Neue 细体大数字 |
-  | Liquid Glass / 液态玻璃 | `glass` | 整条磨砂玻璃顶栏浮在内容上方，玻璃胶囊控件，半透明大圆角卡片，系统色，系统字体 SF Pro |
+  | Default / 默认 | `classic` | 深色（或浅色）仪表盘：页面后面两团很淡的环境光，卡片有自上而下的光泽、细边和分层阴影，图标坐在着色的小方块里，时间范围是一条分段槽、选中项是绿色渐变药丸 |
+  | Frosted Glass / 毛玻璃 | `frosted` | OS X Yosemite 之后那一代：一张浓郁的壁纸（天蓝、紫、金橙、绿、粉）透过哑光的半透明面板，面板带细颗粒、没有高光描边；扁平控件，发丝线分段控件配实心蓝选中项，Helvetica Neue 超细体大数字；动效平稳，不回弹 |
+  | Liquid Glass / 液态玻璃 | `glass` | 五色壁纸上浮着一片片玻璃：卡片有渐变的折射描边、顶部内发光和底部透镜阴影，进场和鼠标移上来时一道反光扫过；没有实心顶栏，时间范围是一粒浮着的玻璃胶囊，设置按钮是一颗玻璃珠；24px 大圆角，系统字体 SF Pro；动效带弹性，从模糊里凝出来 |
   | Classic Metal / 经典金属 | `metal` | OS X Lion 那一代：带细颗粒的金属渐变工具栏和标题栏、灰白小圆角按钮、Lucida Grande；浅灰窗口底色上一张张带标题栏的小窗口（鼠标移上去变成活跃窗口），展开视图是窗口。浅色是 Lion 本来的样子；深色是同一套造型换成石墨灰（Lion 没有深色模式，这一版是自己设计的） |
   | Skeuomorphic / 拟物 | `skeuo` | iOS 5 那一代：带光泽的蓝灰导航栏和白色浮雕字、细条纹底、白色圆角分组卡片配蓝灰小标题条、ON / OFF 滑动开关、有立体边的分段控件、Helvetica Neue 粗体数字；展开视图是从下面滑上来的一页，右上角一个蓝色“完成”。浅色是 iOS 5 本来的样子；深色是同一套造型换成黑色半透明导航栏和深色亚麻布（iOS 5 没有深色模式，这一版是自己设计的） |
-  | Modern Web / 现代 Web | `web` | 现代 Web 控制台：近黑 / 纯白中性底、发丝边框、大写小标题、小号数据文字等宽、点阵网格、选中态反色 |
   | Sakura Pink / 樱花粉 | `pink` | 粉色波点底、奶粉色大圆角贴纸卡片（没有纯白）、圆头胖字 Fredoka（随包内嵌）、药丸形控件、糖果色曲线、带回弹的动画。颜色主题，只有这一种配色 |
 
-  菜单里的顺序是：默认、经典金属、毛玻璃、液态玻璃、拟物、现代 Web、樱花粉。除了樱花粉这种颜色主题只有一种配色，其余六套都有明暗两套：默认跟随系统的浅色 / 深色外观，在设置页关掉“明暗跟随系统”后可以固定成浅色或深色（`color_scheme`：`auto` / `light` / `dark`）。字体跟各自的年代走（Lion = Lucida Grande，Yosemite = Helvetica Neue，液态玻璃 = SF Pro）；右上角的设置图标每套风格各画各的（Lion 的实心齿轮、Yosemite 的细齿齿轮、gearshape、粉色是一朵小花）。展开视图在任何风格下都只有关闭按钮，不能最小化或放大。改名前的 `aqua` / `macos27` 仍然认，会存成 `metal` / `glass`；`ios5` 存成 `skeuo`。风格只换样式（`web/src/themes/*.css` + 一组 CSS 变量），布局、卡片尺寸和功能完全相同；图表（canvas / uPlot）的颜色从当前风格的 CSS 变量读。
+  菜单里的顺序是：默认、经典金属、毛玻璃、液态玻璃、拟物、樱花粉。除了樱花粉这种颜色主题只有一种配色，其余五套都有明暗两套：默认跟随系统的浅色 / 深色外观，在设置页关掉“明暗跟随系统”后可以固定成浅色或深色（`color_scheme`：`auto` / `light` / `dark`）。字体跟各自的年代走（Lion = Lucida Grande，Yosemite = Helvetica Neue，液态玻璃 = SF Pro）；右上角的设置图标每套风格各画各的（Lion 的实心齿轮、Yosemite 的细齿齿轮、gearshape、粉色是一朵小花）。展开视图在任何风格下都只有关闭按钮，不能最小化或放大。改名前的 `aqua` / `macos27` 仍然认，会存成 `metal` / `glass`；`ios5` 存成 `skeuo`；已经删掉的“现代 Web”（`web`）存成 `classic`。风格只换样式（`web/src/themes/*.css` + 一组 CSS 变量），布局、卡片尺寸和功能完全相同；图表（canvas / uPlot）的颜色从当前风格的 CSS 变量读。
   网页（局域网里的手机 / 浏览器）上没有换风格的入口，但它始终和桌面一致：配置每次保存都会让版本号 `rev` +1，每秒的快照带着这个版本号（`config_rev`），页面发现不一致就重新取配置，所以桌面菜单一换，开着的网页约 1 秒内跟着换，不用刷新。
-- **动效**：展开卡片时窗口从被点的卡片位置放大出来，关闭时缩回；页面切换、菜单、开关、按钮、时间输入框都有过渡，每套风格的节奏不同（现代 Web 最快，粉色带回弹）。系统开了"减少动态效果"时全部关闭。
-- **拖拽排序**：按住卡片拖动，卡片浮起来跟着光标，原位留下虚线落点；光标移到哪张卡片上，其他卡片立刻滑开让位；松手后卡片飞进落点。拖到窗口上下边缘自动滚动，Esc 取消。
+- **动效**：展开卡片时窗口从被点的卡片位置放大出来，关闭时缩回；页面切换、卡片进场、菜单、提示框、开关、按钮、选中项都有过渡，每套风格各有各的性格——默认干脆利落（短促上浮、选中项轻轻一弹）；经典金属是 Lion 的做法（窗口放大弹出再缩回、卡片像小窗口一样放大出现、输入框像表单一样从顶上落下）；毛玻璃只淡入淡出、不回弹；液态玻璃带弹性，从模糊里凝出来；拟物是 iOS 5 的做法（设置页从右边推进来、返回时从左边弹回，菜单像气泡一样弹出）；樱花粉什么都带果冻回弹，菜单项一个个跳出来。卡片的进场动画只在打开页面时播一次。系统开了“减少动态效果”时全部关闭。
+- **拖拽排序**：按住卡片拖动，卡片浮起来带一点惯性地跟着光标，横向甩得快时顺势倾斜、停下来回正；原位留下淡入的虚线落点。光标移到哪张卡片上，其他卡片用弹簧动画滑开让位（离得近的先动，远的晚一点），上一次让位还没走完又换了一次时从当前位置接着走，不跳；松手后卡片用同一根弹簧落进落点。每套风格的弹簧手感不同（金属最硬、樱花粉最弹）。拖到窗口上下边缘自动滚动，Esc 取消（卡片滑回原位）。调整卡片大小松手后，卡片从手里的尺寸弹到档位尺寸。
+- **卡片菜单**：CPU 卡右上角的“⋯”切换显示方式（总利用率 / 分核心类型 / 逐核心·分类型 / 逐核心·全部）。菜单画在页面最上层（挂在 `<body>` 下），不会被图表或别的卡片盖住；靠近窗口底边时向上展开，页面滚动时跟着按钮走；每套风格各有自己的菜单样子。“逐核心·全部”固定用双倍高度，其余三种方式可以用单倍高度（多张图并排）。
 - **硬盘详情**点击硬盘卡片查看该盘的 SMART 状态、型号、序列号、固件、磨损、错误与累计读写、NVMe 健康日志或 ATA 属性表。底部可展开完整 JSON 报告。实际字段由设备、驱动和转接盒决定。
 - **历史保留**（`store/db.rs`）：三档 SQLite 宽表——raw 1s×24h → 降采样 1min×90d → 5min×1y。compaction 每小时跑一次：>24h 的 1s 折进 1m，再按 `log_retention_days`（About 页可改，**默认 7 天**）把三张表的过期数据全删。因此默认配置下 30d 预设只有最近 7 天有数据；保留时长调到 90 天以上才会用到 5min 档。`step=auto` 查询目标 ~600 点/序列，档位选择同时看范围长度与窗口新旧。
 - **注释**：手动注释（展开视图 Cmd+click 加点 / Cmd+drag 加区域）与系统注释（启动时 uptime < 1h 写一条重启记录）以图上垂直线 / 区域阴影呈现。**事件页已删**（用户反馈没用：顶栏按钮、Events 视图、About 入口全部移除）；旧库 `kind='alert'` 行保留但不返回。
 - **纵轴约定**：功耗 / 风扇 / 磁盘 / 网络 / 进程从 0 起；内存 0–总内存；CPU / GPU 利用率固定 0–100%；电池 0–100%。有固定上限的图（CPU / GPU 利用率 / 内存 / 电池）画上下限实线 + 每 20% 虚线网格（secondary 色）。温度卡 CPU + GPU 双线重叠；功耗卡整机面积主线 + CPU / GPU secondary 线；GPU 卡大数字 = 利用率。
-- **设置页**（五卡）：本机配置（名称/芯片/机型/核心/内存/存储/显示器/系统/序列号/运行时间/刷新率/FileVault）；外观与菜单栏（明暗跟随系统、Dock 图标、菜单栏读数、菜单栏面板；只在这台 Mac 上打开时显示，从别的设备访问时没有这一卡）；服务与访问（日志保留时长、**局域网访问开关**、端口、可复制的 LAN 地址与 token、mDNS 名）；卡片（主界面卡片 + 附加指标卡，点一下显示 / 不显示）；采集器诊断（每个 collector 状态、vitalsd 自身 CPU/RSS、特权助手状态与安装按钮、powermetrics 授权按钮）。开关的名字都是名词（“局域网访问”“菜单栏面板”），macOS 顶上那一条统一叫“菜单栏 / Menu bar”。**没有阈值编辑、没有通知渠道配置**——告警已删。
+- **设置页**（五卡）：本机配置（名称、机型、机型标识、型号、序列号、芯片、CPU 核心、图形处理器核心数与 Metal 版本、统一内存及其类型和厂商、存储、内置硬盘型号、每块显示器的名字 / 分辨率 / 刷新率、系统、内核、固件、网络名称、开机时间、运行时间、FileVault、系统完整性保护、激活锁；笔记本另有电池循环次数和健康度。读不到的项不列）；外观与菜单栏（明暗跟随系统、Dock 图标、菜单栏读数、菜单栏面板；只在这台 Mac 上打开时显示，从别的设备访问时没有这一卡）；服务与访问（日志保留时长、**局域网访问开关**、端口、可复制的 LAN 地址、mDNS 名、**访问 token 列表**——生成、显示、复制、复制登录链接、轮换、删除，只在这台 Mac 上打开时显示）；卡片（主界面卡片 + 附加指标卡，点一下显示 / 不显示；附加指标卡按 CPU / GPU 与神经引擎 / 内存 / 硬盘 / 网络 / 功耗 / 温度 / 风扇 / 电池 / 系统分组，共四十多项，每把风扇一项，本机没有的硬件不列；卡片上显示的是指标的名字和单位，不是序列名）；采集器诊断（每个 collector 状态、vitalsd 自身 CPU/RSS、特权助手状态与安装按钮、powermetrics 授权按钮）。开关的名字都是名词（“局域网访问”“菜单栏面板”），macOS 顶上那一条统一叫“菜单栏 / Menu bar”。**没有阈值编辑、没有通知渠道配置**——告警已删。
 - **菜单栏图标**：右键菜单是 打开 Vitals / 外观 / 语言 / 退出（外观和语言在这里也有一份，因为关掉 Dock 图标后 App 没有自己的菜单栏菜单）。菜单栏文字读数 "CPU 42% · MEM 18G"（2s 刷新）**默认关闭**，在设置页打开（`tray_readout`）。
 - **Dock 图标**：每套界面风格一张（明暗各一张，樱花粉一张），换风格、换明暗时 Dock 里的图标跟着换；和菜单栏图标是同一条心电线，只是材质不同。全部由 `node scripts/make-icons.mjs` 生成。设置页可以关掉 Dock 图标（`dock_icon`，默认开）：关掉后 App 只留在菜单栏，关主窗口只是收起，从菜单栏图标重新打开。App 内嵌的 server 出错会在 2s 后自动重启。
 - **菜单栏面板**（`tray_popover`，默认关，在设置页“菜单栏面板”打开）：开启后左键点菜单栏图标弹出一个小面板，用当前界面风格把所有卡片排成一列（只看，不能拖、不展开）。为了省纵向空间，一行放得下的读数都排在一行（CPU 的 S / P / W / °C 跟在大数字后面），所有硬盘合成一张“硬盘”卡、一块盘两行；底部是"打开 Vitals"和"退出"；右键仍是原来的菜单。点到面板外面就收起。
 - **前端健壮性**：ErrorBoundary 兜底 + JS 错误遥测（`POST /api/v1/client-log` → `client-errors.log`，512KB 轮转）；WS 断连 watchdog（断 >15s 且 snapshot API 活着 → 自动刷新页面，10 分钟内最多 3 次）；WS 指数退避重连。
 
-- **局域网访问**：About 页"服务与访问"卡里的"允许局域网访问"开关，即时生效并持久化。打开后同卡显示 LAN 地址、token 和 mDNS 名；关闭后已经连着的远程设备也立刻断开。托盘菜单里没有这一项。"开机自启"在界面上没有开关，只能通过命令行或 API 设置，见下文。
-- **手机 / 平板访问**：打开局域网访问后，用手机浏览器打开 `http://<LAN 地址>/?token=<token>`。≤560px 单列、561–900px 两列；顶栏时间预设单行横向滑动；展开视图占满整屏、关闭按钮钉在顶部；About 页单列。触屏上卡片菜单常显，拖拽排序和大小调整只在鼠标设备上提供（布局在 Mac 上调好，手机沿用）。
+- **局域网访问**：About 页“服务与访问”卡里的“局域网访问”开关，即时生效并持久化。打开后同卡显示 LAN 地址和 mDNS 名；关闭后已经连着的远程设备也立刻断开。托盘菜单里没有这一项。“开机自启”在界面上没有开关，只能通过命令行或 API 设置，见下文。
+- **登录与访问 token**：从别的设备打开页面，先看到的是登录页（跟着桌面的界面风格和语言），输入访问 token 才进入；没登录时页面不加载任何数据、不连数据流。可以勾“在这台设备上保持登录”（否则只在这个标签页有效），设置页底部可以退出登录。token 在这台 Mac 的设置页“服务与访问 → 访问 token”里管理：每个 token 是 32 个随机字节（256 位，来自系统随机源）的 base64 编码（URL 安全字母表、不带填充，43 个字符）；可以有多个（建议一台设备一个，起个名字），各自“轮换”（换成新的值，旧值立刻失效）或“删除”，不影响别的设备；被轮换 / 删除的 token 正在用的页面会在一秒内回到登录页。每个 token 显示生成日期和最近使用时间。“复制登录链接”给出带 `?token=` 的地址，打开后直接登录，地址栏里的 token 会被抹掉。一个 token 都没有时，别的设备无法登录。
+- **手机 / 平板访问**：打开局域网访问后，用手机浏览器打开 `http://<LAN 地址>/`，在登录页粘贴 token（或直接打开设置页里复制的登录链接）。≤560px 单列、561–900px 两列；顶栏时间预设单行横向滑动；展开视图占满整屏、关闭按钮钉在顶部；About 页单列。触屏上卡片菜单常显，拖拽排序和大小调整只在鼠标设备上提供（布局在 Mac 上调好，手机沿用）。
 
 ## 构建
 
@@ -117,7 +118,7 @@ cd app && cargo tauri build
 ./target/release/vitalsd --install-service
 ./target/release/vitalsd --uninstall-service
 
-# 打印当前 token
+# 打印全部访问 token（一行一个）
 ./target/release/vitalsd --token
 ```
 
@@ -127,7 +128,8 @@ cd app && cargo tauri build
 |---|---|
 | `--port P` | 监听端口（默认 8787） |
 | `--bind ADDR` | 未开 LAN 时的绑定地址（形如 `127.0.0.1:8787`） |
-| `--token-value T` | 把 token 设为指定值并写入 config |
+| `--token-value T` | 把第一个 token 设为指定值并写入 config（没有 token 时新建一个） |
+| `--require-token` | 本机（loopback）的请求也必须带 token。放在反向代理后面时用——那时所有请求看上去都来自本机 |
 | `--compact` | 立即执行一次 compaction 后退出 |
 | `--seed-fixture Nd` | 向 `vitals.db` 灌入 N 天合成历史数据（测试用，会污染真实数据） |
 | `--probe` | 打印机型/核心拓扑/HID 温度传感器/SMC 诊断（不需要 root） |
@@ -135,7 +137,7 @@ cd app && cargo tauri build
 
 `--lan` 只对本次进程生效，不写回 config.json；下次不带 `--lan` 启动（包括 Vitals.app，App 内嵌 serve 固定 `lan: false`）就只绑定 127.0.0.1。`--port` 和 `--token-value` 会写回 config.json。
 
-想让暴露状态持久化（不依赖启动参数），在 About 页打开"允许局域网访问"，或用 API 设置 `lan_enabled`（两者是同一个字段），同样用它关闭：
+想让暴露状态持久化（不依赖启动参数），在 About 页打开“局域网访问”，或用 API 设置 `lan_enabled`（两者是同一个字段），同样用它关闭：
 
 ```sh
 curl -X POST http://127.0.0.1:8787/api/v1/config \
@@ -175,10 +177,10 @@ sudo rm /Library/LaunchDaemons/com.vitals.helper.plist /Library/PrivilegedHelper
 ## 配置与数据
 
 - 目录：`~/Library/Application Support/Vitals/`（环境变量 `VITALS_HOME` 可覆盖）。
-  - `config.json`（权限 0600）：`port`、`lan_enabled`、`language`、`token`、`powermetrics_enabled`、`autostart`（信息字段）、`hidden_cards`、`card_order`、`card_sizes`、`custom_series`、`tray_readout`（默认 false）、`tray_popover`（默认 false）、`color_scheme`（默认 `auto`）、`dock_icon`（默认 true）、`log_retention_days`（默认 7）、`cpu_display_mode`（默认 `total`）、`theme`（默认 `classic`；另有 `metal` / `frosted` / `glass` / `skeuo` / `web` / `pink`，其他值被忽略）。旧配置里的 `toolbar_time_controls` 不再起作用（时间预设始终显示）。旧 config 里的告警字段（thresholds/notify/silence）加载时被忽略，下次保存即消失。
+  - `config.json`（权限 0600）：`port`、`lan_enabled`、`language`、`tokens`（访问 token 列表，每项 `id` / `name` / `token` / `created`；旧的单个 `token` 字段仍会写出第一个 token 的值，供旧脚本读取）、`powermetrics_enabled`、`autostart`（信息字段）、`hidden_cards`、`card_order`、`card_sizes`、`custom_series`、`tray_readout`（默认 false）、`tray_popover`（默认 false）、`color_scheme`（默认 `auto`）、`dock_icon`（默认 true）、`log_retention_days`（默认 7）、`cpu_display_mode`（默认 `total`）、`theme`（默认 `classic`；另有 `metal` / `frosted` / `glass` / `skeuo` / `pink`，其他值被忽略）。旧配置里的 `toolbar_time_controls` 不再起作用（时间预设始终显示）。旧 config 里的告警字段（thresholds/notify/silence）加载时被忽略，下次保存即消失。
   - `vitals.db`：serve 模式的采样（三档宽表 + per_core/temps/disks JSON blob）与注释。
   - `client-errors.log`：前端 JS 错误遥测（512KB 轮转为 `.log.1`）。
-- token：首次启动随机生成 12 字节 hex，**明文存在 `config.json`，不进 Keychain**（代码里没有任何 Keychain 调用）。把 token 置空等于关闭鉴权。
+- 访问 token：首次启动随机生成一个，名字叫 Default；之后在设置页生成、轮换、删除。每个都是 32 个随机字节的 base64（URL 安全、不带填充）。**明文存在 `config.json`（权限 0600），不进 Keychain**。旧版本留下的 12 字节 hex token 升级后继续有效（成为列表里的第一项），直到被轮换或删除。token 列表为空时，非本机的请求一律被拒绝（不是关闭鉴权）。
 
 ## API
 
@@ -190,7 +192,9 @@ sudo rm /Library/LaunchDaemons/com.vitals.helper.plist /Library/PrivilegedHelper
 | `GET /api/v1/history` | 范围查询（`series` `from` `to` `step=auto\|N`；blob 序列：`cpu.core.<i>`、`temp.<名>`、`disk.<bsd>.read_mbs/write_mbs`） |
 | `GET /api/v1/export` | 导出 CSV / JSON（`format` `filename`） |
 | `GET/POST /api/v1/annotations` | 注释读写（POST 的 token 可放 JSON body；写入 kind 恒为 `manual`） |
-| `GET/POST /api/v1/config` | 读取 / 修改配置（响应含 token；patch 字段见上文） |
+| `GET/POST /api/v1/config` | 读取 / 修改配置（响应不含 token；patch 字段见上文） |
+| `GET /api/v1/auth` | 不鉴权。回答“带来的 token 对不对”（`ok`），以及登录页要用的 `theme` / `color_scheme` / `language`、`local`（请求是否来自本机）、`lan`。带了错误的 token 时故意慢 0.4 秒再回答 |
+| `GET/POST /api/v1/tokens`、`POST /api/v1/tokens/{id}/rotate`、`DELETE /api/v1/tokens/{id}` | 访问 token 的列出 / 生成（body `{"name"}`，最多 32 个）/ 轮换 / 删除。**只接受本机请求**，带着 token 的远程设备也不行 |
 | `GET /api/v1/collectors` | 采集器诊断（snapshot 的 collectors 字段） |
 | `WS /api/v1/stream` | 1Hz 帧推流（轻量 Frame，无 device/history） |
 | `POST /api/v1/power/sudo` | 安装 / 撤销免密 powermetrics（`{"enable": bool}`） |
@@ -199,7 +203,7 @@ sudo rm /Library/LaunchDaemons/com.vitals.helper.plist /Library/PrivilegedHelper
 | `GET /metrics` | Prometheus 文本（cpu_util / cpu_temp_c / package_w / gpu_power_w / mem_used_bytes / mem_pressure / disk_r+w / net_rx+tx / battery_pct / self_cpu_pct / self_rss_mb） |
 | `GET /` 及静态资源 | SPA（不鉴权，页面本身不含数据；index.html no-store，带哈希资产长缓存） |
 
-**鉴权**：`/api/v1/*` 和 `/metrics` 全部经过同一个中间件（`require_auth`，`server/src/api/routes.rs`）。来自 loopback 的请求免鉴权；其余请求必须带 token，三种传法都可以：查询参数 `?token=`、`Authorization: Bearer <token>`、`X-Vitals-Token: <token>`。例外：`POST /api/v1/annotations` 中间件放行（读不到 body），由 handler 自查 body 里的 `token` 字段。
+**鉴权**：`/api/v1/*` 和 `/metrics` 全部经过同一个中间件（`require_auth`，`server/src/api/routes.rs`），`/api/v1/auth` 除外。来自 loopback 的请求免鉴权（除非用 `--require-token` 启动）；其余请求必须带一个有效的访问 token，三种传法都可以：查询参数 `?token=`、`Authorization: Bearer <token>`、`X-Vitals-Token: <token>`。比较用常数时间。WebSocket 连接记着它是用哪个 token 进来的，那个 token 被轮换或删除后连接在一秒内被服务端断开。例外：`POST /api/v1/annotations` 中间件放行（读不到 body），由 handler 自查 body 里的 `token` 字段。
 
 
 通信是明文 HTTP，token 在局域网内可被嗅探，LAN 暴露仍只适合可信网络。
@@ -289,9 +293,9 @@ docs/              设计文稿、实施日志、疑问记录、路线图、测�
 
 ## 测试
 
-从仓库根目录运行 `npm --prefix web test`。首次运行前用 `npm ci --prefix web` 安装依赖，并在 `web/` 下执行 `npx playwright install chromium`。测试命令构建前端和调试版服务，运行 Rust 单测与两套 Playwright 脚本。每套脚本使用临时 `VITALS_HOME` 和随机回环端口，自动生成一天历史数据，结束后清理。负载脚本需单独运行。
+从仓库根目录运行 `npm --prefix web test`。首次运行前用 `npm ci --prefix web` 安装依赖，并在 `web/` 下执行 `npx playwright install chromium`。测试命令构建前端和调试版服务，运行 Rust 单测与全部 Playwright 脚本。每套脚本使用临时 `VITALS_HOME` 和随机回环端口，自动生成一天历史数据，结束后清理。负载脚本需单独运行。
 
 - Rust 单元测试（`cargo test -p vitalsd`）：后台扫描、命令超时、历史降采样、SMC 解码、SSD JSON 解析、powermetrics 行解析（含簇名/单位变体）、核心拓扑构建、无风扇判定、磁盘名、HID 传感器分类、query_param、ring 序列提取。
-- Playwright：`tests/r2_ui_test.mjs`（卡片渲染/交互/持久化断言）、`tests/click_tour.mjs`（两轮点击巡游，验证卡片、缩放、注释与页面切换）、`tests/mobile_lan_test.mjs`（About 局域网开关的三种状态；390 / 320 竖屏、844 横屏、768 平板下的列数、无横向溢出、全屏展开视图、触屏入口）。`tests/topology_ui_test.mjs`（把快照里的核心拓扑换成 M1、M1 Ultra、M5、M5 Max、M6 的排列，核对 CPU 卡的类型汇总、分类型图、逐核标签和 About 的核心数）。`tests/theme_test.mjs`（六套界面风格逐个切换：样式和字体确实变了、深浅色、1180 / 905 / 700 / 390 四种宽度下卡片不溢出、展开图换色、每套风格自己的设置图标、展开视图只有关闭按钮、粉色里没有纯白、不刷新不发事件也能跟上桌面换的风格、晚到的旧配置不会把界面带回去、记住上次的风格、拒绝不认识的风格名）。`tests/panel_test.mjs`（菜单栏面板：设置开关、六套风格下单列不溢出、只看不动、打开 / 退出两个动作）。测试实例只绑回环地址，局域网开关的请求在浏览器侧拦截；真实的开 / 关链路需按 TEST-PLAN 手动跑。
+- Playwright：`tests/r2_ui_test.mjs`（卡片渲染/交互/持久化断言）、`tests/click_tour.mjs`（两轮点击巡游，验证卡片、缩放、注释与页面切换）、`tests/mobile_lan_test.mjs`（About 局域网开关的三种状态；390 / 320 竖屏、844 横屏、768 平板下的列数、无横向溢出、全屏展开视图、触屏入口）。`tests/topology_ui_test.mjs`（把快照里的核心拓扑换成 M1、M1 Ultra、M5、M5 Max、M6 的排列，核对 CPU 卡的类型汇总、分类型图、逐核标签和 About 的核心数）。`tests/login_test.mjs`（登录流程和访问 token：没登录只有登录页、错 / 对的 token、保持登录、生成 / 显示 / 轮换 / 删除、轮换后别的设备被请回登录页、登录页在每种风格下完整）。`tests/theme_test.mjs`（六套界面风格逐个切换：卡片菜单在每种风格、明暗下都压在最上层且长相各不相同、样式和字体确实变了、深浅色、1180 / 905 / 700 / 390 四种宽度下卡片不溢出、展开图换色、每套风格自己的设置图标、展开视图只有关闭按钮、粉色里没有纯白、不刷新不发事件也能跟上桌面换的风格、晚到的旧配置不会把界面带回去、记住上次的风格、拒绝不认识的风格名）。`tests/panel_test.mjs`（菜单栏面板：设置开关、六套风格下单列不溢出、只看不动、打开 / 退出两个动作）。测试实例只绑回环地址，局域网开关的请求在浏览器侧拦截；真实的开 / 关链路需按 TEST-PLAN 手动跑。
 - `tests/load/`：cpu_spin / mem_fill / disk_io / net_pull / thermal_sox 负载脚本。
 - 合成历史（仅在独立测试目录中运行）：`VITALS_HOME="$(mktemp -d)" vitalsd --seed-fixture 30d`（昼夜曲线 + 节流/压力事件 + 2h 睡眠缺口 + 注释）。

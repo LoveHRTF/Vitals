@@ -71,8 +71,6 @@ const FLOWER = (() => {
   return d + 'Z'
 })()
 const HEART = 'M12 16.1C7.9 13.2 7.6 10.3 9.2 9.2 10.4 8.4 11.6 9 12 10 12.4 9 13.6 8.4 14.8 9.2 16.4 10.3 16.1 13.2 12 16.1Z'
-// 现代 Web：通用的线性齿轮
-const GEAR_WEB = 'M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z'
 
 /**
  * - 经典金属（Lion）：实心的八齿齿轮，工具栏“操作”按钮和系统偏好设置图标的那种
@@ -104,9 +102,6 @@ export function SettingsIcon({ size = 18 }: { size?: number }) {
   }
   if (theme === 'skeuo') {
     return <svg {...svg}><path d={GEAR_IOS} fill="currentColor" fillRule="evenodd" /></svg>
-  }
-  if (theme === 'web') {
-    return <svg {...svg} {...line} strokeWidth={1.8}><path d={GEAR_WEB} /><circle cx="12" cy="12" r="3" /></svg>
   }
   if (theme === 'pink') {
     return <svg {...svg}><path d={FLOWER + HEART} fill="currentColor" fillRule="evenodd" /></svg>

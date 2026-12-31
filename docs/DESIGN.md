@@ -191,11 +191,16 @@ selector 恒 2。读一个 key 两遍：`command=9 GET_KEY_INFO` 取 info.size/t
 - **开关的三种状态**：关；开（持久化）；开但 `lan_persisted=false`（本次进程带 `--lan`）→ 开关置灰并说明。页面不是从 loopback 打开时，关闭前 `confirm`（关掉等于把自己踢下线）。
 - mDNS：`_vitals._tcp`，instance "vitals"，target **固定 `vitals.local.`**（机器 hostname 千奇百怪，About 对外承诺的就是这个名）；跟踪 (lan, port) 变化重注册。
 
-### 5.2 鉴权
+### 5.2 鉴权与登录
 
-- 首次启动生成 12 字节 hex token，**明文存 config.json（0600），不进 Keychain**（v0.4 设计的 Keychain 镜像从未实现）。token 置空 = 关鉴权。
-- 统一中间件 `require_auth`：`/api/v1/*` + `/metrics`，loopback 豁免；远程需 token（`?token=` / `Authorization: Bearer` / `X-Vitals-Token`）。例外：`POST /api/v1/annotations` 中间件放行，handler 自查 body `token`。
-- 前端 token：URL `?token=` 优先 → localStorage；所有请求自动带上。
+- **访问 token 是一张列表**（`config.tokens`，每项 `id` / `name` / `token` / `created`）。每个 token 是 32 个随机字节（`OsRng`，256 位）的 base64——URL 安全字母表、不带填充，43 个字符；选这个字母表是因为 token 要放进 `?token=` 登录链接。首次启动生成一个（名字 Default）。**明文存 config.json（0600），不进 Keychain**。旧版本的单个 hex token 加载时并进列表（`adopt_legacy_token`），继续有效直到被轮换 / 删除；`config.json` 里旧的 `token` 字段仍然写出第一个 token，供旧脚本读。
+- **列表为空 = 谁也进不来**（不是关闭鉴权）。
+- 统一中间件 `require_auth`：`/api/v1/*` + `/metrics`。`AppState::trusted(addr)` = loopback 且没有 `--require-token`；不受信任的请求要带任意一个有效 token（`?token=` / `Authorization: Bearer` / `X-Vitals-Token`），比较用常数时间（`config::same_secret`），命中后记下最近使用时间。例外：`POST /api/v1/annotations` 中间件放行，handler 自查 body `token`。
+- `GET /api/v1/auth` 不鉴权：告诉页面“你带的 token 对不对”，以及登录页需要的 `theme` / `color_scheme` / `language` / `local` / `lan`——只有这六项，别的什么都不给。带了错的 token 时睡 400 ms 再答（拖慢猜测）。
+- **token 管理只在本机**：`/api/v1/tokens`（GET 列出、POST 生成，最多 32 个）、`/api/v1/tokens/{id}/rotate`、`DELETE /api/v1/tokens/{id}` 一律要求请求来自 loopback，远程设备带着有效 token 也是 403。配置接口（`/api/v1/config`）的响应和 patch 里都没有 token。
+- **轮换 / 删除立刻生效**：HTTP 请求下一次就 401；WebSocket 连接记着自己是用哪个 token（id + 值）进来的，每推一帧前查一次 `token_alive`，不在了就断开。
+- **前端**：`App` 挂载时先问 `/api/v1/auth`，状态存在 store 的 `auth`（`checking` / `ok` / `login` / `unreachable`）。不是 `ok` 就只渲染 `Login`，不取快照、不连数据流。`?token=` 进来的 token 存下后立刻用 `history.replaceState` 从地址栏抹掉；勾了“保持登录”存 `localStorage`，否则存 `sessionStorage`。任何请求 401 → 清掉 token、回登录页并提示“token 已失效”。登录页用 `/api/v1/auth` 给的风格和语言，所以和桌面一致。
+- `--require-token`：本机请求也要 token。给放在反向代理后面的部署用（那时所有请求都来自 loopback）；测试也靠它在回环地址上走完整套远程流程。
 - 明文 HTTP，LAN 暴露只适合可信网络。
 
 ### 5.3 API
@@ -321,19 +326,41 @@ v0.4 设计的七项阈值状态机（CPU 温度/内存压力/功耗/SSD 温度/
 | 模式 | 图形 | Y 轴 |
 |------|------|------|
 | `total`（默认） | 单线总利用率 | 固定 0–100% |
-| `type` | 每核心类型一张均值图（上下排） | 各图 0–100% |
+| `type` | 每核心类型一张均值图（单倍高度并排，特大档上下排） | 各图 0–100% |
 | `core-type` | 每类型一张逐核重合图 | 各图 0–100% |
 | `core-all` | 每核一张细图（卡内滚动 list） | 每行 0–100% |
 
-`type`/`core-type` 强制 CPU 卡特大档。核心分组来自服务端 `device.core_types`（不写死 P/E）。历史模式逐核走 `cpu.core.<i>` blob 序列。
+只有 `core-all` 强制 CPU 卡特大档（双倍高度）；其余三种模式用卡片自己的档位，单倍高度时多张图并排（`.card-charts` 横排，第二张起不画纵轴标签），特大档时上下排。菜单项的名字不带括号说明：总利用率 / 分核心类型 / 逐核心·分类型 / 逐核心·全部。核心分组来自服务端 `device.core_types`（不写死 P/E）。历史模式逐核走 `cpu.core.<i>` blob 序列。
 
 ### 展开视图（uPlot）
 
 拖拽 zoom（`hooks.setScale` 回写顶栏时间范围，全卡片跟随）、双击重置全范围、共享 crosshair（All 模式）、legend min/max/mean、annotations 垂直线+区域阴影、Cmd+click 加点 / Cmd+drag 加区域、对比上一周期（虚线叠绘）、导出 CSV/JSON。每卡内容块：CPU +负载/频率、内存 +分解/换页、温度 +热状态、GPU +利用率、磁盘 +逐盘、电池 +健康/速率、进程 Top 表、SSD 逐盘 SMART 表、网络逐接口表。CPU 展开 = 逐核热力图（240 列，长区间每列聚合变粗，视觉密度问题非数据问题）。
 
-### About 页（四卡）
+### 卡片菜单（“⋯”）
 
-本机配置 / 外观与菜单栏（明暗跟随系统 + 浅色 / 深色、Dock 图标、菜单栏读数、菜单栏面板；`IS_LOCAL` 才显示）/ 服务与访问（保留时长、局域网访问、端口、LAN 地址、token、mDNS）/ 卡片（主界面卡片 chip + 附加指标卡 chip，同一种点选）/ 采集器诊断（collector 行 + power 授权按钮 + 助手状态/安装 + 自身占用 + 版本）。用词：macOS 顶上那一条一律叫“菜单栏 / Menu bar”；开关用名词命名。
+`Card.tsx::CardMenu`。菜单用 React portal 画到 `<body>` 下，`position: fixed`，位置由按钮的矩形算出（贴右下角；下面放不下就向上翻，类名 `up`）。这样它不在任何卡片的层叠上下文里——卡片有 `overflow: hidden`、图表有自己的层，以前菜单画在卡片里面会被裁掉或者被图表盖住。页面滚动 / 窗口改大小时菜单跟着按钮走，按钮滚出视野、点别处、按 Esc 收起。打开期间按钮带 `open` 类。各风格只管长相：选择器是 `:root[data-theme] .card-menu-pop`（不能带卡片祖先），不设定位和层级。`tests/ui_fixture.mjs::menuOnTop` 在菜单范围内取 25 个点，每个点最上层的元素都得是菜单自己。
+
+### 拖拽排序与换位动画
+
+`Monitor.tsx` + `motion.ts`。
+
+- 格子（`.grid-item`）留在网格里当落点，里面的卡片浮起来：每帧朝光标靠近一截（时间常数 50 ms，有一点惯性），按横向速度定倾角（±6° 以内，停下来回正）。
+- 光标移到别的卡片上就换位（乐观序）。版面一变，每张卡从“刚才看上去的位置”用**弹簧**滑到新位置：Web Animations，关键帧由阻尼弹簧采样得到（`motion.ts::spring`）；离落点近的先动、远的延后最多 70 ms。
+- “刚才看上去的位置”在动画进行中 / 拖动中每帧记录（`trackRects`），所以让位被下一次换位打断时从当前位置接着走，不会先跳回格子。
+- 松手：卡片从手里的位置、倾角、放大量用同一根弹簧落进格子。Esc 取消：顺序退回，被拖的卡片从手里的位置滑回原格子。调大小松手：卡片保持手里的尺寸直到新档位生效，再弹到档位尺寸。
+- 弹簧手感按风格定（`--reorder-stiffness` / `--reorder-damping`）：金属最硬（380 / 36），樱花粉最弹（250 / 17）。
+- **进场动画只播一次**：换位时 React 会挪动卡片的 DOM 节点，浏览器会把被挪节点的 CSS 动画从头再播（让位的卡片闪一下再淡入）。进场播完（或一开始拖）就给 `.grid` 加 `entered`，据此关掉卡片的进场动画。页面刚打开、版面还在定型的那一会儿（配置和硬盘列表陆续到）卡片不滑，直接出现在该在的位置。
+- 系统开了“减少动态效果”：不跟手延迟、不倾斜、不滑，直接到位。
+
+### 附加指标卡
+
+`web/src/series.ts` 是唯一的目录：每个指标的服务端序列名、中英文名、单位、分组、小数位、纵轴范围、状态文字。设置页的选择器和主界面的卡片都从这里取，所以卡片标题是“整机功耗”而不是 `power.board_w`，数值带单位，利用率换算成百分比，状态类（内存压力、热压力、是否降频）显示文字。按核心层级命名的序列（`cpu.p_residency` = 第 0 级）显示成本机的叫法（“S 核利用率”）。每把风扇一项（`fan.rpm` 是第一把，沿用老名字；其余 `fan.N.rpm`）。本机没有的硬件（风扇、电池、第三级核心）不列，选过的也不出卡。
+
+### About 页（五卡）
+
+本机配置（见下）/ 外观与菜单栏（明暗跟随系统 + 浅色 / 深色、Dock 图标、菜单栏读数、菜单栏面板；`IS_LOCAL` 才显示）/ 服务与访问（保留时长、局域网访问、端口、LAN 地址、mDNS、访问 token 列表——`IS_LOCAL` 才显示；用 token 登录的设备这里有“退出登录”）/ 卡片（主界面卡片 chip + 按类别分组的附加指标卡 chip，同一种点选）/ 采集器诊断（collector 行 + power 授权按钮 + 助手状态/安装 + 自身占用 + 版本）。用词：macOS 顶上那一条一律叫“菜单栏 / Menu bar”；开关用名词命名。
+
+本机配置的行：名称、机型、机型标识、型号、序列号、芯片、CPU 核心、图形处理器（核心数 · Metal 版本）、统一内存（容量 · 类型 · 厂商）、存储、内置硬盘型号、每块显示器（名字 · 物理分辨率 · 刷新率）、系统、内核、固件、网络名称（Bonjour 主机名）、开机时间、运行时间、FileVault、系统完整性保护、激活锁；有电池时加循环次数和健康度。毫秒级能拿到的（sysctl / IORegistry）在 `device_info()`；要起子进程的（`system_profiler -json` 的硬件 / 显示 / 内存三类、`csrutil status`、`scutil`、`fdesetup`）在后台的 `device_details()`，每条命令 20 秒超时，取到后并进快照。读不到的行不显示。
 
 ### 手机 / 平板（经局域网访问）
 
@@ -355,16 +382,15 @@ v0.4 设计的七项阈值状态机（CPU 温度/内存压力/功耗/SSD 温度/
 
 ### 界面风格（`config.theme`）
 
-上面的规范是默认风格 `classic`。另有六套，按设计语言命名（`metal` 经典金属、`frosted` 毛玻璃、`glass` 液态玻璃、`skeuo` 拟物、`web` 现代 Web、`pink` 樱花粉；旧名 `aqua` / `macos27` / `ios5` 由 `config::canonical_theme` 映射到 `metal` / `glass` / `skeuo`），原生菜单"外观 / Appearance"里切换：
+上面的规范是默认风格 `classic`。另有五套，按设计语言命名（`metal` 经典金属、`frosted` 毛玻璃、`glass` 液态玻璃、`skeuo` 拟物、`pink` 樱花粉；旧名 `aqua` / `macos27` / `ios5` 由 `config::canonical_theme` 映射到 `metal` / `glass` / `skeuo`，已删除的 `web` 映射到 `classic`）。默认风格自己的加强部分在 `themes/classic.css`（环境光、卡片光泽与分层阴影、图标底块、分段槽、绿色渐变选中项），原生菜单"外观 / Appearance"里切换：
 
 | `theme` | 设计依据 | 要点 |
 |---|---|---|
-| `glass` | Liquid Glass（26 引入，27 改成整条磨砂顶栏、提高对比度） | 顶栏 `position: absolute` 浮在内容上，内容从下面滚过（`--topbar-h` 由 TopBar 的 ResizeObserver 写入，给内容留位）；控件是玻璃胶囊；卡片半透明 + 上缘高光 + 细亮边，圆角 24px；系统色；字体是系统的 SF Pro（不用圆体）；弹层带着模糊凝出来 |
+| `glass` | Liquid Glass | 五色壁纸（蓝、紫、青、粉，深色加靛蓝、浅色加暖黄）透过半透明卡片，每张卡片染上不同的色；卡片有渐变折射描边（`::before`）、顶部内发光、底部透镜阴影，一道反光（`::after`）在进场和悬停时扫过；没有实心顶栏，时间范围是浮着的玻璃胶囊、选中项是一片透镜，设置按钮是玻璃珠；圆角 24px；系统色；SF Pro；动效带弹性，卡片 / 弹层 / 菜单从模糊里凝出来（卡片只动透明度和 filter，位移留给换位动画） |
 | `metal` | OS X Lion（10.7） | 工具栏和标题栏是带细颗粒（SVG 噪点）的金属渐变 `#e4e4e4 → #b4b4b4` 加白色浮雕字；主区域是 Lion 窗口内容区的浅灰 `#ededed`（亚麻布在 Lion 里只在窗口后面，不用）；按钮是灰白渐变小圆角，选中是压下去的深灰，默认动作是蓝色并且会呼吸；滚动条用系统的。卡片是"非活跃窗口"（浅色标题栏，用负 margin 顶到卡片边缘，内容区宽度不变），悬停变成"活跃窗口"（深一档的金属经 `::before` 淡入）。展开视图是活跃窗口，`.close-row` 变标题栏，只有红色关闭按钮。字体全部是 Lucida Grande + 黑体-简。颜色全部走 `metal.css` 顶部的变量；深色（石墨灰，Lion 没有深色模式，自己设计的）在 `@media (prefers-color-scheme: dark)` 里只改变量，造型一条规则都不重写 |
-| `frosted` | OS X Yosemite – macOS 10.15 | 扁平白色小圆角控件、磨砂工具栏（浮在内容上，同 `glass`）、半透明卡片压在彩色底上、Helvetica Neue（中文冬青黑体）细体大数字、当时的系统色；展开视图是磨砂窗口，只有扁平的红色关闭按钮。跟随深浅色 |
+| `frosted` | OS X Yosemite – macOS 10.15 | 浓郁的壁纸（浅色：天蓝、紫、金橙、绿、粉；深色：靛、紫、沙丘、青、玫瑰）透过哑光面板：半透明填充 + 细噪点 + 很淡的顶部光泽，**没有**高光描边和反光（和 `glass` 正相反）；顶部 84px 渐变到 `--bg`，和原生标题栏接上；扁平控件，发丝线分段控件配实心蓝选中项；圆角 8px、0.5px 发丝线；Helvetica Neue 超细体数字（大卡 200，小卡 300）；菜单是 Yosemite 系统菜单（5px 圆角、通栏蓝色高亮）；动效平稳不回弹，按下是变暗而不是缩小 |
 | `skeuo` | iOS 5 | 光泽蓝灰导航栏（上半截高光）+ 白色浮雕标题；细条纹底；卡片是白色 9px 圆角分组单元格，卡片标题是通栏的蓝灰小标题条（负 margin 做出来，卡片内宽不变）；ON / OFF 滑动开关、带立体边的分段控件（时间预设、浅色 / 深色）、凹槽里的光泽进度条、黑色半透明气泡；Helvetica Neue 粗体数字（中文黑体-简）；展开视图自下滑入，自带导航栏和蓝色“完成”。深色是自己设计的：黑色半透明导航栏 + 深色亚麻布，只换变量 |
 | `pink` | 樱花粉 | 粉色波点底、奶粉色 22px 圆角卡片加实心"贴纸"阴影、Fredoka（随包内嵌；中文正文圆体、标题娃娃体）、药丸形控件、粉色渐变选中态、糖果色序列、开关圆钮上有爱心。**没有纯白**：白底用 `--cream`，白字用 `--milk`。动效都带回弹。颜色主题：只有这一种配色，不跟随系统深浅色 |
-| `web` | 当下的 Web 控制台（中性色 + 发丝边框那一路） | 近黑 / 纯白底、点阵网格、1px 边框、圆角 10px、大写小标题、小号数据文字等宽（大数字不用等宽字体：小数点占一整格太松）、强调色 = 前景色（选中态反色）、焦点环 |
 
 实现约定：
 

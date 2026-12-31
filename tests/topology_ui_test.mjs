@@ -84,7 +84,7 @@ await withUi(async page => {
   const chips = async () => {
     await page.getByTitle('About', { exact: true }).click()
     await page.locator('.chip').first().waitFor()
-    const out = await page.locator('.chip').allTextContents()
+    const out = await page.locator('.chip[data-series]').evaluateAll(cs => cs.map(c => c.dataset.series))
     await page.getByTitle('About', { exact: true }).click()
     return out
   }
@@ -99,16 +99,23 @@ await withUi(async page => {
     await page.reload()
     await cpu.waitFor()
     await page.locator('[data-card="proc"]').waitFor()
+    // 附加指标卡要等配置到了才出
+    if (expectFan || expectBatt) await page.locator('[data-card^="custom-"]').first().waitFor()
+    else await page.waitForTimeout(600)
     const ids = await cardIds()
     assert.equal(ids.includes('fan'), expectFan, name + ': fan card')
     assert.equal(ids.includes('battery'), expectBatt, name + ': battery card')
     const titles = await page.locator('.card-title').allTextContents()
-    assert.equal(titles.some(t => t.includes('fan.rpm')), expectFan, name + ': custom fan card')
-    assert.equal(titles.some(t => t.includes('batt.pct')), expectBatt, name + ': custom battery card')
+    assert.equal(ids.includes('custom-fan.rpm'), expectFan, name + ': custom fan card')
+    assert.equal(ids.includes('custom-batt.pct'), expectBatt, name + ': custom battery card')
+    assert.equal(titles.includes('Fan 1 speed'), expectFan, name + ': the extra card is named, not labelled with a series id')
     const options = await chips()
     assert.equal(options.includes('fan.rpm'), expectFan, name + ': fan metric option')
     assert.equal(options.includes('batt.pct'), expectBatt, name + ': battery metric option')
     assert.ok(options.includes('cpu.util'))
+    // 每把风扇一项；第三级核心的指标只在有三种核心的机器上列
+    assert.equal(options.includes('fan.1.rpm'), hw.fans.length > 1, name + ': one option per fan')
+    assert.equal(options.includes('cpu.l2_residency'), machine.segs.some(([, , level]) => level === 2))
   }
   assert.ok((await page.request.post('/api/v1/config', { data: { custom_series: [] } })).ok())
 })

@@ -5,6 +5,22 @@
 
 ---
 
+## 2026-12-30（第四十轮）· 登录页与多 token、删掉现代 Web、三套风格加强、换位动画重做、本机配置与附加指标卡补全、卡片菜单、CPU 单倍高度
+
+逐条记录在 `FEEDBACK-2026-12-30.md` 第 28–34 条。改动一览：
+
+- **登录与 token**：`config.tokens`（`AccessToken`），`generate_token()` = 32 字节 OsRng → base64url；旧 hex token 并入列表；`AppState::trusted / check_token / token_alive`；`GET /api/v1/auth`（公开）、`/api/v1/tokens*`（只限本机）；WS 连接绑定 token；`--require-token`；配置接口不再带 token。前端：store 的 `auth` 状态、`Login.tsx`、`api.ts` 的 token 存取和 401 处理、设置页 `Tokens` 组件和“退出登录”。
+- **菜单栏顺序**：Language、Appearance 追加在菜单栏末尾（Help 之后）。
+- **风格**：删掉 `web`（CSS、Dock 图标、图标生成脚本、设置图标；旧配置映射到 `classic`）；新增 `themes/classic.css` 加强默认风格；`glass.css`、`frosted.css` 重做辨识度；六套风格各自的进场 / 切换 / 菜单 / 选中动效。
+- **换位动画**：`web/src/motion.ts`（阻尼弹簧采样、落位关键帧）；`Monitor.tsx` 的拖拽改成每帧跟手 + 倾斜、弹簧让位、逐帧记录位置（打断不跳）、弹簧落位、取消时滑回、调大小不闪回；**修掉换位时被挪动的卡片重播进场动画**（`.grid.entered`）；页面刚打开时版面变化不滑。
+- **本机配置**：`DeviceInfo` 加 `kernel`、`boot_ts`、`model_number`、`firmware`、`activation_lock`、`sip`、`gpu_cores`、`metal`、`memory_type`、`memory_vendor`、`local_hostname`、`displays`；`device_details()` 改用 `system_profiler -json`（硬件 / 显示 / 内存）+ `csrutil` + `scutil`；设置页按“读得到才列”重排，加内置硬盘型号、电池循环次数 / 健康度。
+- **附加指标卡**：`web/src/series.ts` 目录，28 项 → 45 项固定指标 + 每把风扇一项；按类别分组；卡片有名字、单位、图标、合适的纵轴。
+- **卡片菜单**：`CardMenu` 用 portal 画到 `<body>`，`position: fixed`；各风格重做菜单样子。
+- **CPU 卡**：只有“逐核心·全部”强制双倍高度；菜单项去掉括号说明。
+- **顺手修的**：卡片单位不再折成两行（挤的时候省略后面的健康度 / 温度）；token 生成日期按界面语言显示；登录 / token 输入框在手机上 16px。
+- **测试**：新 `tests/login_test.mjs`；`ui_fixture` 加 `withServer`、`menuOnTop`；`r2_ui_test`（弹簧让位、逐帧测“不跳、不闪”、弹簧落位、CPU 单倍高度并排、菜单置顶、附加指标卡按 id 找）、`theme_test`（去掉 web、每种风格的菜单）、`topology_ui_test`（附加指标卡的名字、每把风扇一项、第三级核心）、`mobile_lan_test`（token 列表）更新；`vitalsd` 单测 59 → 65。
+- **没验证的**：原生菜单栏里 Language / Appearance 的实际位置（没有辅助功能 / 屏幕录制权限，只确认了代码里的追加顺序和程序能正常启动）；`backdrop-filter` 在真实 WKWebView 窗口里的效果和各风格动效的观感（看的是 Chromium 截图和逐帧数值，不是真窗口里的动画）；局域网里另一台真实设备的登录（用 `--require-token` 在回环地址上走完了同一套流程）。
+
 ## 2026-12-30（第三十九轮）· 拟物（iOS 5）主题、缺数据不连线、明暗模式开关、设置页重排、Dock 图标、面板省空间
 
 逐条记录在 `FEEDBACK-2026-12-30.md` 第 15–27 条。改动一览：

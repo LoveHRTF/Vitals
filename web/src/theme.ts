@@ -1,7 +1,7 @@
 // 界面风格：配置里的 theme 决定 <html data-theme>，各风格的颜色全部定义在 CSS 变量里
 // （styles.css + themes/*.css）。canvas / uPlot 拿不到 CSS 变量，统一从这里读计算后的值。
-// 按设计语言命名：metal 经典金属 · frosted 毛玻璃 · glass 液态玻璃 · skeuo 拟物 · web 现代 Web · pink 樱花粉
-export const THEMES = ['classic', 'metal', 'frosted', 'glass', 'skeuo', 'web', 'pink'] as const
+// 按设计语言命名：metal 经典金属 · frosted 毛玻璃 · glass 液态玻璃 · skeuo 拟物 · pink 樱花粉
+export const THEMES = ['classic', 'metal', 'frosted', 'glass', 'skeuo', 'pink'] as const
 export type Theme = (typeof THEMES)[number]
 
 const STORAGE_KEY = 'vitals.theme'
@@ -17,8 +17,8 @@ export function storedTheme(): Theme {
   return isTheme(current) ? current : 'classic'
 }
 
-// 早先按系统版本起的名字
-const RENAMED: Record<string, Theme> = { aqua: 'metal', macos27: 'glass', ios5: 'skeuo' }
+// 早先按系统版本起的名字；web（现代 Web）已删，回到默认风格
+const RENAMED: Record<string, Theme> = { aqua: 'metal', macos27: 'glass', ios5: 'skeuo', web: 'classic' }
 
 export function applyTheme(value: string | undefined): Theme {
   const name = RENAMED[value ?? ''] ?? value

@@ -1,5 +1,6 @@
 //! 路由：/api/v1/* + WS /api/v1/stream + /metrics + SPA。
-//! 鉴权：loopback 豁免；远程需 token（?token= / Authorization: Bearer / X-Vitals-Token）。
+//! 鉴权：loopback 豁免；远程需出示任意一个访问 token（?token= / Authorization: Bearer / X-Vitals-Token）。
+//! /api/v1/auth 不鉴权（登录页用它问“我登录了吗”）；/api/v1/tokens* 只有本机能用。
 
 use std::sync::Arc;
 
@@ -29,12 +30,16 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v1/helper/install", post(helper_install))
         .route("/api/v1/helper/status", get(helper_status))
         .route("/api/v1/client-log", post(client_log))
+        .route("/api/v1/tokens", get(list_tokens).post(create_token))
+        .route("/api/v1/tokens/{id}", axum::routing::delete(delete_token))
+        .route("/api/v1/tokens/{id}/rotate", post(rotate_token))
         .route("/metrics", get(metrics))
         .layer(axum::middleware::from_fn_with_state(state.clone(), require_auth))
         .with_state(state.clone());
 
     Router::new()
         .merge(api)
+        .route("/api/v1/auth", get(auth_check))
         .fallback(spa)
         .with_state(state)
 }
@@ -52,10 +57,10 @@ async fn require_auth(
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
-    if addr.ip().is_loopback() {
+    if state.trusted(&addr) {
         return next.run(req).await;
     }
-    if !state.remote_allowed() {
+    if !addr.ip().is_loopback() && !state.remote_allowed() {
         return (StatusCode::FORBIDDEN, "local network access is off").into_response();
     }
     if req.method() == axum::http::Method::POST && req.uri().path() == "/api/v1/annotations" {
@@ -95,30 +100,137 @@ fn query_param(query: &str, key: &str) -> Option<String> {
     None
 }
 
+/// 请求里出示的密钥：`?token=` / `Authorization: Bearer` / `X-Vitals-Token`，按这个顺序取第一个
+fn presented_token(headers: &HeaderMap, query_token: Option<&str>) -> Option<String> {
+    if let Some(t) = query_token.filter(|t| !t.is_empty()) {
+        return Some(t.to_string());
+    }
+    if let Some(t) = headers.get("authorization").and_then(|v| v.to_str().ok()).and_then(|a| a.strip_prefix("Bearer ")) {
+        return Some(t.trim().to_string());
+    }
+    headers.get("x-vitals-token").and_then(|v| v.to_str().ok()).map(|t| t.trim().to_string())
+}
+
+/// 远程请求带的密钥是不是某个访问 token。一个 token 都没有时谁也过不了（不是“谁都能过”）。
 fn token_ok(state: &AppState, headers: &HeaderMap, query_token: Option<&str>) -> bool {
     // loopback 由调用方判断；这里只验 token
+    presented_token(headers, query_token).is_some_and(|t| state.check_token(&t).is_some())
+}
+
+// ---- 登录页用的自检 + 访问 token 的管理 ----
+
+/// 登录页的第一问：这个请求算不算已登录。不在鉴权中间件后面——没登录的设备也要能问。
+/// 回答里带着界面风格、明暗和语言，登录页在登录前就能长得和桌面上一样；不带任何别的信息。
+async fn auth_check(
+    State(state): State<Arc<AppState>>,
+    axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Query(q): Query<TokenQuery>,
+) -> Response {
+    let local = addr.ip().is_loopback();
+    // 本机的连接不受局域网开关管（--require-token 时本机也要 token，但总是够得着）
+    let lan = local || state.remote_allowed();
+    let presented = presented_token(&headers, q.token.as_deref());
+    let ok = state.trusted(&addr) || (lan && presented.as_deref().is_some_and(|t| state.check_token(t).is_some()));
+    if !ok && presented.is_some() {
+        // 猜错了慢一点回答。256 位的密钥本来就猜不动，这只是不给人白白刷接口。
+        tokio::time::sleep(tokio::time::Duration::from_millis(400)).await;
+    }
     let cfg = state.config.read().unwrap();
-    if cfg.token.is_empty() {
-        return true;
+    Json(serde_json::json!({
+        "ok": ok,
+        "local": local,
+        "lan": lan,
+        "theme": cfg.theme,
+        "color_scheme": cfg.color_scheme,
+        "language": cfg.language,
+    }))
+    .into_response()
+}
+
+/// token 的管理只在这台 Mac 上做：远程设备即使登录了也看不到别的 token，更不能生成、轮换、删除。
+fn tokens_local_only(addr: &std::net::SocketAddr) -> Option<Response> {
+    (!addr.ip().is_loopback()).then(|| (StatusCode::FORBIDDEN, "tokens are managed on the Mac itself").into_response())
+}
+
+fn tokens_response(state: &AppState) -> Response {
+    let used = state.token_used.lock().unwrap().clone();
+    let list: Vec<_> = state
+        .config
+        .read()
+        .unwrap()
+        .tokens
+        .iter()
+        .map(|t| serde_json::json!({ "id": t.id, "name": t.name, "token": t.token, "created": t.created, "last_used": used.get(&t.id) }))
+        .collect();
+    Json(list).into_response()
+}
+
+fn save_tokens(state: &AppState) -> Option<Response> {
+    let cfg = state.config.read().unwrap().clone();
+    cfg.save().err().map(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("could not save: {e}")).into_response())
+}
+
+async fn list_tokens(
+    State(state): State<Arc<AppState>>,
+    axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
+) -> Response {
+    tokens_local_only(&addr).unwrap_or_else(|| tokens_response(&state))
+}
+
+#[derive(Deserialize, Default)]
+struct NewToken {
+    #[serde(default)]
+    name: String,
+}
+
+async fn create_token(
+    State(state): State<Arc<AppState>>,
+    axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
+    body: Option<Json<NewToken>>,
+) -> Response {
+    if let Some(no) = tokens_local_only(&addr) {
+        return no;
     }
-    if let Some(qt) = query_token {
-        if qt == cfg.token {
-            return true;
+    let name = body.map(|Json(b)| b.name).unwrap_or_default();
+    {
+        let mut cfg = state.config.write().unwrap();
+        if cfg.tokens.len() >= 32 {
+            return (StatusCode::BAD_REQUEST, "too many tokens (32 at most)").into_response();
         }
+        cfg.add_token(&name);
     }
-    if let Some(auth) = headers.get("authorization").and_then(|v| v.to_str().ok()) {
-        if let Some(t) = auth.strip_prefix("Bearer ") {
-            if t == cfg.token {
-                return true;
-            }
-        }
+    save_tokens(&state).unwrap_or_else(|| tokens_response(&state))
+}
+
+async fn rotate_token(
+    State(state): State<Arc<AppState>>,
+    axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Response {
+    if let Some(no) = tokens_local_only(&addr) {
+        return no;
     }
-    if let Some(t) = headers.get("x-vitals-token").and_then(|v| v.to_str().ok()) {
-        if t == cfg.token {
-            return true;
-        }
+    if state.config.write().unwrap().rotate_token(&id).is_none() {
+        return (StatusCode::NOT_FOUND, "no such token").into_response();
     }
-    false
+    state.token_used.lock().unwrap().remove(&id);
+    save_tokens(&state).unwrap_or_else(|| tokens_response(&state))
+}
+
+async fn delete_token(
+    State(state): State<Arc<AppState>>,
+    axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Response {
+    if let Some(no) = tokens_local_only(&addr) {
+        return no;
+    }
+    if !state.config.write().unwrap().remove_token(&id) {
+        return (StatusCode::NOT_FOUND, "no such token").into_response();
+    }
+    state.token_used.lock().unwrap().remove(&id);
+    save_tokens(&state).unwrap_or_else(|| tokens_response(&state))
 }
 
 // ---- handlers ----
@@ -129,7 +241,7 @@ async fn snapshot(
     headers: HeaderMap,
     Query(q): Query<TokenQuery>,
 ) -> Response {
-    if !addr.ip().is_loopback() && !token_ok(&state, &headers, q.token.as_deref()) {
+    if !state.trusted(&addr) && !token_ok(&state, &headers, q.token.as_deref()) {
         return (StatusCode::UNAUTHORIZED, "token required").into_response();
     }
     let mut snap = state.snapshot();
@@ -232,7 +344,7 @@ async fn export(
     headers: HeaderMap,
     Query(q): Query<ExportQuery>,
 ) -> Response {
-    if !addr.ip().is_loopback() && !token_ok(&state, &headers, q.token.as_deref()) {
+    if !state.trusted(&addr) && !token_ok(&state, &headers, q.token.as_deref()) {
         return (StatusCode::UNAUTHORIZED, "token required").into_response();
     }
     let series: Vec<String> = q.series.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
@@ -289,7 +401,7 @@ async fn list_annotations(
     headers: HeaderMap,
     Query(q): Query<RangeQuery>,
 ) -> Response {
-    if !addr.ip().is_loopback() && !token_ok(&state, &headers, q.token.as_deref()) {
+    if !state.trusted(&addr) && !token_ok(&state, &headers, q.token.as_deref()) {
         return (StatusCode::UNAUTHORIZED, "token required").into_response();
     }
     let now = chrono::Utc::now().timestamp();
@@ -327,7 +439,7 @@ async fn add_annotation(
     headers: HeaderMap,
     Json(body): Json<AnnotationIn>,
 ) -> Response {
-    if !addr.ip().is_loopback() && !token_ok(&state, &headers, body.token.as_deref()) {
+    if !state.trusted(&addr) && !token_ok(&state, &headers, body.token.as_deref()) {
         return (StatusCode::UNAUTHORIZED, "token required").into_response();
     }
     match state.db.add_annotation(body.ts, &body.text, &body.tags, body.region_from, body.region_to, "manual") {
@@ -341,7 +453,6 @@ struct ConfigPatch {
     port: Option<u16>,
     lan_enabled: Option<bool>,
     powermetrics_enabled: Option<bool>,
-    token: Option<String>,
     autostart: Option<bool>,
     hidden_cards: Option<Vec<String>>,
     card_order: Option<Vec<String>>,
@@ -372,7 +483,6 @@ fn config_response(state: &Arc<AppState>) -> axum::response::Response {
         "port": cfg.port,
         "lan_enabled": lan,
         "lan_persisted": cfg.lan_enabled,
-        "token": cfg.token,
         "powermetrics_enabled": cfg.powermetrics_enabled,
         "autostart": crate::service::is_installed(),
         "lan_url": lan_url,
@@ -429,11 +539,6 @@ async fn post_config(
         }
         if let Some(pm) = patch.powermetrics_enabled {
             cfg.powermetrics_enabled = pm;
-        }
-        if let Some(tk) = patch.token {
-            if !tk.is_empty() {
-                cfg.token = tk;
-            }
         }
         if let Some(hc) = patch.hidden_cards {
             cfg.hidden_cards = hc;
@@ -508,14 +613,17 @@ async fn ws_stream(
     headers: HeaderMap,
     Query(q): Query<TokenQuery>,
 ) -> Response {
-    if !addr.ip().is_loopback() && !token_ok(&state, &headers, q.token.as_deref()) {
+    // 远程连接记下它是凭哪个 token 进来的：这个 token 被删掉或轮换后，流也跟着断
+    let remote = !addr.ip().is_loopback();
+    let session = presented_token(&headers, q.token.as_deref()).and_then(|t| state.check_token(&t).map(|id| (id, t)));
+    if !state.trusted(&addr) && session.is_none() {
         return (StatusCode::UNAUTHORIZED, "token required").into_response();
     }
-    let remote = !addr.ip().is_loopback();
-    ws.on_upgrade(move |socket| handle_ws(socket, state, remote))
+    let session = if state.trusted(&addr) { None } else { session };
+    ws.on_upgrade(move |socket| handle_ws(socket, state, remote, session))
 }
 
-async fn handle_ws(mut socket: axum::extract::ws::WebSocket, state: Arc<AppState>, remote: bool) {
+async fn handle_ws(mut socket: axum::extract::ws::WebSocket, state: Arc<AppState>, remote: bool, session: Option<(String, String)>) {
     use axum::extract::ws::Message;
     use futures::StreamExt;
     let mut rx = state.tx.subscribe();
@@ -532,6 +640,9 @@ async fn handle_ws(mut socket: axum::extract::ws::WebSocket, state: Arc<AppState
                     Ok(f) => {
                         // LAN 关掉后，远程客户端已升级的流到此为止
                         if remote && !state.remote_allowed() { break; }
+                        if let Some((id, secret)) = &session {
+                            if !state.token_alive(id, secret) { break; }
+                        }
                         let txt = serde_json::to_string(&f).unwrap_or_default();
                         if socket.send(Message::Text(txt.into())).await.is_err() { break; }
                     }
@@ -619,7 +730,7 @@ async fn helper_status(
     headers: HeaderMap,
     Query(q): Query<TokenQuery>,
 ) -> Response {
-    if !addr.ip().is_loopback() && !token_ok(&state, &headers, q.token.as_deref()) {
+    if !state.trusted(&addr) && !token_ok(&state, &headers, q.token.as_deref()) {
         return (StatusCode::UNAUTHORIZED, "token required").into_response();
     }
     let installed = std::path::Path::new("/Library/LaunchDaemons/com.vitals.helper.plist").exists();
@@ -635,7 +746,7 @@ async fn helper_install(
     headers: HeaderMap,
     Query(q): Query<TokenQuery>,
 ) -> Response {
-    if !addr.ip().is_loopback() && !token_ok(&state, &headers, q.token.as_deref()) {
+    if !state.trusted(&addr) && !token_ok(&state, &headers, q.token.as_deref()) {
         return (StatusCode::UNAUTHORIZED, "token required").into_response();
     }
     match tokio::task::spawn_blocking(crate::collectors::power::install_helper).await {
@@ -660,7 +771,7 @@ async fn power_sudo(
     Query(q): Query<TokenQuery>,
     Json(body): Json<PowerSudoPatch>,
 ) -> Response {
-    if !addr.ip().is_loopback() && !token_ok(&state, &headers, q.token.as_deref()) {
+    if !state.trusted(&addr) && !token_ok(&state, &headers, q.token.as_deref()) {
         return (StatusCode::UNAUTHORIZED, "token required").into_response();
     }
     let r = if body.enable {
@@ -696,7 +807,7 @@ async fn client_log(
     Query(q): Query<TokenQuery>,
     body: String,
 ) -> Response {
-    if !addr.ip().is_loopback() && !token_ok(&state, &headers, q.token.as_deref()) {
+    if !state.trusted(&addr) && !token_ok(&state, &headers, q.token.as_deref()) {
         return (StatusCode::UNAUTHORIZED, "token required").into_response();
     }
     // 追加到 client-errors.log（限长 512KB，超了截断重写）

@@ -1,8 +1,9 @@
 import { tr } from './i18n'
 import React, { useEffect, useLayoutEffect, useState } from 'react'
-import { api } from './api'
+import { api, setToken, setUnauthorizedHandler, token } from './api'
 import { About } from './components/About'
 import { ExpandedView } from './components/ExpandedChart'
+import { Login } from './components/Login'
 import { Monitor } from './components/Monitor'
 import { TopBar } from './components/TopBar'
 import { IS_PANEL, panelAction } from './panel'
@@ -62,20 +63,40 @@ function Panel() {
 }
 
 export default function App() {
-  const { view, setSnapshot, setConfig, config } = useStore()
+  const { view, setSnapshot, setConfig, config, auth, authInfo, setAuth } = useStore()
 
-  const language = config?.language ?? 'en'
+  // 先问服务端“我登录了吗”。本机（loopback）永远是；别的设备要有 token，没有就停在登录页。
+  // 没登录时不取数据、不连数据流——以前是照常加载，结果是一屏没有数据的空卡片，也没地方输入 token。
+  useEffect(() => {
+    api.auth()
+      .then((info) => {
+        const hadToken = !info.ok && !!token()
+        if (!info.ok) setToken(null)
+        setAuth(info.ok ? 'ok' : 'login', info, hadToken ? 'revoked' : null)
+      })
+      .catch(() => setAuth('unreachable'))
+    // 用着用着被拒：token 在 Mac 上被删掉或轮换了
+    setUnauthorizedHandler(() => {
+      if (useStore.getState().auth !== 'ok') return
+      setToken(null)
+      setAuth('login', undefined, 'revoked')
+    })
+    return () => setUnauthorizedHandler(null)
+  }, [setAuth])
+
+  const language = config?.language ?? authInfo?.language ?? 'en'
   useEffect(() => { document.documentElement.lang = language === 'zh' ? 'zh-CN' : 'en' }, [language])
 
   // 界面风格：配置到手前沿用上次的；系统深浅色切换时一并重画。
   // 图表（canvas / uPlot）的颜色是画的时候读的，所以换风格时整棵树重新挂载。
   const [theme, setTheme] = useState(storedTheme)
   // 明暗模式：设置里的 color_scheme（auto = 跟随系统）决定 <html data-scheme>；配置到手前沿用上次的
-  const schemeSetting = config?.color_scheme ?? storedScheme()
+  const schemeSetting = config?.color_scheme ?? authInfo?.color_scheme ?? storedScheme()
   const [scheme, setScheme] = useState(() => applyScheme(storedScheme()))
+  const themeSetting = config?.theme ?? authInfo?.theme
   useLayoutEffect(() => {
-    if (config?.theme) setTheme(applyTheme(config.theme))
-  }, [config?.theme])
+    if (themeSetting) setTheme(applyTheme(themeSetting))
+  }, [themeSetting])
   useLayoutEffect(() => { setScheme(applyScheme(schemeSetting)) }, [schemeSetting])
   useEffect(() => {
     const dark = window.matchMedia('(prefers-color-scheme: dark)')
@@ -101,12 +122,13 @@ export default function App() {
     let discSince: number | null = null
     const wd = setInterval(async () => {
       const st = useStore.getState()
-      if (st.wsConnected) { discSince = null; return }
+      if (st.wsConnected || st.auth !== 'ok') { discSince = null; return }
       if (discSince == null) { discSince = Date.now(); return }
       if (Date.now() - discSince < 15000) return
       try {
-        const r = await fetch('/api/v1/snapshot')
-        if (r.ok) {
+        // 用带 token 的那套请求：远程设备上不带 token 的探活永远是 401
+        const alive = await api.snapshot().then(() => true, () => false)
+        if (alive) {
           const key = 'vitals.reloads'
           let rec: { n: number; t: number } = { n: 0, t: Date.now() }
           try { rec = JSON.parse(sessionStorage.getItem(key) || '{}') } catch { /* ignore */ }
@@ -122,8 +144,9 @@ export default function App() {
     return () => { clearInterval(wd); window.removeEventListener('error', onErr); window.removeEventListener('unhandledrejection', onRej); }
   }, [])
 
-  // 首屏：snapshot + config；WS 启动
+  // 首屏：snapshot + config；WS 启动（登录之后）
   useEffect(() => {
+    if (auth !== 'ok') return
     // 配置：首屏取一次；之后每秒的快照带着配置版本号，和手里的对不上就重新取。
     // 原生菜单切换后发的 vitals-config 事件只是让它快一步——事件丢了、那一次请求失败了、
     // 或者是局域网里另一台设备上的网页，都靠版本号在一两秒内跟上。
@@ -146,12 +169,12 @@ export default function App() {
       api.snapshot().then(onSnapshot).catch(() => {})
     }, 1000)
     return () => { clearInterval(iv); stopWs(); window.removeEventListener('vitals-config', refreshConfig) }
-  }, [setSnapshot, setConfig])
+  }, [setSnapshot, setConfig, auth])
 
   return (
     <AppErrorBoundary>
     <div className={`app${IS_PANEL ? ' panel' : ''}`} key={`${theme}-${scheme}`}>
-      {IS_PANEL ? <Panel /> : (<>
+      {auth !== 'ok' ? <Login /> : IS_PANEL ? <Panel /> : (<>
         <TopBar />
         <div className="main">
           {view === 'monitor' && <Monitor />}
