@@ -9,10 +9,8 @@ web/dist/
 app/gen/
 web/tsconfig.tsbuildinfo
 
-# 生成物：C 原型的编译产物（server/proto/build.sh）、图标中间目录（app/gen_icons.py）
-server/proto/*_test
-server/proto/fanrpm
-app/icons/icon.iconset/
+# Development notes, kept locally
+/docs/
 
-# scripts/build-app.sh 的发布包
+# Release packages from scripts/build-app.sh
 /dist/

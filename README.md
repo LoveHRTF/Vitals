@@ -138,7 +138,15 @@ To remove this automatic start:
 ./target/release/vitalsd --uninstall-service
 ```
 
-For the other command-line options, see [docs/REFERENCE.md](docs/REFERENCE.md).
+Other options of the server:
+
+| Option | Function |
+|---|---|
+| `--lan` | Makes the dashboard available on the local network for this start. |
+| `--port <number>` | Sets the port. The default is 8787. |
+| `--token` | Shows the access tokens. |
+| `--require-token` | Makes a token necessary for the Mac itself too. Use this option behind a reverse proxy. |
+| `--probe` | Shows the model, the sensors, and the data sources that Vitals found. |
 
 ## Access from other devices
 
@@ -197,7 +205,6 @@ web/           The dashboard interface.
 scripts/       The build script.
 tests/         The interface tests.
 third_party/   A library with a local change.
-docs/          The design, the reference, and the development records.
 ```
 
 ## Development
@@ -218,18 +225,6 @@ cargo test -p vitals-app
 
 The first command builds the interface and the server. Then it does the unit tests of the server and the interface tests.
 Each interface test starts its own server with temporary data. The tests do not change your data.
-
-## Documentation
-
-The documents in `docs/` are in Chinese.
-
-| Document | Contents |
-|---|---|
-| [REFERENCE.md](docs/REFERENCE.md) | Command-line options, API, data source of each measurement, and the status of each processor. |
-| [DESIGN.md](docs/DESIGN.md) | The design of the server, the app, and the interface. |
-| [TEST-PLAN.md](docs/TEST-PLAN.md) | The test cases. |
-| [IMPLEMENTATION_LOG.md](docs/IMPLEMENTATION_LOG.md) | The record of each change. |
-| [IMPLEMENTATION_PUZZLE.md](docs/IMPLEMENTATION_PUZZLE.md) | Open questions and the reasons for decisions. |
 
 ## Contributing
 
