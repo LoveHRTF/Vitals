@@ -126,7 +126,6 @@ function Tokens({ lanUrl, lanOn }: { lanUrl: string; lanOn: boolean }) {
         <input value={name} maxLength={40} placeholder={tr('Name, e.g. iPhone', '名字，比如 iPhone')} onChange={(e) => setName(e.target.value)} />
         <button type="submit">{tr('Generate token', '生成 token')}</button>
       </form>
-      <div className="hint">{tr('Each token is 256 random bits, base64-encoded. Give every device its own, so one can be rotated or deleted without signing the others out.', '每个 token 是 256 位随机数的 base64 编码。建议一台设备一个：轮换或删除其中一个，不影响别的设备。')}</div>
     </div>
   )
 }
@@ -323,7 +322,7 @@ export function About() {
               type="number" min={1} value={retDays ?? ''} style={inputStyle}
               onChange={(e) => setRetDays(e.target.value === '' ? null : parseInt(e.target.value, 10))}
               onBlur={() => { if (retDays != null && retDays >= 1 && retDays !== (cfg?.log_retention_days ?? 7)) patch({ log_retention_days: retDays }) }}
-            /> {tr('days (older samples are deleted automatically)', '天（更久的采样自动删除）')}
+            /> {tr('days', '天')}
           </span>
         </div>
         <div className="switch-row">
