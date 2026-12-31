@@ -1,8 +1,9 @@
-/* Classic Metal: OS X Lion (10.7) chrome on brushed aluminium.
-   The metal comes from four things, all drawn in CSS: a horizontal brush grain, a vertical
-   light-to-dark tone, a 1px highlight above a dark hairline on every edge, and a broad sheen.
+/* Classic Metal: the bright brushed aluminium of early Mac OS X and iOS.
+   The metal comes from three layers, all drawn in CSS: fine horizontal hairlines (noise that is
+   long along x), light bands across the width as a brushed plate reflects them, and a vertical
+   light-to-dark tone. Every edge has a 1px highlight above a dark hairline.
    Cards are small windows: a metal title bar and bezel around a calm, flat well that holds the
-   numbers and charts. The dark scheme is graphite (Lion had none); it changes variables only. */
+   numbers and charts. The dark scheme is graphite; it changes variables only. */
 
 :root[data-theme="metal"] {
   color-scheme: light;
@@ -33,27 +34,24 @@
   --spark-fill-top: 0.24;
   --spark-fill-bottom: 0.06;
 
-  /* Brush grain: noise that is long along x and one pixel row tall, as black and white streaks. */
-  --brush: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='160'%3E%3Cfilter id='b' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.006 0.9' numOctaves='3' seed='11' stitchTiles='stitch'/%3E%3CfeColorMatrix values='5 0 0 0 -2 5 0 0 0 -2 5 0 0 0 -2 0 0.85 0 0 -0.29'/%3E%3C/filter%3E%3Crect width='600' height='160' filter='url(%23b)'/%3E%3C/svg%3E");
+  /* Hairlines: white where the noise is above its middle value and black below, with alpha that
+     grows with the distance from the middle. They need no blend mode over any tone. */
+  --brush: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%27900%27%20height%3D%27240%27%3E%3Cfilter%20id%3D%27b%27%20x%3D%270%27%20y%3D%270%27%20width%3D%27100%25%27%20height%3D%27100%25%27%20color-interpolation-filters%3D%27sRGB%27%3E%3CfeTurbulence%20type%3D%27fractalNoise%27%20baseFrequency%3D%270.0018%201.3%27%20numOctaves%3D%271%27%20seed%3D%279%27%20stitchTiles%3D%27stitch%27%2F%3E%3CfeColorMatrix%20type%3D%27matrix%27%20values%3D%271%200%200%200%200%20%201%200%200%200%200%20%201%200%200%200%200%20%201%200%200%200%200%27%2F%3E%3CfeComponentTransfer%3E%3CfeFuncR%20type%3D%27discrete%27%20tableValues%3D%270%201%27%2F%3E%3CfeFuncG%20type%3D%27discrete%27%20tableValues%3D%270%201%27%2F%3E%3CfeFuncB%20type%3D%27discrete%27%20tableValues%3D%270%201%27%2F%3E%3CfeFuncA%20type%3D%27table%27%20tableValues%3D%271%200.7%200.25%200%200.25%200.7%201%27%2F%3E%3C%2FfeComponentTransfer%3E%3C%2Ffilter%3E%3Crect%20width%3D%27100%25%27%20height%3D%27100%25%27%20filter%3D%27url(%23b)%27%2F%3E%3C%2Fsvg%3E");
   /* A weaker grain for surfaces that carry text. */
-  --brush-fine: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='160'%3E%3Cfilter id='b' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.006 0.9' numOctaves='3' seed='4' stitchTiles='stitch'/%3E%3CfeColorMatrix values='5 0 0 0 -2 5 0 0 0 -2 5 0 0 0 -2 0 0.5 0 0 -0.17'/%3E%3C/filter%3E%3Crect width='600' height='160' filter='url(%23b)'/%3E%3C/svg%3E");
-  /* Two line sets with periods of 7px and 11px, so the pattern repeats only every 77px. */
-  --lines:
-    repeating-linear-gradient(to bottom, rgba(255, 255, 255, 0.3) 0 1px, rgba(255, 255, 255, 0) 1px 3px, rgba(0, 0, 0, 0.045) 3px 4px, rgba(0, 0, 0, 0) 4px 5px, rgba(255, 255, 255, 0.17) 5px 6px, rgba(0, 0, 0, 0.03) 6px 7px),
-    repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0.035) 0 1px, rgba(0, 0, 0, 0) 1px 2px, rgba(255, 255, 255, 0.15) 2px 3px, rgba(0, 0, 0, 0) 3px 8px, rgba(0, 0, 0, 0.025) 8px 9px, rgba(0, 0, 0, 0) 9px 11px);
-  --sheen: linear-gradient(104deg, rgba(255, 255, 255, 0) 6%, rgba(255, 255, 255, 0.6) 30%, rgba(255, 255, 255, 0.08) 47%, rgba(0, 0, 0, 0.045) 70%, rgba(255, 255, 255, 0.28) 93%);
-  --sheen-bar: linear-gradient(90deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.42) 27%, rgba(255, 255, 255, 0) 54%, rgba(255, 255, 255, 0.2) 86%, rgba(255, 255, 255, 0) 100%);
+  --brush-fine: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%27900%27%20height%3D%27240%27%3E%3Cfilter%20id%3D%27b%27%20x%3D%270%27%20y%3D%270%27%20width%3D%27100%25%27%20height%3D%27100%25%27%20color-interpolation-filters%3D%27sRGB%27%3E%3CfeTurbulence%20type%3D%27fractalNoise%27%20baseFrequency%3D%270.0018%201.3%27%20numOctaves%3D%271%27%20seed%3D%274%27%20stitchTiles%3D%27stitch%27%2F%3E%3CfeColorMatrix%20type%3D%27matrix%27%20values%3D%271%200%200%200%200%20%201%200%200%200%200%20%201%200%200%200%200%20%201%200%200%200%200%27%2F%3E%3CfeComponentTransfer%3E%3CfeFuncR%20type%3D%27discrete%27%20tableValues%3D%270%201%27%2F%3E%3CfeFuncG%20type%3D%27discrete%27%20tableValues%3D%270%201%27%2F%3E%3CfeFuncB%20type%3D%27discrete%27%20tableValues%3D%270%201%27%2F%3E%3CfeFuncA%20type%3D%27table%27%20tableValues%3D%270.75%200.45%200.14%200%200.14%200.45%200.75%27%2F%3E%3C%2FfeComponentTransfer%3E%3C%2Ffilter%3E%3Crect%20width%3D%27100%25%27%20height%3D%27100%25%27%20filter%3D%27url(%23b)%27%2F%3E%3C%2Fsvg%3E");
+  --sheen: linear-gradient(90deg, rgba(0, 0, 0, 0.14) 0%, rgba(255, 255, 255, 0.25) 11%, rgba(255, 255, 255, 0.85) 23%, rgba(255, 255, 255, 0.1) 37%, rgba(0, 0, 0, 0.1) 50%, rgba(255, 255, 255, 0.3) 62%, rgba(255, 255, 255, 0.9) 76%, rgba(255, 255, 255, 0.12) 88%, rgba(0, 0, 0, 0.16) 100%);
+  --sheen-bar: linear-gradient(90deg, rgba(0, 0, 0, 0.1) 0%, rgba(255, 255, 255, 0.2) 11%, rgba(255, 255, 255, 0.7) 23%, rgba(255, 255, 255, 0.08) 37%, rgba(0, 0, 0, 0.08) 50%, rgba(255, 255, 255, 0.22) 62%, rgba(255, 255, 255, 0.75) 76%, rgba(255, 255, 255, 0.1) 88%, rgba(0, 0, 0, 0.12) 100%);
 
-  --metal-tone: linear-gradient(to bottom, #eeeeef 0%, #d5d5d7 42%, #c3c3c6 58%, #a8a8ac 100%);
-  --metal-idle-tone: linear-gradient(to bottom, #f4f4f5 0%, #e0e0e2 50%, #cdcdd0 100%);
-  --frame-tone: linear-gradient(to bottom, #e6e6e8 0%, #d3d3d6 50%, #c2c2c6 100%);
-  --plate-tone: linear-gradient(to bottom, #eaebed 0%, #dddee1 55%, #d0d1d5 100%);
+  --metal-tone: linear-gradient(to bottom, #e3e5e8 0%, #cdd0d3 45%, #bcbfc3 55%, #a9acb1 100%);
+  --metal-idle-tone: linear-gradient(to bottom, #e6e8ea 0%, #d2d5d8 50%, #c0c3c7 100%);
+  --frame-tone: linear-gradient(to bottom, #d6d9dc 0%, #c4c7cb 50%, #b4b7bc 100%);
+  --plate-tone: linear-gradient(to bottom, #cfd2d6 0%, #c6c9cd 100%);
   --panel-tone: linear-gradient(to bottom, #f1f1f2 0%, #e4e4e6 100%);
   /* Active window metal (toolbar, detail title bar, hovered card) and idle window metal (card title bar). */
-  --metal: var(--lines), var(--brush-fine), var(--metal-tone);
-  --metal-idle: var(--lines), var(--brush-fine), var(--metal-idle-tone);
-  --frame: var(--lines), var(--brush), var(--frame-tone);
-  --plate: var(--sheen), var(--lines), var(--brush), var(--plate-tone);
+  --metal: var(--sheen-bar), var(--brush-fine), var(--metal-tone);
+  --metal-idle: var(--sheen-bar), var(--brush-fine), var(--metal-idle-tone);
+  --frame: var(--sheen), var(--brush), var(--frame-tone);
+  --plate: var(--sheen), var(--brush), var(--plate-tone);
   /* Plates that hold long text: a veil over the grain keeps small type easy to read. */
   --panel-veil: rgba(236, 236, 238, 0.5);
   --panel: linear-gradient(var(--panel-veil), var(--panel-veil)), var(--brush-fine), var(--panel-tone);
@@ -150,11 +148,8 @@
   --spark-fill-top: 0.3;
   --spark-fill-bottom: 0.05;
 
-  --lines:
-    repeating-linear-gradient(to bottom, rgba(255, 255, 255, 0.07) 0 1px, rgba(255, 255, 255, 0) 1px 3px, rgba(0, 0, 0, 0.16) 3px 4px, rgba(0, 0, 0, 0) 4px 5px, rgba(255, 255, 255, 0.04) 5px 6px, rgba(0, 0, 0, 0.1) 6px 7px),
-    repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0.12) 0 1px, rgba(0, 0, 0, 0) 1px 2px, rgba(255, 255, 255, 0.045) 2px 3px, rgba(0, 0, 0, 0) 3px 8px, rgba(0, 0, 0, 0.09) 8px 9px, rgba(0, 0, 0, 0) 9px 11px);
-  --sheen: linear-gradient(104deg, rgba(255, 255, 255, 0) 6%, rgba(255, 255, 255, 0.1) 30%, rgba(255, 255, 255, 0.01) 47%, rgba(0, 0, 0, 0.16) 70%, rgba(255, 255, 255, 0.05) 93%);
-  --sheen-bar: linear-gradient(90deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.14) 27%, rgba(255, 255, 255, 0) 54%, rgba(255, 255, 255, 0.06) 86%, rgba(255, 255, 255, 0) 100%);
+  --sheen: linear-gradient(90deg, rgba(0, 0, 0, 0.3) 0%, rgba(255, 255, 255, 0.05) 11%, rgba(255, 255, 255, 0.26) 23%, rgba(255, 255, 255, 0.02) 37%, rgba(0, 0, 0, 0.25) 50%, rgba(255, 255, 255, 0.06) 62%, rgba(255, 255, 255, 0.3) 76%, rgba(255, 255, 255, 0.03) 88%, rgba(0, 0, 0, 0.32) 100%);
+  --sheen-bar: linear-gradient(90deg, rgba(0, 0, 0, 0.22) 0%, rgba(255, 255, 255, 0.04) 11%, rgba(255, 255, 255, 0.2) 23%, rgba(255, 255, 255, 0.02) 37%, rgba(0, 0, 0, 0.18) 50%, rgba(255, 255, 255, 0.05) 62%, rgba(255, 255, 255, 0.24) 76%, rgba(255, 255, 255, 0.03) 88%, rgba(0, 0, 0, 0.24) 100%);
   --metal-tone: linear-gradient(to bottom, #6f6f73 0%, #565659 42%, #47474a 58%, #333336 100%);
   --metal-idle-tone: linear-gradient(to bottom, #535356 0%, #424245 50%, #333336 100%);
   --frame-tone: linear-gradient(to bottom, #4c4c4f 0%, #3d3d40 50%, #303033 100%);
@@ -242,7 +237,7 @@
 /* ---- Toolbar ---- */
 :root[data-theme="metal"] .topbar {
   position: relative; z-index: 5;
-  background: var(--sheen-bar), var(--metal);
+  background: var(--metal);
   border-bottom: 1px solid var(--metal-line);
   box-shadow: inset 0 1px 0 var(--hi-strong), inset 0 -1px 0 var(--hi-soft);
 }
@@ -445,7 +440,7 @@
   margin: 0 calc(-1 * var(--modal-pad)) 12px; padding: env(safe-area-inset-top) 9px 0;
   height: calc(22px + env(safe-area-inset-top)); box-sizing: content-box;
   border-radius: 5px 5px 0 0; border-bottom: 1px solid var(--metal-line);
-  background: var(--sheen-bar), var(--metal);
+  background: var(--metal);
   box-shadow: inset 0 1px 0 var(--hi-strong), inset 0 -1px 0 var(--hi-soft), 0 1px 0 var(--rule-emboss);
 }
 /* The detail view cannot minimise or zoom, so it has the red button only. */
@@ -563,7 +558,7 @@
 :root[data-theme="metal"] .time-presets button, :root[data-theme="metal"] .seg button { transition-duration: 0.06s; }
 
 /* ---- Menu bar panel and floating window ---- */
-:root[data-theme="metal"] .panel-head, :root[data-theme="metal"] .panel-foot { background: var(--sheen-bar), var(--metal); border-color: var(--metal-line); }
+:root[data-theme="metal"] .panel-head, :root[data-theme="metal"] .panel-foot { background: var(--metal); border-color: var(--metal-line); }
 :root[data-theme="metal"] .panel-head { box-shadow: inset 0 1px 0 var(--hi-strong), inset 0 -1px 0 var(--hi-soft); }
 :root[data-theme="metal"] .panel-foot { box-shadow: inset 0 1px 0 var(--hi); }
 :root[data-theme="metal"] .panel-head .brand { color: var(--title-ink); text-shadow: var(--emboss); }
