@@ -390,14 +390,7 @@ fn ensure_panel(app: &AppHandle) -> Option<tauri::WebviewWindow> {
         // 面板里的“打开 / 退出”：页面导航到 /__panel/<动作>，在这里拦下来执行，页面留在原地
         .on_navigation(move |url| match url.path().strip_prefix("/__panel/") {
             Some(action) => {
-                let handle = handle.clone();
-                let action = action.to_string();
-                let _ = handle.clone().run_on_main_thread(move || {
-                    if let Some(panel) = handle.get_webview_window(PANEL) {
-                        let _ = panel.hide();
-                    }
-                    run_page_action(&handle, PANEL, &action);
-                });
+                run_page_action_later(&handle, PANEL, action);
                 false
             }
             None => true,
@@ -566,6 +559,12 @@ fn fit_gauge(app: &AppHandle, wanted: f64) {
 ///   open / full → 回到主窗口（full 同时收起悬浮窗）；gauge → 切到悬浮窗；quit → 退出；
 ///   size/<高度> → 悬浮窗按内容高度调整（只认悬浮窗自己报的）。
 fn run_page_action(app: &AppHandle, from: &str, action: &str) {
+    // 面板里的按钮：先把面板收起来
+    if from == PANEL {
+        if let Some(panel) = app.get_webview_window(PANEL) {
+            let _ = panel.hide();
+        }
+    }
     match action {
         "open" => show_main(app),
         "quit" => app.exit(0),
@@ -586,6 +585,18 @@ fn run_page_action(app: &AppHandle, from: &str, action: &str) {
     }
 }
 
+/// 在导航回调里收到动作时用这个，不能当场执行：回调是在主线程上、Tauri 拿着插件表的锁调进来的，
+/// 而建窗口（第一次切到悬浮窗）也要拿这把锁——当场建就是主线程自己等自己，整个 App 卡死
+///（2026-12-30 用户点悬浮窗按钮后卡住，就是这个）。`run_on_main_thread` 在主线程上调用时是立刻执行的，
+/// 所以从另一个线程把它排进事件循环，等回调返回、锁放开之后再做。
+fn run_page_action_later(app: &AppHandle, from: &str, action: &str) {
+    let (app, from, action) = (app.clone(), from.to_string(), action.to_string());
+    std::thread::spawn(move || {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || run_page_action(&handle, &from, &action));
+    });
+}
+
 fn paint_title_bar(window: &tauri::WebviewWindow, theme: &str, appearance: Option<tauri::Theme>) {
     let color = chrome_color(theme).map(|(dark, light)| {
         let (r, g, b) = if appearance == Some(tauri::Theme::Dark) { dark } else { light };
@@ -602,10 +613,7 @@ pub fn run() {
             tauri::plugin::Builder::<tauri::Wry, ()>::new("vitals-actions")
                 .on_navigation(|webview, url| match url.path().strip_prefix("/__panel/") {
                     Some(action) => {
-                        let handle = webview.app_handle().clone();
-                        let from = webview.label().to_string();
-                        let action = action.to_string();
-                        let _ = handle.clone().run_on_main_thread(move || run_page_action(&handle, &from, &action));
+                        run_page_action_later(webview.app_handle(), webview.label(), action);
                         false
                     }
                     None => true,
@@ -885,7 +893,31 @@ fn open_when_server_is_ready(app: AppHandle, port: u16, zh: bool) {
             if std::env::args().any(|arg| arg == "--gauge") {
                 show_gauge(&handle);
             }
+            replay_test_actions(&handle);
         });
+    });
+}
+
+/// 测试用：`VITALS_TEST_ACTIONS=gauge,full,panel:gauge` 让页面自己依次“点”这些按钮——每隔 3 秒在对应窗口的
+/// 页面里导航到 /__panel/<动作>，和真的点按钮走的是同一条路（页面导航 → 导航回调 → run_page_action）。
+/// 每一项是 `动作` 或 `窗口:动作`；不写窗口时，“完整界面”（full）算悬浮窗里的按钮，其余算主窗口里的。
+/// 没有辅助功能权限点不了按钮的环境里，用它验证这条路不会卡住（见 TEST-PLAN T11-16）。平时不设这个变量。
+fn replay_test_actions(app: &AppHandle) {
+    let Ok(actions) = std::env::var("VITALS_TEST_ACTIONS") else { return };
+    let app = app.clone();
+    std::thread::spawn(move || {
+        for action in actions.split(',').map(str::trim).filter(|a| !a.is_empty()) {
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            let (label, action) = match action.split_once(':') {
+                Some((label, action)) => (label, action),
+                None => (if action == "full" { GAUGE } else { "main" }, action),
+            };
+            let script = format!("window.location.href = '/__panel/{}'", action.replace(['\'', '\\'], ""));
+            eprintln!("Vitals: test action {action} in {label}");
+            if let Some(window) = app.get_webview_window(label) {
+                let _ = window.eval(script);
+            }
+        }
     });
 }
 
