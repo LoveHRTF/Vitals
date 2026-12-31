@@ -62,22 +62,6 @@ These principles control the decisions in this project.
   A monitor must not become a load on the system that it monitors.
   Settings shows the processor use and the memory use of Vitals itself.
 
-## What Vitals does not do
-
-- Vitals does not send alerts or notifications.
-- Vitals does not control hardware.
-- Vitals does not operate on a Mac with an Intel processor.
-- Vitals does not show more than one Mac in one dashboard. Each Mac has its own Vitals.
-- Vitals does not encrypt the network connection. Use network access only on a network that you trust.
-
-## Status
-
-Vitals is in development.
-
-- One model has a full check on real hardware: a Mac with an M5 Max processor and macOS 27.
-- For the other processors from M1 to M6, the tests use public data from real computers.
-- If you use a different model, your report helps. See [Contributing](#contributing).
-
 ## Requirements
 
 To use Vitals:
