@@ -151,9 +151,6 @@ For the other command-line options, see [docs/REFERENCE.md](docs/REFERENCE.md).
 You can replace or delete a token at any time.
 When you do this, the device that used the token must sign in again.
 
-> **Caution:** The connection is plain HTTP. A person on the same network can read the token.
-> Use this function only on a network that you trust.
-
 ## Power data
 
 macOS gives some values only to a program with administrator rights.
@@ -189,7 +186,6 @@ Vitals keeps all its files in one directory:
 | `vitals.db` | The measurements and the notes. |
 
 - Vitals keeps the measurements for 7 days. You can change this time in Settings ("Data retention").
-- The access tokens are plain text in `config.json`. They are not in the Keychain.
 - To use a different directory, set the environment variable `VITALS_HOME`.
 
 ## Project structure
