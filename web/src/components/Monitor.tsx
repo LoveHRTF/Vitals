@@ -943,7 +943,7 @@ export function Monitor() {
         value={<Readings unit="GHz" decimals={2} items={freqLines.map((l) => ({ label: l.label, value: l.now == null ? null : l.now / 1000, color: l.color }))} />}
         multi={freqLines.map((l) => ({ points: points[l.series].map((p) => ({ t: p.t, v: p.v / 1000 })), color: l.color, label: l.label }))}
         color={BLUE} formatValue={(v) => `${v.toFixed(1)} GHz`} yFloor={0}
-        xDomain={xDomain} onClick={() => open('cpu')}
+        xDomain={xDomain} onClick={() => open('cpu')} onResizeStart={resizeFor('freq')}
       />
     ),
     power: (
@@ -1156,7 +1156,7 @@ export function Monitor() {
         }}
         yDomain={info.domain ?? (info.states ? [0, info.states.length - 1] : undefined)}
         yFloor={info.domain || info.states ? undefined : 0}
-        xDomain={xDomain}
+        xDomain={xDomain} onResizeStart={resizeFor(`custom-${name}`)}
       />
     )
   }
