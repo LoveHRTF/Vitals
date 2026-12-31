@@ -1,25 +1,19 @@
-/* 经典金属：OS X Lion（10.7）。
-   依据（Lion 相对 Snow Leopard 的变化）：统一标题栏 / 工具栏的金属渐变变浅并加了一层细颗粒；
-   凝胶光泽基本去掉——按钮是方一点的灰白渐变，分段控件选中是压下去的深灰，只有默认按钮还是蓝色并且会呼吸；
-   滚动条变成悬浮的灰色细条；侧栏图标变成单色；窗口四个角都是圆的；新窗口是“放大弹出”的；
-   系统字体仍是 Lucida Grande 13px，中文是黑体。
-   - 窗口内容区是 Lion 标准的浅灰（#ededed）。深色亚麻布在 Lion 里只出现在窗口“后面”（调度中心、登录界面），
-     不是窗口里面的底色，所以这里不用。
-   - 卡片是一个个“非活跃窗口”（浅色标题栏），鼠标移上去变成活跃窗口（深一档的金属）。
-   - 展开视图是活跃窗口，标题栏上只有红色的关闭按钮（它不能最小化 / 放大）。
-   浅色是 Lion 本来的样子。深色是这里自己设计的（Lion 没有深色模式）：同一套金属 / 窗口 / 按钮的造型，
-   换成 Aperture、Final Cut 那类专业软件的石墨灰——颜色全部走下面的变量，深色只改变量。 */
+/* Classic Metal: OS X Lion (10.7) chrome on brushed aluminium.
+   The metal comes from four things, all drawn in CSS: a horizontal brush grain, a vertical
+   light-to-dark tone, a 1px highlight above a dark hairline on every edge, and a broad sheen.
+   Cards are small windows: a metal title bar and bezel around a calm, flat well that holds the
+   numbers and charts. The dark scheme is graphite (Lion had none); it changes variables only. */
 
 :root[data-theme="metal"] {
   color-scheme: light;
-  --bg: #ededed;
-  --window: #ededed;
-  --chrome: #e4e4e4;
+  --bg: #dfe0e3;
+  --window: #e9e9eb;
+  --chrome: #d4d4d6;
   --card: #ffffff;
   --border: #9a9a9a;
   --text: #1a1a1a;
-  --text2: #5c5c5c;
-  --bg2: #dcdcdc;
+  --text2: #555555;
+  --bg2: #d6d6d9;
   --menu-bg: rgba(255, 255, 255, 0.97);
 
   --green: #3d9c2b;
@@ -33,90 +27,115 @@
   --track: #e6e6e6;
 
   --radius: 5px;
-  /* Lion 的系统字体：Lucida Grande；中文黑体-简（STHeiti） */
   --font: "Lucida Grande", "Lucida Sans Unicode", "Heiti SC", "STHeiti", "Hiragino Sans GB", "PingFang SC", Geneva, Verdana, sans-serif;
   --mono: Menlo, Monaco, monospace;
   --display: "Lucida Grande", "Lucida Sans Unicode", "Heiti SC", "STHeiti", "Hiragino Sans GB", "PingFang SC", Geneva, Verdana, sans-serif;
   --spark-fill-top: 0.24;
   --spark-fill-bottom: 0.06;
 
-  /* 细颗粒：Lion 给金属加的那层噪点 */
-  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.1' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='96' height='96' filter='url(%23n)' opacity='.16'/%3E%3C/svg%3E");
-  /* 活跃窗口的金属（工具栏、展开视图的标题栏）和非活跃窗口的金属（卡片标题栏） */
-  --metal: var(--grain), linear-gradient(to bottom, #e4e4e4 0%, #cfcfcf 45%, #b4b4b4 100%);
-  --metal-line: #686868;
-  --metal-idle: var(--grain), linear-gradient(to bottom, #f6f6f6 0%, #e9e9e9 50%, #dadada 100%);
-  --metal-idle-line: #a2a2a2;
-  --emboss: 0 1px 0 rgba(255, 255, 255, 0.75);
-  /* 按钮：灰白渐变，小圆角；按下 / 选中是压下去的深灰；默认动作是蓝色 */
-  --button: linear-gradient(to bottom, #ffffff 0%, #f6f6f6 50%, #ececec 51%, #e2e2e2 100%);
-  --button-press: linear-gradient(to bottom, #cfcfcf, #bdbdbd);
-  --button-on: linear-gradient(to bottom, #666666 0%, #787878 55%, #8a8a8a 100%);
+  /* Brush grain: noise that is long along x and one pixel row tall, as black and white streaks. */
+  --brush: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='160'%3E%3Cfilter id='b' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.006 0.9' numOctaves='3' seed='11' stitchTiles='stitch'/%3E%3CfeColorMatrix values='5 0 0 0 -2 5 0 0 0 -2 5 0 0 0 -2 0 0.85 0 0 -0.29'/%3E%3C/filter%3E%3Crect width='600' height='160' filter='url(%23b)'/%3E%3C/svg%3E");
+  /* A weaker grain for surfaces that carry text. */
+  --brush-fine: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='160'%3E%3Cfilter id='b' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.006 0.9' numOctaves='3' seed='4' stitchTiles='stitch'/%3E%3CfeColorMatrix values='5 0 0 0 -2 5 0 0 0 -2 5 0 0 0 -2 0 0.5 0 0 -0.17'/%3E%3C/filter%3E%3Crect width='600' height='160' filter='url(%23b)'/%3E%3C/svg%3E");
+  /* Two line sets with periods of 7px and 11px, so the pattern repeats only every 77px. */
+  --lines:
+    repeating-linear-gradient(to bottom, rgba(255, 255, 255, 0.3) 0 1px, rgba(255, 255, 255, 0) 1px 3px, rgba(0, 0, 0, 0.045) 3px 4px, rgba(0, 0, 0, 0) 4px 5px, rgba(255, 255, 255, 0.17) 5px 6px, rgba(0, 0, 0, 0.03) 6px 7px),
+    repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0.035) 0 1px, rgba(0, 0, 0, 0) 1px 2px, rgba(255, 255, 255, 0.15) 2px 3px, rgba(0, 0, 0, 0) 3px 8px, rgba(0, 0, 0, 0.025) 8px 9px, rgba(0, 0, 0, 0) 9px 11px);
+  --sheen: linear-gradient(104deg, rgba(255, 255, 255, 0) 6%, rgba(255, 255, 255, 0.6) 30%, rgba(255, 255, 255, 0.08) 47%, rgba(0, 0, 0, 0.045) 70%, rgba(255, 255, 255, 0.28) 93%);
+  --sheen-bar: linear-gradient(90deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.42) 27%, rgba(255, 255, 255, 0) 54%, rgba(255, 255, 255, 0.2) 86%, rgba(255, 255, 255, 0) 100%);
+
+  --metal-tone: linear-gradient(to bottom, #eeeeef 0%, #d5d5d7 42%, #c3c3c6 58%, #a8a8ac 100%);
+  --metal-idle-tone: linear-gradient(to bottom, #f4f4f5 0%, #e0e0e2 50%, #cdcdd0 100%);
+  --frame-tone: linear-gradient(to bottom, #e6e6e8 0%, #d3d3d6 50%, #c2c2c6 100%);
+  --plate-tone: linear-gradient(to bottom, #eaebed 0%, #dddee1 55%, #d0d1d5 100%);
+  --panel-tone: linear-gradient(to bottom, #f1f1f2 0%, #e4e4e6 100%);
+  /* Active window metal (toolbar, detail title bar, hovered card) and idle window metal (card title bar). */
+  --metal: var(--lines), var(--brush-fine), var(--metal-tone);
+  --metal-idle: var(--lines), var(--brush-fine), var(--metal-idle-tone);
+  --frame: var(--lines), var(--brush), var(--frame-tone);
+  --plate: var(--sheen), var(--lines), var(--brush), var(--plate-tone);
+  /* Plates that hold long text: a veil over the grain keeps small type easy to read. */
+  --panel-veil: rgba(236, 236, 238, 0.5);
+  --panel: linear-gradient(var(--panel-veil), var(--panel-veil)), var(--brush-fine), var(--panel-tone);
+  --metal-line: #5c5c5e;
+  --metal-idle-line: #8f8f92;
+  --frame-hi: rgba(255, 255, 255, 0.75);
+  --well-edge: rgba(0, 0, 0, 0.34);
+  --well-shade: rgba(0, 0, 0, 0.3);
+  --emboss: 0 1px 0 rgba(255, 255, 255, 0.85);
+
+  --button: linear-gradient(to bottom, #fefefe 0%, #f0f0f1 48%, #e0e0e2 52%, #d0d0d3 100%);
+  --button-press: linear-gradient(to bottom, #c4c4c6, #b3b3b6);
+  --button-on: linear-gradient(to bottom, #5c5c5e 0%, #717173 55%, #858588 100%);
   --button-blue: linear-gradient(to bottom, #a3cdf7 0%, #6fb0f2 50%, #4b9aee 51%, #6eb1f4 100%);
-  --button-edge: #9d9d9d;
-  --button-edge-low: #7f7f7f;
-  --button-shadow: 0 1px 0 rgba(255, 255, 255, 0.6);
-  /* 浅底上的窗口投影：一圈细边 + 向下的软影 */
-  --window-shadow: 0 0 0 1px rgba(0, 0, 0, 0.3), 0 5px 14px rgba(0, 0, 0, 0.22);
-  --window-shadow-active: 0 0 0 1px rgba(0, 0, 0, 0.45), 0 10px 26px rgba(0, 0, 0, 0.34);
-  --drag-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 22px 44px rgba(0, 0, 0, 0.42);
-  --slot: rgba(0, 0, 0, 0.05);
-  --slot-line: rgba(0, 0, 0, 0.32);
-  /* 内容区里的各种颜色 */
-  --field: #ffffff;            /* 卡片、输入框、图表、列表的底 */
-  --field-edge: #a8a8a8;
+  --button-edge: #8c8c8e;
+  --button-edge-low: #6a6a6d;
+  --button-hi: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --button-shadow: 0 1px 0 rgba(255, 255, 255, 0.8);
+  --seg-hi: rgba(255, 255, 255, 0.65);
+  --press-shade: inset 0 1px 3px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+  --window-shadow: inset 0 0 0 1px var(--frame-hi), 0 0 0 1px rgba(0, 0, 0, 0.38), 0 1px 0 1px rgba(255, 255, 255, 0.5), 0 5px 14px rgba(0, 0, 0, 0.24);
+  --window-shadow-active: inset 0 0 0 1px var(--frame-hi), 0 0 0 1px rgba(0, 0, 0, 0.52), 0 10px 26px rgba(0, 0, 0, 0.36);
+  --drag-shadow: inset 0 0 0 1px var(--frame-hi), 0 0 0 1px rgba(0, 0, 0, 0.55), 0 22px 44px rgba(0, 0, 0, 0.42);
+  --slot: rgba(0, 0, 0, 0.07);
+  --slot-line: rgba(0, 0, 0, 0.36);
+
+  --field: #ffffff;
+  --field-edge: #8e8e90;
   --field-emboss: rgba(255, 255, 255, 0.9);
-  --ink: #1c1c1c;              /* 大数字 */
+  --ink: #1c1c1c;
   --ink-strong: #000000;
-  --title-ink: #404040;        /* 金属上的字 */
-  --title-idle: #6b6b6b;
-  --title-active: #3a3a3a;
-  --icon-ink: #6a6a6a;
-  --button-ink: #2a2a2a;
-  --button-emboss: 0 1px 0 rgba(255, 255, 255, 0.8);
-  --on-edge: #505050;
+  --title-ink: #323232;
+  --title-idle: #565656;
+  --title-active: #2c2c2c;
+  --icon-ink: #5e5e5e;
+  --button-ink: #262626;
+  --button-emboss: 0 1px 0 rgba(255, 255, 255, 0.85);
+  --on-edge: #454547;
   --on-emboss: 0 -1px 0 rgba(0, 0, 0, 0.5);
   --blue-edge: #4a7fc9;
   --blue-edge-low: #3567ad;
   --blue-ink: #000000;
-  --hi-strong: rgba(255, 255, 255, 0.9);
-  --hi: rgba(255, 255, 255, 0.7);
-  --hi-soft: rgba(255, 255, 255, 0.18);
-  --toolbar-shade: rgba(0, 0, 0, 0.28);
-  --rule: rgba(0, 0, 0, 0.13);
-  --rule-emboss: rgba(255, 255, 255, 0.8);
+  --hi-strong: rgba(255, 255, 255, 0.95);
+  --hi: rgba(255, 255, 255, 0.8);
+  --hi-soft: rgba(255, 255, 255, 0.22);
+  --toolbar-shade: rgba(0, 0, 0, 0.32);
+  --rule: rgba(0, 0, 0, 0.17);
+  --rule-emboss: rgba(255, 255, 255, 0.85);
   --stripe: #f1f5fa;
-  --th: linear-gradient(to bottom, #ffffff, #ececec);
-  --th-line: #b5b5b5;
-  --th-split: #d2d2d2;
+  --th: linear-gradient(to bottom, #fbfbfb 0%, #ececed 50%, #dededf 51%, #d6d6d8 100%);
+  --th-line: #9f9fa2;
+  --th-split: #c4c4c6;
   --tip-bg: #ffffc7;
   --tip-edge: #b9b98a;
   --tip-ink: #000000;
   --tip-sub: #555555;
-  --bar-track: #e4e4e4;
-  --toggle-track: linear-gradient(to bottom, #9f9f9f, #c9c9c9);
-  --toggle-on: linear-gradient(to bottom, #3571cc, #6ba3ec);
-  --toggle-edge: #777777;
-  --knob: linear-gradient(to bottom, #ffffff, #d8d8d8);
-  --knob-edge: #707070;
+  --bar-track: #d3d3d6;
+  --toggle-track: linear-gradient(to bottom, #8d8d90, #bcbcbf);
+  --toggle-on: linear-gradient(to bottom, #2c63bb, #6ba3ec);
+  --toggle-edge: #6a6a6d;
+  --knob: linear-gradient(to bottom, #ffffff 0%, #ededee 50%, #dadadc 52%, #c9c9cc 100%);
+  --knob-edge: #626265;
+  --knob-hi: rgba(255, 255, 255, 0.95);
+  --ridge-lo: rgba(0, 0, 0, 0.26);
+  --ridge-hi: rgba(255, 255, 255, 0.9);
   --link: #0b3fc4;
   --link-hover: #1f6fdc;
   --menu-rule: #d6d6d6;
-  --input-edge: #b5b5b5;
-  --input-edge-top: #8f8f8f;
+  --input-edge: #a9a9ac;
+  --input-edge-top: #7f7f82;
   --dim: rgba(0, 0, 0, 0.42);
 }
 
-/* 深色：石墨灰。只改变量，造型和上面完全一样 */
 :root[data-theme="metal"]:where([data-scheme="dark"]) {
   color-scheme: dark;
-  --bg: #2a2a2c;
-  --window: #323234;
-  --chrome: #5e5e60;
+  --bg: #2b2b2e;
+  --window: #343437;
+  --chrome: #58585b;
   --card: #1e1e20;
   --border: #0f0f10;
   --text: #e6e6e8;
-  --text2: #a2a2a6;
+  --text2: #a8a8ac;
   --bg2: #3c3c3e;
   --menu-bg: rgba(48, 48, 50, 0.98);
 
@@ -131,59 +150,78 @@
   --spark-fill-top: 0.3;
   --spark-fill-bottom: 0.05;
 
-  --metal: var(--grain), linear-gradient(to bottom, #5e5e60 0%, #4d4d4f 45%, #3d3d3f 100%);
-  --metal-line: #121213;
-  --metal-idle: var(--grain), linear-gradient(to bottom, #474749 0%, #3e3e40 50%, #363638 100%);
-  --metal-idle-line: #19191a;
-  --emboss: 0 -1px 0 rgba(0, 0, 0, 0.6);
-  --button: linear-gradient(to bottom, #78787a 0%, #6a6a6c 50%, #5f5f61 51%, #555557 100%);
-  --button-press: linear-gradient(to bottom, #3c3c3e, #48484a);
-  --button-on: linear-gradient(to bottom, #1c1c1e 0%, #27272a 55%, #303033 100%);
+  --lines:
+    repeating-linear-gradient(to bottom, rgba(255, 255, 255, 0.07) 0 1px, rgba(255, 255, 255, 0) 1px 3px, rgba(0, 0, 0, 0.16) 3px 4px, rgba(0, 0, 0, 0) 4px 5px, rgba(255, 255, 255, 0.04) 5px 6px, rgba(0, 0, 0, 0.1) 6px 7px),
+    repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0.12) 0 1px, rgba(0, 0, 0, 0) 1px 2px, rgba(255, 255, 255, 0.045) 2px 3px, rgba(0, 0, 0, 0) 3px 8px, rgba(0, 0, 0, 0.09) 8px 9px, rgba(0, 0, 0, 0) 9px 11px);
+  --sheen: linear-gradient(104deg, rgba(255, 255, 255, 0) 6%, rgba(255, 255, 255, 0.1) 30%, rgba(255, 255, 255, 0.01) 47%, rgba(0, 0, 0, 0.16) 70%, rgba(255, 255, 255, 0.05) 93%);
+  --sheen-bar: linear-gradient(90deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.14) 27%, rgba(255, 255, 255, 0) 54%, rgba(255, 255, 255, 0.06) 86%, rgba(255, 255, 255, 0) 100%);
+  --metal-tone: linear-gradient(to bottom, #6f6f73 0%, #565659 42%, #47474a 58%, #333336 100%);
+  --metal-idle-tone: linear-gradient(to bottom, #535356 0%, #424245 50%, #333336 100%);
+  --frame-tone: linear-gradient(to bottom, #4c4c4f 0%, #3d3d40 50%, #303033 100%);
+  --plate-tone: linear-gradient(to bottom, #39393c 0%, #2c2c2f 55%, #202022 100%);
+  --panel-tone: linear-gradient(to bottom, #3c3c3f 0%, #303033 100%);
+  --panel-veil: rgba(52, 52, 55, 0.55);
+  --metal-line: #0c0c0d;
+  --metal-idle-line: #131314;
+  --frame-hi: rgba(255, 255, 255, 0.13);
+  --well-edge: rgba(0, 0, 0, 0.8);
+  --well-shade: rgba(0, 0, 0, 0.7);
+  --emboss: 0 -1px 0 rgba(0, 0, 0, 0.65);
+
+  --button: linear-gradient(to bottom, #858588 0%, #717174 48%, #5e5e61 52%, #505053 100%);
+  --button-press: linear-gradient(to bottom, #3a3a3c, #464648);
+  --button-on: linear-gradient(to bottom, #19191b 0%, #252527 55%, #2f2f32 100%);
   --button-blue: linear-gradient(to bottom, #6aa9f2 0%, #4189e2 50%, #2f74d0 51%, #4a90e6 100%);
-  --button-edge: #1b1b1c;
-  --button-edge-low: #111112;
-  --button-shadow: 0 1px 0 rgba(255, 255, 255, 0.09);
-  --window-shadow: 0 0 0 1px rgba(0, 0, 0, 0.8), 0 5px 14px rgba(0, 0, 0, 0.45);
-  --window-shadow-active: 0 0 0 1px rgba(0, 0, 0, 0.9), 0 10px 26px rgba(0, 0, 0, 0.6);
-  --drag-shadow: 0 0 0 1px rgba(0, 0, 0, 0.9), 0 22px 44px rgba(0, 0, 0, 0.7);
+  --button-edge: #171718;
+  --button-edge-low: #0e0e0f;
+  --button-hi: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  --button-shadow: 0 1px 0 rgba(255, 255, 255, 0.1);
+  --seg-hi: rgba(255, 255, 255, 0.1);
+  --press-shade: inset 0 1px 3px rgba(0, 0, 0, 0.8), inset 0 0 0 1px rgba(0, 0, 0, 0.3);
+  --window-shadow: inset 0 0 0 1px var(--frame-hi), 0 0 0 1px rgba(0, 0, 0, 0.85), 0 1px 0 1px rgba(255, 255, 255, 0.06), 0 5px 14px rgba(0, 0, 0, 0.5);
+  --window-shadow-active: inset 0 0 0 1px var(--frame-hi), 0 0 0 1px rgba(0, 0, 0, 0.95), 0 10px 26px rgba(0, 0, 0, 0.65);
+  --drag-shadow: inset 0 0 0 1px var(--frame-hi), 0 0 0 1px rgba(0, 0, 0, 0.95), 0 22px 44px rgba(0, 0, 0, 0.7);
   --slot: rgba(255, 255, 255, 0.05);
   --slot-line: rgba(255, 255, 255, 0.34);
 
   --field: #1e1e20;
-  --field-edge: #0e0e0f;
-  --field-emboss: rgba(255, 255, 255, 0.07);
+  --field-edge: #0a0a0b;
+  --field-emboss: rgba(255, 255, 255, 0.09);
   --ink: #f2f2f4;
   --ink-strong: #ffffff;
-  --title-ink: #e2e2e4;
-  --title-idle: #9c9ca0;
-  --title-active: #ececee;
-  --icon-ink: #a4a4a8;
-  --button-ink: #f4f4f6;
-  --button-emboss: 0 -1px 0 rgba(0, 0, 0, 0.5);
-  --on-edge: #0b0b0c;
+  --title-ink: #ececee;
+  --title-idle: #bcbcc0;
+  --title-active: #f2f2f4;
+  --icon-ink: #b0b0b4;
+  --button-ink: #f6f6f8;
+  --button-emboss: 0 -1px 0 rgba(0, 0, 0, 0.55);
+  --on-edge: #09090a;
   --blue-edge: #1d4f9c;
   --blue-edge-low: #173f80;
   --blue-ink: #ffffff;
-  --hi-strong: rgba(255, 255, 255, 0.16);
-  --hi: rgba(255, 255, 255, 0.2);
-  --hi-soft: rgba(255, 255, 255, 0.05);
-  --toolbar-shade: rgba(0, 0, 0, 0.6);
-  --rule: rgba(0, 0, 0, 0.45);
-  --rule-emboss: rgba(255, 255, 255, 0.06);
+  --hi-strong: rgba(255, 255, 255, 0.24);
+  --hi: rgba(255, 255, 255, 0.3);
+  --hi-soft: rgba(255, 255, 255, 0.06);
+  --toolbar-shade: rgba(0, 0, 0, 0.7);
+  --rule: rgba(0, 0, 0, 0.5);
+  --rule-emboss: rgba(255, 255, 255, 0.07);
   --stripe: #26272b;
-  --th: linear-gradient(to bottom, #454547, #39393b);
-  --th-line: #0e0e0f;
-  --th-split: #2a2a2c;
+  --th: linear-gradient(to bottom, #505053 0%, #434346 50%, #39393c 51%, #333336 100%);
+  --th-line: #0a0a0b;
+  --th-split: #262628;
   --tip-bg: #48484b;
   --tip-edge: #0e0e0f;
   --tip-ink: #f4f4f6;
   --tip-sub: #b4b4b8;
-  --bar-track: #18181a;
-  --toggle-track: linear-gradient(to bottom, #161618, #2a2a2c);
+  --bar-track: #131315;
+  --toggle-track: linear-gradient(to bottom, #111113, #262628);
   --toggle-on: linear-gradient(to bottom, #2a62bd, #4f93f2);
-  --toggle-edge: #0b0b0c;
-  --knob: linear-gradient(to bottom, #9a9a9c, #6c6c6e);
-  --knob-edge: #0e0e0f;
+  --toggle-edge: #09090a;
+  --knob: linear-gradient(to bottom, #a8a8ab 0%, #8e8e91 50%, #78787b 52%, #68686b 100%);
+  --knob-edge: #0a0a0b;
+  --knob-hi: rgba(255, 255, 255, 0.4);
+  --ridge-lo: rgba(0, 0, 0, 0.45);
+  --ridge-hi: rgba(255, 255, 255, 0.3);
   --link: #6db0ff;
   --link-hover: #9ccaff;
   --menu-rule: #5a5a5c;
@@ -193,56 +231,71 @@
 }
 
 :root[data-theme="metal"] body { font-size: 13px; -webkit-font-smoothing: subpixel-antialiased; }
-:root[data-theme="metal"] .app { background: var(--bg); }
+:root[data-theme="metal"] .app { background-color: var(--bg); }
+/* The plate is painted on the scroll container, so the grain and sheen stay still while the cards scroll. */
 :root[data-theme="metal"] .main {
-  background: var(--bg);
+  background: var(--plate); background-color: var(--bg);
   box-shadow: inset 0 5px 6px -5px var(--toolbar-shade);
 }
-/* 直接写在窗口底色上的字（“N 张卡已隐藏”）：深灰，带白色浮雕 */
 :root[data-theme="metal"] .main > div > .hint { color: var(--text2); text-shadow: var(--emboss); }
 
-/* ---- 工具栏：和系统标题栏连成一块金属 ---- */
+/* ---- Toolbar ---- */
 :root[data-theme="metal"] .topbar {
   position: relative; z-index: 5;
-  background: var(--metal);
+  background: var(--sheen-bar), var(--metal);
   border-bottom: 1px solid var(--metal-line);
-  box-shadow: inset 0 -1px 0 var(--hi-soft);
+  box-shadow: inset 0 1px 0 var(--hi-strong), inset 0 -1px 0 var(--hi-soft);
 }
 :root[data-theme="metal"] .topbar .brand { font-size: 14px; font-weight: bold; letter-spacing: 0; color: var(--title-ink); text-shadow: var(--emboss); }
 :root[data-theme="metal"] .topbar .brand .dot { color: var(--title-ink); }
 
-/* 分段控件 */
+/* ---- Segmented controls ---- */
 :root[data-theme="metal"] .time-presets { gap: 0; flex-wrap: nowrap; border-radius: 4px; box-shadow: var(--button-shadow); }
 :root[data-theme="metal"] .time-presets button {
   background: var(--button); color: var(--button-ink);
   border: 1px solid var(--button-edge); border-bottom-color: var(--button-edge-low); border-left-width: 0; border-radius: 0;
   padding: 3px 11px; font-size: 11px; line-height: 14px; text-shadow: var(--button-emboss);
+  box-shadow: var(--button-hi), inset 1px 0 0 var(--seg-hi);
 }
 :root[data-theme="metal"] .time-presets button:first-child { border-left-width: 1px; border-radius: 4px 0 0 4px; }
 :root[data-theme="metal"] .time-presets button:last-child { border-radius: 0 4px 4px 0; }
 :root[data-theme="metal"] .time-presets button:hover { border-color: var(--button-edge); border-bottom-color: var(--button-edge-low); color: var(--ink-strong); }
-:root[data-theme="metal"] .time-presets button:active { background: var(--button-press); transform: none; }
+:root[data-theme="metal"] .time-presets button:active { background: var(--button-press); box-shadow: var(--press-shade); transform: none; }
 :root[data-theme="metal"] .time-presets button.active {
   background: var(--button-on); border-color: var(--on-edge); color: #ffffff; font-weight: normal;
   text-shadow: var(--on-emboss);
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5), -1px 0 0 var(--on-edge);
+  box-shadow: var(--press-shade), -1px 0 0 var(--on-edge);
+}
+:root[data-theme="metal"] .seg {
+  border: 1px solid var(--button-edge); border-bottom-color: var(--button-edge-low); border-radius: 4px;
+  background: var(--button); box-shadow: var(--button-shadow);
+}
+:root[data-theme="metal"] .seg button {
+  background: var(--button); color: var(--button-ink); text-shadow: var(--button-emboss);
+  box-shadow: var(--button-hi);
+}
+:root[data-theme="metal"] .seg button + button { border-left-color: var(--button-edge); box-shadow: var(--button-hi), inset 1px 0 0 var(--seg-hi); }
+:root[data-theme="metal"] .seg button.active {
+  background: var(--button-on); color: #ffffff; font-weight: normal; text-shadow: var(--on-emboss);
+  box-shadow: var(--press-shade);
 }
 
+/* ---- Buttons ---- */
 :root[data-theme="metal"] .icon-btn {
   background: var(--button); color: var(--title-ink);
   border: 1px solid var(--button-edge); border-bottom-color: var(--button-edge-low); border-radius: 4px;
-  box-shadow: var(--button-shadow);
+  box-shadow: var(--button-hi), var(--button-shadow);
 }
 :root[data-theme="metal"] .topbar .icon-btn { width: 32px; height: 23px; }
 :root[data-theme="metal"] .topbar .icon-btn .settings-icon { width: 15px; height: 15px; filter: drop-shadow(var(--emboss)); }
 :root[data-theme="metal"] .icon-btn:hover { color: var(--ink-strong); }
-:root[data-theme="metal"] .icon-btn:active { background: var(--button-press); transform: none; }
+:root[data-theme="metal"] .icon-btn:active { background: var(--button-press); box-shadow: var(--press-shade), var(--button-shadow); transform: none; }
 :root[data-theme="metal"] .icon-btn.active {
   background: var(--button-on); border-color: var(--on-edge); color: #ffffff;
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5), var(--button-shadow);
+  box-shadow: var(--press-shade), var(--button-shadow);
 }
 :root[data-theme="metal"] .topbar .icon-btn.active .settings-icon { filter: drop-shadow(0 -1px 0 rgba(0, 0, 0, 0.5)); }
-/* 默认按钮：蓝色，并且会呼吸 */
+/* The default button is blue and pulses, as in Lion. */
 @keyframes metal-pulse { from { filter: brightness(1); } to { filter: brightness(1.14) saturate(1.1); } }
 :root[data-theme="metal"] .icon-btn.primary {
   background: var(--button-blue); border: 1px solid var(--blue-edge); border-bottom-color: var(--blue-edge-low); color: var(--blue-ink); font-weight: normal;
@@ -250,48 +303,75 @@
 }
 :root[data-theme="metal"] .prompt-actions .icon-btn { height: 22px; padding: 0 16px; font-size: 13px; text-shadow: var(--button-emboss); }
 :root[data-theme="metal"] .icon-btn.card-menu-btn {
-  background: none; border: none; box-shadow: none; color: var(--icon-ink); height: 18px; width: 24px;
+  height: 17px; width: 25px; padding: 0; border-radius: 3px; color: var(--button-ink); line-height: 1;
+}
+:root[data-theme="metal"] .card:hover .card-menu-btn { opacity: 1; }
+:root[data-theme="metal"] .icon-btn.card-menu-btn.open {
+  background: var(--button-on); border-color: var(--on-edge); color: #ffffff; opacity: 1;
+  box-shadow: var(--press-shade), var(--button-shadow);
+}
+:root[data-theme="metal"] .chip,
+:root[data-theme="metal"] .copy-row button,
+:root[data-theme="metal"] .error-screen button {
+  background: var(--button); color: var(--button-ink);
+  border: 1px solid var(--button-edge); border-bottom-color: var(--button-edge-low); border-radius: 4px;
+  padding: 2px 12px; font-size: 11px; line-height: 15px; text-decoration: none; text-shadow: var(--button-emboss);
+  box-shadow: var(--button-hi), var(--button-shadow);
+}
+:root[data-theme="metal"] .chip:active,
+:root[data-theme="metal"] .copy-row button:active { background: var(--button-press); box-shadow: var(--press-shade), var(--button-shadow); transform: none; }
+:root[data-theme="metal"] .chip.on {
+  background: var(--button-on); border-color: var(--on-edge); color: #ffffff; font-weight: normal;
+  text-shadow: var(--on-emboss); box-shadow: var(--press-shade), var(--button-shadow);
 }
 
-/* 文本框：方角，顶边内阴影；聚焦是一圈蓝色光晕 */
+/* ---- Text fields: a recessed white well with a blue focus ring ---- */
 :root[data-theme="metal"] input {
   background: var(--field) !important; color: var(--ink-strong);
   border: 1px solid var(--input-edge) !important; border-top-color: var(--input-edge-top) !important; border-radius: 0 !important;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.14); outline: none;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2), 0 1px 0 var(--field-emboss); outline: none;
 }
-:root[data-theme="metal"] input:focus { box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.14), 0 0 0 3px rgba(86, 153, 236, 0.65); }
+:root[data-theme="metal"] input:focus { box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2), 0 0 0 3px rgba(86, 153, 236, 0.65); }
 
-/* ---- 卡片：一个个小窗口。平时是非活跃窗口，鼠标移上去变成活跃窗口 ---- */
+/* ---- Cards ---- */
+/* The first background layer is the flat well; the metal bezel shows in the 4px around it.
+   background-color stays the well colour: the theme test reads the card colour from it. */
 :root[data-theme="metal"] .card {
-  background: var(--field);
+  background: linear-gradient(var(--field), var(--field)) 4px 4px / calc(100% - 8px) calc(100% - 8px) no-repeat, var(--frame);
+  background-color: var(--field);
   border: 1px solid transparent; border-radius: var(--radius);
   box-shadow: var(--window-shadow);
+}
+/* The recessed edge of the well. It paints only on its own border, so it covers no content. */
+:root[data-theme="metal"] .card::before {
+  content: ""; position: absolute; inset: 4px; border-radius: 1px; pointer-events: none;
+  box-shadow: inset 0 0 0 1px var(--well-edge), inset 0 2px 3px -1px var(--well-shade), 0 1px 0 var(--frame-hi);
 }
 :root[data-theme="metal"] .card:hover { border-color: transparent; box-shadow: var(--window-shadow-active); }
 :root[data-theme="metal"] .grid-item.dragging { background: var(--slot); outline-color: var(--slot-line); }
 :root[data-theme="metal"] .grid-item.dragging > .card { box-shadow: var(--drag-shadow); }
-/* 标题栏顶到卡片边缘；卡片内容区的宽度不变，各档位的排版沿用 */
+/* The title bar reaches the card edge through negative margins, so the content width does not change. */
 :root[data-theme="metal"] .card .card-head {
   position: relative; isolation: isolate;
   margin: -16px -18px 4px; padding: 0 5px 0 9px; height: 23px; gap: 6px;
   border-radius: 4px 4px 0 0; border-bottom: 1px solid var(--metal-idle-line);
   background: var(--metal-idle);
-  box-shadow: inset 0 1px 0 var(--hi-strong);
+  box-shadow: inset 0 1px 0 var(--hi-strong), inset 0 -1px 0 var(--hi-soft), 0 1px 2px rgba(0, 0, 0, 0.16);
   transition: border-color var(--t) var(--ease);
 }
-/* 活跃窗口的金属叠在上面，悬停时淡入（渐变本身没法做过渡） */
+/* A gradient cannot be transitioned, so the active metal sits on top and fades in on hover. */
 :root[data-theme="metal"] .card .card-head::before {
   content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit;
-  background: var(--metal); box-shadow: inset 0 1px 0 var(--hi);
+  background: var(--metal); box-shadow: inset 0 1px 0 var(--hi), inset 0 -1px 0 var(--hi-soft);
   opacity: 0; transition: opacity var(--t) var(--ease);
 }
 :root[data-theme="metal"] .card:hover .card-head,
 :root[data-theme="metal"] .grid-item.dragging .card-head { border-bottom-color: var(--metal-line); }
 :root[data-theme="metal"] .card:hover .card-head::before,
 :root[data-theme="metal"] .grid-item.dragging .card-head::before { opacity: 1; }
-:root[data-theme="metal"] .card .card-icon { width: 14px; height: 14px; }
+:root[data-theme="metal"] .card .card-icon { width: 14px; height: 14px; filter: drop-shadow(var(--emboss)); }
 :root[data-theme="metal"] .card .card-icon svg { width: 14px; height: 14px; }
-/* 单色图标（Lion 把侧栏和工具栏图标都改成了单色）；只有设备报告异常时才是红的 */
+/* Icons are monochrome, as in Lion. Only a card in the danger state keeps its red icon. */
 :root[data-theme="metal"] .card:not(.danger) .card-icon { color: var(--icon-ink) !important; }
 :root[data-theme="metal"] .card .card-title {
   color: var(--title-idle); font-size: 13px; font-weight: normal; text-align: center; text-shadow: var(--emboss);
@@ -309,37 +389,36 @@
 :root[data-theme="metal"] .cluster-values { letter-spacing: -0.02em; }
 :root[data-theme="metal"] .reading-label { font-size: 11px; }
 :root[data-theme="metal"] .card .card-sub { font-size: 11px; }
-:root[data-theme="metal"] .card-resize { border-color: var(--icon-ink); right: 3px; bottom: 3px; }
+:root[data-theme="metal"] .card-resize { border-color: var(--icon-ink); right: 7px; bottom: 7px; }
 :root[data-theme="metal"] .resize-guide { border-radius: 5px; border-color: rgba(59, 127, 224, 0.75); background: rgba(59, 127, 224, 0.1); }
 :root[data-theme="metal"] .resize-tip {
   background: var(--tip-bg); color: var(--tip-ink); border: 1px solid var(--tip-edge); border-radius: 0; font-weight: normal; font-size: 11px;
   box-shadow: 0 2px 5px rgba(0, 0, 0, 0.35);
 }
 
-/* 内存 / 容量条：带一道高光的容量条（“关于本机 › 存储空间”的那种） */
+/* ---- Capacity bars: a recessed track with a glossy fill ---- */
 :root[data-theme="metal"] .card .card-extra { height: 11px; }
 :root[data-theme="metal"] .mem-bar,
 :root[data-theme="metal"] .card .card-extra .mem-bar {
   height: 10px; margin-top: 0; gap: 0; border-radius: 3px;
-  background: var(--bar-track); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4), 0 1px 0 var(--field-emboss);
+  background: var(--bar-track); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(0, 0, 0, 0.1), 0 1px 0 var(--field-emboss);
 }
 :root[data-theme="metal"] .mem-bar > span {
   border-radius: 0; min-width: 0;
-  background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.5) 0%, rgba(255, 255, 255, 0.18) 48%, rgba(0, 0, 0, 0.06) 52%, rgba(255, 255, 255, 0.12) 100%) !important;
-  box-shadow: inset -1px 0 0 rgba(0, 0, 0, 0.18);
+  background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0.2) 48%, rgba(0, 0, 0, 0.08) 52%, rgba(255, 255, 255, 0.12) 100%) !important;
+  box-shadow: inset -1px 0 0 rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 :root[data-theme="metal"] .mem-bar .mem-bar-free { background: transparent !important; background-image: none !important; box-shadow: none; }
 :root[data-theme="metal"] .core-cell { border-radius: 1px; }
 :root[data-theme="metal"] .spark-yaxis { color: var(--text2); }
 
-/* 淡黄色提示标签 */
 :root[data-theme="metal"] .spark-tooltip {
   background: var(--tip-bg); border: 1px solid var(--tip-edge); border-radius: 0; color: var(--tip-ink);
   padding: 3px 7px; font-size: 11px; box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
 }
 :root[data-theme="metal"] .spark-tooltip .t { color: var(--tip-sub); font-size: 10px; }
 
-/* 菜单：白底，蓝色选中条 */
+/* ---- Menus ---- */
 :root[data-theme="metal"] .card-menu-pop {
   background: var(--menu-bg); border: none; border-radius: 5px; padding: 4px 0; min-width: 150px;
   -webkit-backdrop-filter: none; backdrop-filter: none;
@@ -347,19 +426,17 @@
 }
 :root[data-theme="metal"] .card-menu-pop button { display: flex; align-items: center; border-radius: 0; padding: 2px 20px 2px 5px; font-size: 14px; color: var(--ink-strong); white-space: nowrap; transition: none; }
 :root[data-theme="metal"] .card-menu-pop button.on { color: var(--ink-strong); }
-/* 勾在左边一栏里，和系统菜单一样；选中条经过时跟着变白 */
 :root[data-theme="metal"] .card-menu-pop .menu-check { width: 16px; text-align: center; font-size: 12px; font-weight: bold; }
-:root[data-theme="metal"] .icon-btn.card-menu-btn.open { color: var(--ink-strong); opacity: 1; }
 :root[data-theme="metal"] .card-menu-pop button:hover:not(:disabled) { background: linear-gradient(to bottom, #6a9cf0, #2f6ad9); color: #ffffff; }
 :root[data-theme="metal"] .card-menu-sep { background: var(--menu-rule); margin: 4px 0; }
 
-/* ---- 展开视图：活跃窗口，后面的内容压暗 ---- */
+/* ---- Detail view: an active window over a dimmed page ---- */
 :root[data-theme="metal"] .modal-backdrop,
 :root[data-theme="metal"] .prompt-overlay { background: var(--dim); }
 :root[data-theme="metal"] .modal {
   --modal-pad: 20px;
   padding: 0 var(--modal-pad) max(18px, env(safe-area-inset-bottom));
-  background: var(--window);
+  background: var(--panel); background-color: var(--window);
   border: none; border-radius: var(--radius);
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6), 0 22px 54px rgba(0, 0, 0, 0.55);
 }
@@ -368,9 +445,10 @@
   margin: 0 calc(-1 * var(--modal-pad)) 12px; padding: env(safe-area-inset-top) 9px 0;
   height: calc(22px + env(safe-area-inset-top)); box-sizing: content-box;
   border-radius: 5px 5px 0 0; border-bottom: 1px solid var(--metal-line);
-  background: var(--metal); box-shadow: inset 0 1px 0 var(--hi);
+  background: var(--sheen-bar), var(--metal);
+  box-shadow: inset 0 1px 0 var(--hi-strong), inset 0 -1px 0 var(--hi-soft), 0 1px 0 var(--rule-emboss);
 }
-/* 红色关闭按钮（展开视图不能最小化 / 放大，所以没有黄、绿）。鼠标移上去才显示 × */
+/* The detail view cannot minimise or zoom, so it has the red button only. */
 :root[data-theme="metal"] .modal .close-row .win-close {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
   box-sizing: border-box; width: 12px; height: 12px; min-width: 0; padding: 0; margin: 0;
@@ -393,36 +471,20 @@
 :root[data-theme="metal"] .heatmap-wrap canvas,
 :root[data-theme="metal"] .timeline-wrap canvas {
   background: var(--field); border-radius: 0;
-  box-shadow: 0 0 0 1px var(--field-edge), 0 1px 0 1px var(--field-emboss);
+  box-shadow: 0 0 0 1px var(--field-edge), 0 -1px 0 1px var(--well-edge), 0 1px 0 1px var(--field-emboss);
 }
-:root[data-theme="metal"] .chart-block .chart-label { margin-bottom: 4px; font-size: 11px; }
+:root[data-theme="metal"] .chart-block .chart-label { margin-bottom: 4px; font-size: 11px; text-shadow: var(--emboss); }
 :root[data-theme="metal"] .section-title { color: var(--title-ink); font-size: 12px; font-weight: bold; text-shadow: var(--emboss); }
 :root[data-theme="metal"] .legend-row { font-size: 11px; }
 
-/* 按钮 */
-:root[data-theme="metal"] .chip,
-:root[data-theme="metal"] .copy-row button,
-:root[data-theme="metal"] .error-screen button {
-  background: var(--button); color: var(--button-ink);
-  border: 1px solid var(--button-edge); border-bottom-color: var(--button-edge-low); border-radius: 4px;
-  padding: 2px 12px; font-size: 11px; line-height: 15px; text-decoration: none; text-shadow: var(--button-emboss);
-  box-shadow: var(--button-shadow);
-}
-:root[data-theme="metal"] .chip:active,
-:root[data-theme="metal"] .copy-row button:active { background: var(--button-press); transform: none; }
-:root[data-theme="metal"] .chip.on {
-  background: var(--button-on); border-color: var(--on-edge); color: #ffffff; font-weight: normal;
-  text-shadow: var(--on-emboss); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5), var(--button-shadow);
-}
-
 :root[data-theme="metal"] .prompt-box {
-  background: var(--window); border: none; border-radius: 5px;
+  background: var(--panel); background-color: var(--window); border: none; border-radius: 5px;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6), 0 16px 40px rgba(0, 0, 0, 0.6);
 }
 
-/* ---- 设置页：每一块是一个窗口，里面的行用刻线分隔 ---- */
+/* ---- Settings: each block is a raised plate; rows are split by engraved rules ---- */
 :root[data-theme="metal"] .about-card {
-  background: var(--window);
+  background: var(--panel); background-color: var(--window);
   border: none; border-radius: var(--radius);
   box-shadow: var(--window-shadow);
 }
@@ -433,17 +495,19 @@
 :root[data-theme="metal"] .diag-row:last-child { box-shadow: none; }
 :root[data-theme="metal"] .diag-row { font-size: 11px; }
 :root[data-theme="metal"] .switch-row { font-size: 12px; }
-/* 滑块开关（时间机器偏好设置里的那种）：方一点的轨道，金属滑块 */
 :root[data-theme="metal"] .toggle {
   width: 44px; height: 20px; border-radius: 4px;
   background: var(--toggle-track);
-  border: 1px solid var(--toggle-edge); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.4), 0 1px 0 var(--field-emboss);
+  border: 1px solid var(--toggle-edge); box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.55), 0 1px 0 var(--field-emboss);
 }
 :root[data-theme="metal"] .toggle.on { background: var(--toggle-on); border-color: var(--blue-edge-low); }
+/* The first background layer is three grip ridges in the middle of the knob. */
 :root[data-theme="metal"] .toggle .knob {
   top: 0; left: 0; width: 20px; height: 18px; border-radius: 3px;
-  background: var(--knob);
-  box-shadow: 0 0 0 1px var(--knob-edge), 0 1px 2px rgba(0, 0, 0, 0.4);
+  background:
+    linear-gradient(90deg, var(--ridge-lo) 0 1px, var(--ridge-hi) 1px 2px, transparent 2px 3px, var(--ridge-lo) 3px 4px, var(--ridge-hi) 4px 5px, transparent 5px 6px, var(--ridge-lo) 6px 7px, var(--ridge-hi) 7px 8px) center / 8px 8px no-repeat,
+    var(--knob);
+  box-shadow: 0 0 0 1px var(--knob-edge), inset 0 1px 0 var(--knob-hi), 0 1px 2px rgba(0, 0, 0, 0.45);
   transition: left var(--t) var(--ease);
 }
 :root[data-theme="metal"] .toggle.on .knob { left: 22px; }
@@ -451,12 +515,27 @@
 :root[data-theme="metal"] .link-btn:hover { color: var(--link-hover); }
 :root[data-theme="metal"] .event-row { background: var(--field); border-color: var(--field-edge); border-radius: 0; font-size: 12px; }
 
-/* 列表：隔行淡蓝 */
+/* Card lists: each row is a machined strip. */
+:root[data-theme="metal"] .card-list-title { color: var(--title-ink); text-shadow: var(--emboss); }
+:root[data-theme="metal"] .card-row {
+  background: var(--metal-idle);
+  border: 1px solid var(--button-edge); border-bottom-color: var(--button-edge-low); border-radius: 4px;
+  box-shadow: var(--button-hi), var(--button-shadow);
+  color: var(--button-ink); text-shadow: var(--button-emboss);
+}
+:root[data-theme="metal"] .card-row.off .card-row-name { color: var(--title-idle); }
+:root[data-theme="metal"] .card-row-grip { color: var(--icon-ink); filter: drop-shadow(var(--emboss)); }
+:root[data-theme="metal"] .card-row.dragging {
+  background: var(--metal); border-color: var(--metal-line);
+  box-shadow: var(--button-hi), 0 8px 20px rgba(0, 0, 0, 0.4);
+}
+
+/* ---- Tables ---- */
 :root[data-theme="metal"] .proc-table { background: var(--field); box-shadow: 0 0 0 1px var(--field-edge); }
 :root[data-theme="metal"] .proc-table th {
-  color: var(--button-ink); font-weight: normal; font-size: 11px; padding: 2px 8px;
+  color: var(--button-ink); font-weight: normal; font-size: 11px; padding: 2px 8px; text-shadow: var(--button-emboss);
   background: var(--th);
-  border-bottom: 1px solid var(--th-line); box-shadow: inset -1px 0 0 var(--th-split);
+  border-bottom: 1px solid var(--th-line); box-shadow: inset -1px 0 0 var(--th-split), inset 0 1px 0 var(--hi-soft);
 }
 :root[data-theme="metal"] .proc-table td { border-bottom: none; padding: 3px 8px; }
 :root[data-theme="metal"] .proc-table tbody tr:nth-child(even) td { background: var(--stripe); }
@@ -464,12 +543,11 @@
   background: var(--field); border-radius: 0; box-shadow: 0 0 0 1px var(--field-edge), inset 0 1px 3px rgba(0, 0, 0, 0.12);
 }
 
-/* ---- 动效：窗口是“放大弹出”的（Lion 新加的开窗动画），关窗缩回去；对话框是从上沿垂下来的表单；
-   面板之间交叉淡入；按钮、分段按下去就是按下去，不带过渡。菜单立刻出现。 ---- */
+/* ---- Motion: windows zoom open, sheets drop from the top edge, buttons press with no transition ---- */
 :root[data-theme="metal"] { --spring: cubic-bezier(0.2, 0.8, 0.2, 1); --t-fast: 0.08s; }
 @keyframes metal-window-in { from { opacity: 0; transform: scale(0.72); } 60% { opacity: 1; } }
 @keyframes metal-window-out { to { opacity: 0; transform: scale(0.8); } }
-/* 卡片是一个个小窗口：进场也是放大弹出（用 scale 而不是 transform，不盖掉拖拽时 JS 写的 transform） */
+/* Uses scale, not transform: the reorder animation writes transform on the card from JS. */
 @keyframes metal-card-in { from { opacity: 0; scale: 0.9; } 60% { opacity: 1; } }
 @keyframes metal-sheet-in { from { transform: translateY(-100%); } }
 @keyframes metal-tip-in { 0%, 40% { opacity: 0; } }
@@ -479,25 +557,25 @@
 :root[data-theme="metal"] .about-card { animation-name: metal-card-in; animation-duration: 0.26s; animation-timing-function: cubic-bezier(0.2, 0.9, 0.3, 1); }
 :root[data-theme="metal"] .main > div { animation: fade-in 0.2s ease-out; }
 :root[data-theme="metal"] .card-menu-pop { animation: fade-in 0.08s ease-out; }
-/* 帮助标签：停一下才淡出来 */
 :root[data-theme="metal"] .spark-tooltip { animation: metal-tip-in 0.22s ease-out; }
-/* 表单（sheet）：贴着窗口上沿垂下来 */
 :root[data-theme="metal"] .prompt-overlay { align-items: flex-start; }
 :root[data-theme="metal"] .prompt-box { border-radius: 0 0 5px 5px; animation: metal-sheet-in 0.26s cubic-bezier(0.2, 0.85, 0.3, 1); }
 :root[data-theme="metal"] .time-presets button, :root[data-theme="metal"] .seg button { transition-duration: 0.06s; }
 
-/* ---- 菜单栏面板 ---- */
-:root[data-theme="metal"] .panel-head, :root[data-theme="metal"] .panel-foot { background: var(--metal); border-color: var(--metal-line); }
+/* ---- Menu bar panel and floating window ---- */
+:root[data-theme="metal"] .panel-head, :root[data-theme="metal"] .panel-foot { background: var(--sheen-bar), var(--metal); border-color: var(--metal-line); }
+:root[data-theme="metal"] .panel-head { box-shadow: inset 0 1px 0 var(--hi-strong), inset 0 -1px 0 var(--hi-soft); }
+:root[data-theme="metal"] .panel-foot { box-shadow: inset 0 1px 0 var(--hi); }
 :root[data-theme="metal"] .panel-head .brand { color: var(--title-ink); text-shadow: var(--emboss); }
 :root[data-theme="metal"] .panel-head .brand .dot { color: var(--title-ink); }
 :root[data-theme="metal"] .panel-head .panel-summary { color: var(--title-ink); text-shadow: var(--emboss); }
 :root[data-theme="metal"] .app.panel { border-color: #3a3a3a; }
 
-/* ---- 手机 ---- */
+/* ---- Phones and touch ---- */
 @media (max-width: 640px), (max-height: 480px) {
   :root[data-theme="metal"] .modal { border-radius: 0; box-shadow: none; animation: sheet-in 0.24s var(--ease); }
   :root[data-theme="metal"] .modal .close-row { border-radius: 0; }
-  /* 触屏没有悬停：× 一直显示，按钮大一点好点中 */
+  /* No hover on touch: the × is always shown and the button is larger. */
   :root[data-theme="metal"] .modal .close-row .win-close { width: 16px; height: 16px; color: #5e0a05; }
   :root[data-theme="metal"] .modal .close-row .win-close::before { font-size: 13px; }
 }
