@@ -97,10 +97,31 @@ The script builds the interface, the server, and the app. Then it signs the app 
 Give only the zip file to other persons.
 Do not copy the files from `target/release` by themselves, because macOS does not open them on a different Mac.
 
-### First start on a different Mac
+### Sign with a Developer ID
 
-The package has an ad hoc signature, not an Apple developer certificate.
-Thus macOS stops the app one time.
+With an Apple Developer ID certificate, the package opens on a different Mac with a double-click.
+
+1. Install a "Developer ID Application" certificate in the keychain of this Mac.
+2. Save the credentials for the Apple notary service one time:
+
+   ```sh
+   xcrun notarytool store-credentials vitals-notary --apple-id <Apple ID> --team-id <Team ID>
+   ```
+
+3. Build with the certificate and the saved profile:
+
+   ```sh
+   VITALS_SIGN_IDENTITY="Developer ID Application: <name> (<Team ID>)" \
+   VITALS_NOTARY_PROFILE=vitals-notary \
+   scripts/build-app.sh
+   ```
+
+The script signs the app, sends it to Apple for notarization, and attaches the result to the app.
+
+### First start of a package without a Developer ID
+
+Without the two variables, the package has an ad hoc signature.
+Thus macOS stops the app one time on a different Mac.
 
 - macOS 15 or later: Open the app. Then go to System Settings > Privacy & Security and click "Open Anyway".
 - macOS 14: Control-click the app. Click Open, then click Open again.

@@ -16,8 +16,10 @@
 #   VITALS_SIGN_IDENTITY   signing identity; the default is "-" (ad-hoc, no developer account).
 #                          With a Developer ID certificate, give its name, for example
 #                          "Developer ID Application: Your Name (TEAMID)"
-#   APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID
-#                          when set together with a Developer ID, tauri also notarizes the app
+#   VITALS_NOTARY_PROFILE  with a Developer ID: the notarytool keychain profile to notarize with.
+#                          Create it once with
+#                            xcrun notarytool store-credentials <profile> --apple-id <id> --team-id <team>
+#                          A notarized app opens on other Macs with a double-click.
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -73,6 +75,18 @@ VERSION=$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.pli
 ZIP="$ROOT/dist/Vitals-$VERSION-macos-arm64.zip"
 mkdir -p "$ROOT/dist"
 rm -f "$ZIP"
+
+NOTARIZED=no
+if [ "$IDENTITY" != "-" ] && [ -n "${VITALS_NOTARY_PROFILE:-}" ]; then
+  echo "==> 公证（等待 Apple 返回结果）"
+  ditto -c -k --keepParent "$APP" "$ZIP"
+  xcrun notarytool submit "$ZIP" --keychain-profile "$VITALS_NOTARY_PROFILE" --wait
+  # The ticket is stapled to the app, so Gatekeeper accepts it without a network connection.
+  xcrun stapler staple "$APP"
+  spctl --assess --type execute --verbose "$APP"
+  rm -f "$ZIP"
+  NOTARIZED=yes
+fi
 # ditto keeps the extended attributes that the signature needs. Finder's "Compress" also works; `zip -r` does not.
 ditto -c -k --keepParent "$APP" "$ZIP"
 
@@ -90,4 +104,10 @@ if [ "$IDENTITY" = "-" ]; then
   或者在终端执行： xattr -dr com.apple.quarantine /Applications/Vitals.app
 之后就能正常双击。想让对方直接双击打开，需要 Developer ID 证书 + 公证（见脚本开头）。
 EOF
+elif [ "$NOTARIZED" = "yes" ]; then
+  echo
+  echo "已用 Developer ID 签名并公证：对方解压后双击即可打开。"
+else
+  echo
+  echo "已用 Developer ID 签名，但没有公证：对方第一次打开仍会被系统拦。设置 VITALS_NOTARY_PROFILE 后重新构建。"
 fi
