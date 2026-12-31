@@ -1,271 +1,110 @@
 # Vitals
 
-Vitals is a hardware monitor for Mac computers with Apple silicon.
-It shows the condition of your Mac in one dashboard.
-You can open the same dashboard in the app, or in a browser on your other devices.
+**Everything your Mac is doing, on one screen.**
 
-Current version: 0.5.0. License: Apache-2.0.
+Vitals is a hardware monitor made for Apple silicon. Processor, memory, graphics, power, temperature, fans, disks, network, battery, and processes: every part of your Mac gets a live chart, and they all sit together in one dashboard that you can arrange your way.
 
-## Purpose
+No account. No cloud. No subscription. Free and open source.
 
-macOS gives you hardware data in many different tools.
-One tool shows the processor load. Other tools show the temperature, the power, or the disk condition.
-Vitals puts this data in one place.
+## Why Vitals
 
-Vitals has three aims:
+**See the whole machine at once.**
+macOS spreads hardware data across half a dozen tools. Vitals puts it in one place, refreshed every second. Watch each performance core and each efficiency core. Read real power draw in watts. Know how hot the chip is and how fast the fans turn.
 
-1. **Show the full condition of the Mac.**
-   Each part of the Mac has a card: processor, memory, graphics, power, temperature, fans, disks, network, battery, and processes.
-2. **Keep a record.**
-   Vitals keeps the measurements on your Mac.
-   You can look at the last 5 minutes or at the last days.
-   Thus you can find the time when a problem started.
-3. **Show the same dashboard on each of your devices.**
-   The app and the browser page are the same dashboard.
-   One switch makes the dashboard available on your local network.
+**Go back in time.**
+Vitals remembers. Jump from the last 5 minutes to the last 30 days with one click, zoom into the moment that matters, and pin a note to it. When your Mac ran hot last Tuesday, you can see what it was doing.
 
-## What you can do
+**Take it with you.**
+The dashboard in the app is the same dashboard in a browser. Flip one switch and check your Mac from your phone on the couch, your tablet in the kitchen, or the laptop next to you.
 
-- Monitor the Mac live. Vitals takes one sample each second.
-- Select a time range from 5 minutes to 30 days, or set a range of your own.
-- Open a card to see larger charts. You can zoom and add a note to a time or to a time range. You can also export the data as CSV or JSON.
-- Arrange the dashboard. You can move the cards, change their size, and select the cards that you see.
-- Add cards for more than 40 other measurements.
-- Use the menu bar panel to see the cards without the main window.
-- Use the floating window to keep a small set of charts above all other windows.
-- Open the dashboard from a phone, a tablet, or a second computer. A sign-in page asks for an access token.
-- Select one of six visual themes. Most themes have a light mode and a dark mode.
-- Use the interface in English or in Chinese.
-- Read the data from your own tools through an HTTP API and a Prometheus endpoint.
+**Keep it in view.**
+Three ways to watch, one set of data:
 
-## Design principles
+- **The dashboard**, for the full picture.
+- **The menu bar panel**, one click away from any app.
+- **The floating window**, a compact strip of charts that stays above everything else while you render, compile, or play.
 
-These principles control the decisions in this project.
+Each one has its own cards in its own order.
 
-- **The Mac is the source of data.**
-  Vitals reads the values that macOS and the hardware report.
-  It does not use a table of Mac models.
-  The aim is one program for each Mac with Apple silicon.
-- **No value is better than an incorrect value.**
-  If Vitals cannot read a value, the card shows "—".
-  Some Mac computers do not have fans or a battery. Then the card for that part does not show.
-- **Your data stays on your Mac.**
-  Vitals has no account and no cloud service.
-  It does not send your data to the internet.
-- **The defaults are safe.**
-  At first, only the Mac itself has access to the dashboard.
-  Network access stays off until you set it to on.
-  Other devices must sign in with a token.
-- **Vitals only reads.**
-  It does not change the fan speed or other hardware settings.
-- **The load must be small.**
-  A monitor must not become a load on the system that it monitors.
-  Settings shows the processor use and the memory use of Vitals itself.
+**Make it yours.**
+Drag cards where you want them. Stretch the ones you care about. Hide the rest. Add cards for more than 40 extra measurements. Then pick a look:
 
-## Requirements
+| Theme | The feel |
+|---|---|
+| Default | Clean and quiet. |
+| Liquid Glass | Translucent, with a soft highlight that follows your pointer. |
+| Frosted Glass | Blurred depth and calm colour. |
+| Skeuomorphic | Textures and switches you want to touch. |
+| Classic Metal | The bright brushed aluminium of early Mac OS X. |
+| Sakura Pink | Soft, round, and cheerful. |
 
-To use Vitals:
+Light and dark. English and Chinese.
 
-- A Mac with Apple silicon.
-- macOS 14 or later.
+**Honest numbers.**
+Vitals shows what your Mac reports, and nothing else. It never guesses: a value it cannot read shows as "—". A Mac without fans or a battery gets no card for them.
 
-To build Vitals:
+**Yours alone.**
+Every measurement stays on your Mac. Vitals has nothing to sign up for and sends nothing anywhere.
 
-- Rust
-- Node.js
-- Xcode Command Line Tools
-- Tauri CLI (`cargo install tauri-cli`)
+**Open by design.**
+Export any chart as CSV or JSON. Pull live data into your own tools through an HTTP API, or scrape it with Prometheus.
 
-Optional: `smartmontools` (`brew install smartmontools`).
-With this tool, Vitals shows the temperature and the condition of each disk, external disks included.
+## Get Vitals
 
-## Build
+You need a Mac with Apple silicon and macOS 14 or later.
 
-Do this command in the top directory of the repository:
+Build it from source with Rust, Node.js, the Xcode Command Line Tools, and the Tauri CLI (`cargo install tauri-cli`):
 
 ```sh
 scripts/build-app.sh
 ```
 
-The script builds the interface, the server, and the app. Then it signs the app and makes a package.
+The app lands in `target/release/bundle/macos/Vitals.app`, and a package to share in `dist/`.
 
-| Result | Use |
-|---|---|
-| `target/release/bundle/macos/Vitals.app` | The app for this Mac. |
-| `dist/Vitals-<version>-macos-arm64.zip` | The package for a different Mac. |
+Open it, and your Mac starts talking.
 
-Give only the zip file to other persons.
-Do not copy the files from `target/release` by themselves, because macOS does not open them on a different Mac.
+### Unlock the full picture
 
-### Sign with a Developer ID
+- **Power and frequency.** In Settings, under "Collector diagnostics", install the helper once. Vitals then shows processor power, graphics power, processor frequency, and graphics load.
+- **Disk health.** Run `brew install smartmontools` and every disk reports its temperature and condition, external disks included.
+- **Other devices.** In Settings, turn on "Local network access", generate a token, and open the address shown there on your phone or tablet.
 
-With an Apple Developer ID certificate, the package opens on a different Mac with a double-click.
+### Share a signed build
 
-1. Install a "Developer ID Application" certificate in the keychain of this Mac.
-2. Save the credentials for the Apple notary service one time:
-
-   ```sh
-   xcrun notarytool store-credentials vitals-notary --apple-id <Apple ID> --team-id <Team ID>
-   ```
-
-3. Build with the certificate and the saved profile:
-
-   ```sh
-   VITALS_SIGN_IDENTITY="Developer ID Application: <name> (<Team ID>)" \
-   VITALS_NOTARY_PROFILE=vitals-notary \
-   scripts/build-app.sh
-   ```
-
-The script signs the app, sends it to Apple for notarization, and attaches the result to the app.
-
-### First start of a package without a Developer ID
-
-Without the two variables, the package has an ad hoc signature.
-Thus macOS stops the app one time on a different Mac.
-
-- macOS 15 or later: Open the app. Then go to System Settings > Privacy & Security and click "Open Anyway".
-- macOS 14: Control-click the app. Click Open, then click Open again.
-- As an alternative, do this command in Terminal: `xattr -dr com.apple.quarantine /Applications/Vitals.app`
-
-After this, the app opens normally.
-
-## Use
-
-1. Open `Vitals.app`. The main window shows the dashboard.
-2. Click a card to see its detail view.
-3. Drag a card to move it. Drag the lower right corner of a card to change its size.
-4. Click the Settings button at the top right to change the settings.
-5. Click the button to the left of the Settings button to change to the floating window.
-
-### Use the server without the app
-
-The server is one program. It also operates without the app:
+With an Apple Developer ID, the package opens on any Mac with a double-click:
 
 ```sh
-./target/release/vitalsd --serve
+xcrun notarytool store-credentials vitals-notary --apple-id <Apple ID> --team-id <Team ID>
+
+VITALS_SIGN_IDENTITY="Developer ID Application: <name> (<Team ID>)" \
+VITALS_NOTARY_PROFILE=vitals-notary \
+scripts/build-app.sh
 ```
 
-Then open `http://127.0.0.1:8787` in a browser.
+### Run it without the app
 
-To start the server automatically when you log in:
+The engine behind Vitals is a single program:
 
 ```sh
-./target/release/vitalsd --install-service
+./target/release/vitalsd --serve              # then open http://127.0.0.1:8787
+./target/release/vitalsd --install-service    # start at login
 ```
 
-To remove this automatic start:
+## Join in
 
-```sh
-./target/release/vitalsd --uninstall-service
-```
+Vitals is built in the open, and it gets better with every Mac it meets.
 
-Other options of the server:
+If a value looks wrong or is missing, run `./target/release/vitalsd --probe` and open an issue with the output, your Mac model, and your macOS version.
 
-| Option | Function |
-|---|---|
-| `--lan` | Makes the dashboard available on the local network for this start. |
-| `--port <number>` | Sets the port. The default is 8787. |
-| `--token` | Shows the access tokens. |
-| `--require-token` | Makes a token necessary for the Mac itself too. Use this option behind a reverse proxy. |
-| `--probe` | Shows the model, the sensors, and the data sources that Vitals found. |
-
-## Access from other devices
-
-1. Open Settings on the Mac.
-2. In "Service and access", set "Local network access" to on.
-3. In "Access tokens", click "Generate token". Make one token for each device.
-4. On the other device, open the address that Settings shows.
-5. Type the token on the sign-in page.
-
-You can replace or delete a token at any time.
-When you do this, the device that used the token must sign in again.
-
-## Power data
-
-macOS gives some values only to a program with administrator rights.
-These values are the processor power, the graphics power, the processor frequency, and the graphics load.
-
-To get these values:
-
-1. Open Settings.
-2. Find "Collector diagnostics".
-3. Click "Install" for the privileged helper.
-4. Type the administrator password one time.
-
-The helper is optional. Without the helper, these values show "—" and all other cards operate normally.
-
-To remove the helper:
-
-```sh
-sudo launchctl bootout system/com.vitals.helper
-sudo rm /Library/LaunchDaemons/com.vitals.helper.plist /Library/PrivilegedHelperTools/vitals-helper
-```
-
-## Configuration and data
-
-Vitals keeps all its files in one directory:
-
-```
-~/Library/Application Support/Vitals/
-```
-
-| File | Contents |
-|---|---|
-| `config.json` | The settings and the access tokens. Only your user account can read this file. |
-| `vitals.db` | The measurements and the notes. |
-
-- Vitals keeps the measurements for 7 days. You can change this time in Settings ("Data retention").
-- To use a different directory, set the environment variable `VITALS_HOME`.
-
-## Project structure
-
-```
-server/        The server (vitalsd): collectors, storage, and API. Also the privileged helper.
-app/           The Mac app: windows, menus, and the menu bar icon.
-web/           The dashboard interface.
-scripts/       The build script.
-tests/         The interface tests.
-third_party/   A library with a local change.
-```
-
-## Development
-
-Install the test dependencies one time:
+To work on the code:
 
 ```sh
 npm ci --prefix web
 (cd web && npx playwright install chromium)
-```
-
-Do all the tests:
-
-```sh
 npm --prefix web test
 cargo test -p vitals-app
 ```
 
-The first command builds the interface and the server. Then it does the unit tests of the server and the interface tests.
-Each interface test starts its own server with temporary data. The tests do not change your data.
-
-## Contributing
-
-Reports and changes are welcome.
-
-**If a value is incorrect or does not show:**
-
-1. Do this command: `./target/release/vitalsd --probe`
-2. Open an issue.
-3. Put the full output of the command in the issue.
-4. Tell us the Mac model and the macOS version.
-
-The output contains the model and the sensors of the Mac. It does not contain the serial number.
-
-**If you change the code:**
-
-1. Make sure that all the tests are successful.
-2. Add a test for the change.
-3. Describe the purpose of the change in the pull request.
-
 ## License
 
-Vitals has the Apache License 2.0. See [LICENSE](LICENSE).
+Apache-2.0. See [LICENSE](LICENSE).
