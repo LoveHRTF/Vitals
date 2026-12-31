@@ -2,7 +2,8 @@ import { tr } from '../i18n'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { currentRange, useStore } from '../store'
 import { PRESETS } from '../types'
-import { SettingsIcon } from './icons'
+import { GaugeIcon, SettingsIcon } from './icons'
+import { openGauge } from '../gauge'
 
 function toLocalInput(ts: number): string {
   const d = new Date(ts * 1000)
@@ -85,6 +86,10 @@ export function TopBar() {
 
       <span className="spacer" />
 
+      {/* 悬浮窗：只放几张图的小窗，一直在最前面（设置 → 卡片 → 悬浮窗 里选放哪些） */}
+      <button className="icon-btn gauge-btn" title={tr('Floating window (always on top)', '悬浮窗（始终在最前面）')} aria-label={tr('Floating window', '悬浮窗')} onClick={() => { void openGauge() }}>
+        <GaugeIcon />
+      </button>
       <button className={`icon-btn ${view === 'about' ? 'active' : ''}`} title={tr('About', '关于')} onClick={() => setView(view === 'about' ? 'monitor' : 'about')}>
         <SettingsIcon />
       </button>

@@ -17,6 +17,8 @@
         document.documentElement.dataset.scheme = s
         // 菜单栏面板（?panel=1）的窗口是透明的，圆角由页面自己画
         if (/[?&]panel\b/.test(location.search)) document.documentElement.classList.add('panel')
+        // 悬浮窗（?gauge=1）：一列图的小窗
+        if (/[?&]gauge\b/.test(location.search)) document.documentElement.classList.add('gauge')
       } catch (e) {}
     </script>
   </head>

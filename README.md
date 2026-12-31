@@ -14,7 +14,7 @@ Mac 硬件监控 Dashboard（Strata 风格）：单个 Rust 二进制 `vitalsd`�
   - 温度卡主行与风扇读数均用中点分隔。前、后风道均温与 CPU 和 GPU 温度同行，悬停可看各风道探头。副行显示可用的电池温度及异常热状态。各风扇单独绘制实时、历史曲线，停转显示 0 rpm。
   - 无电池 / 无风扇的机型不显示对应卡，自定义序列卡和 About 的可选序列里也不出现风扇 / 电池项（风扇以 SMC 没有 `FNum` 键或 `FNum=0` 为准，见下文）。
   - 适配 M1 到 M6：核心种类、数量和排列都读系统报告的，不按机型写死（见"机型适配"）。
-  - 显示哪些卡片在设置页的“卡片”里选（主界面卡片和附加指标卡是同一排可点选的标签；卡片上没有“隐藏”）。CPU 卡的 ⋯ 菜单只有显示模式切换；整卡拖拽排序（指针事件自实现，WKWebView 兼容）；右下角手柄拖拽切换三档大小（小 / 大 / 特大，FLIP 动画 + 落档占位指导）。全部持久化到 config。
+  - 显示哪些卡片、什么顺序，在设置页的“卡片”里定：主界面、菜单栏面板、悬浮窗各一张列表，拖一行改顺序、开关管显示，三张列表互不影响；主界面那张和主界面上直接拖卡片是同一份顺序，哪边改了另一边都跟着变。附加指标卡选中后也进这三张列表，在主界面上和别的卡片一样参与排序。卡片上没有“隐藏”。另有一张“CPU 频率”卡（各核心类型一条线），悬浮窗默认显示，主界面和面板在列表里打开。CPU 卡的 ⋯ 菜单只有显示模式切换；整卡拖拽排序（指针事件自实现，WKWebView 兼容）；右下角手柄拖拽切换三档大小（小 / 大 / 特大，FLIP 动画 + 落档占位指导）。全部持久化到 config。
   - About 页可勾选"自定义序列卡"，在网格末尾追加迷你卡（实时值 + sparkline）。
 - **CPU 卡四种显示模式**（⋯ 菜单切换，`config.cpu_display_mode` 持久化；旧值 `core` 按 `core-all` 处理）：
   - `total` 总利用率单图（默认）；
@@ -22,7 +22,7 @@ Mac 硬件监控 Dashboard（Strata 风格）：单个 Rust 二进制 `vitalsd`�
   - `core-type` 每种类型一张逐核重合图；
   - `core-all` 每核一张细图（卡内可滚动）。
   - 分类型双图模式强制 CPU 卡特大档。纵轴一律固定 0–100%。大数字恒为总利用率。
-- **卡片展开视图**：uPlot 范围图，拖拽 zoom（回写顶栏时间范围）、双击重置、shift+拖拽平移、共享 crosshair、min/max/mean legend、Cmd/Ctrl+click 加点注释、Cmd+drag 加区域注释、"对比上一周期"虚线叠绘、导出 CSV/JSON。CPU 展开含逐核热力图；进程 / 网络 / SSD 展开为表格。
+- **卡片展开视图**：uPlot 范围图，拖拽 zoom（回写顶栏时间范围）、双击重置、shift+拖拽平移、共享 crosshair、min/max/mean legend、Cmd/Ctrl+click 加点注释、Cmd+drag 加区域注释、导出 CSV/JSON；操作提示只在底部留一行。每张卡只留有用的图：CPU 是利用率、各核心类型利用率、平均负载、各核心类型频率和逐核热力图（跟着所选时间范围）；内存是已用 / 交换、分解和压力色带；温度是 CPU / GPU；电池是电量、充放电功率和充电状态色带；进程、网络接口、硬盘 SMART 是表格。“对比上一周期”、热力图的 7d / 24h 切换、CPU 的温度 / 功耗混合图、内存的压力折线和换页速率、热状态阶梯图已删除（2026-12-30）。
 - **时间范围**默认使用滚动的 5m 窗口。可选 15m、1h、6h、24h、7d、30d 或自定义区间。预设下主界面图表每 3 秒刷新，当前读数仍按秒更新。
 - **缺数据不连线**：App 没在运行、电脑睡眠、某个传感器那段时间读不到——图上那一段就是空的，不会用一根直线把前后两点连起来。判定：相邻两点的间隔超过正常采样间隔的 3 倍（且至少多 2 秒）算缺口（`web/src/gaps.ts`），卡片小图和展开图都在缺口处断开。服务启动时先空采一轮再开始记，所以每次启动不再多出一个 0。
 - **界面语言**默认英语。在 macOS 原生菜单栏打开 **Language**（界面是中文时叫 **语言**），选择 **English** 或 **简体中文**——语言名始终用它自己的文字。选择保存在本机配置中，即时生效。
@@ -31,7 +31,7 @@ Mac 硬件监控 Dashboard（Strata 风格）：单个 Rust 二进制 `vitalsd`�
   |---|---|---|
   | Default / 默认 | `classic` | 深色（或浅色）仪表盘：页面后面两团很淡的环境光，卡片有自上而下的光泽、细边和分层阴影，图标坐在着色的小方块里，时间范围是一条分段槽、选中项是绿色渐变药丸 |
   | Frosted Glass / 毛玻璃 | `frosted` | OS X Yosemite 之后那一代：一张浓郁的壁纸（天蓝、紫、金橙、绿、粉）透过哑光的半透明面板，面板带细颗粒、没有高光描边；扁平控件，发丝线分段控件配实心蓝选中项，Helvetica Neue 超细体大数字；动效平稳，不回弹 |
-  | Liquid Glass / 液态玻璃 | `glass` | 五色壁纸上浮着一片片玻璃：卡片有渐变的折射描边、顶部内发光和底部透镜阴影，进场和鼠标移上来时一道反光扫过；没有实心顶栏，时间范围是一粒浮着的玻璃胶囊，设置按钮是一颗玻璃珠；24px 大圆角，系统字体 SF Pro；动效带弹性，从模糊里凝出来 |
+  | Liquid Glass / 液态玻璃 | `glass` | 五色壁纸上浮着一片片玻璃：卡片有渐变的折射描边、顶部内发光和底部透镜阴影，鼠标在卡片上时指针所在的地方有一团很柔的亮跟着走（慢慢亮起、更慢地暗下去，靠近指针一侧的边更亮一点）；没有实心顶栏，时间范围是一粒浮着的玻璃胶囊，设置按钮是一颗玻璃珠；24px 大圆角，系统字体 SF Pro；动效带弹性，从模糊里凝出来 |
   | Classic Metal / 经典金属 | `metal` | OS X Lion 那一代：带细颗粒的金属渐变工具栏和标题栏、灰白小圆角按钮、Lucida Grande；浅灰窗口底色上一张张带标题栏的小窗口（鼠标移上去变成活跃窗口），展开视图是窗口。浅色是 Lion 本来的样子；深色是同一套造型换成石墨灰（Lion 没有深色模式，这一版是自己设计的） |
   | Skeuomorphic / 拟物 | `skeuo` | iOS 5 那一代：带光泽的蓝灰导航栏和白色浮雕字、细条纹底、白色圆角分组卡片配蓝灰小标题条、ON / OFF 滑动开关、有立体边的分段控件、Helvetica Neue 粗体数字；展开视图是从下面滑上来的一页，右上角一个蓝色“完成”。浅色是 iOS 5 本来的样子；深色是同一套造型换成黑色半透明导航栏和深色亚麻布（iOS 5 没有深色模式，这一版是自己设计的） |
   | Sakura Pink / 樱花粉 | `pink` | 粉色波点底、奶粉色大圆角贴纸卡片（没有纯白）、圆头胖字 Fredoka（随包内嵌）、药丸形控件、糖果色曲线、带回弹的动画。颜色主题，只有这一种配色 |
@@ -49,6 +49,7 @@ Mac 硬件监控 Dashboard（Strata 风格）：单个 Rust 二进制 `vitalsd`�
 - **设置页**（五卡）：本机配置（名称、机型、机型标识、型号、序列号、芯片、CPU 核心、图形处理器核心数与 Metal 版本、统一内存及其类型和厂商、存储、内置硬盘型号、每块显示器的名字 / 分辨率 / 刷新率、系统、内核、固件、网络名称、开机时间、运行时间、FileVault、系统完整性保护、激活锁；笔记本另有电池循环次数和健康度。读不到的项不列）；外观与菜单栏（明暗跟随系统、Dock 图标、菜单栏读数、菜单栏面板；只在这台 Mac 上打开时显示，从别的设备访问时没有这一卡）；服务与访问（日志保留时长、**局域网访问开关**、端口、可复制的 LAN 地址、mDNS 名、**访问 token 列表**——生成、显示、复制、复制登录链接、轮换、删除，只在这台 Mac 上打开时显示）；卡片（主界面卡片 + 附加指标卡，点一下显示 / 不显示；附加指标卡按 CPU / GPU 与神经引擎 / 内存 / 硬盘 / 网络 / 功耗 / 温度 / 风扇 / 电池 / 系统分组，共四十多项，每把风扇一项，本机没有的硬件不列；卡片上显示的是指标的名字和单位，不是序列名）；采集器诊断（每个 collector 状态、vitalsd 自身 CPU/RSS、特权助手状态与安装按钮、powermetrics 授权按钮）。开关的名字都是名词（“局域网访问”“菜单栏面板”），macOS 顶上那一条统一叫“菜单栏 / Menu bar”。**没有阈值编辑、没有通知渠道配置**——告警已删。
 - **菜单栏图标**：右键菜单是 打开 Vitals / 外观 / 语言 / 退出（外观和语言在这里也有一份，因为关掉 Dock 图标后 App 没有自己的菜单栏菜单）。菜单栏文字读数 "CPU 42% · MEM 18G"（2s 刷新）**默认关闭**，在设置页打开（`tray_readout`）。
 - **Dock 图标**：每套界面风格一张（明暗各一张，樱花粉一张），换风格、换明暗时 Dock 里的图标跟着换；和菜单栏图标是同一条心电线，只是材质不同。全部由 `node scripts/make-icons.mjs` 生成。设置页可以关掉 Dock 图标（`dock_icon`，默认开）：关掉后 App 只留在菜单栏，关主窗口只是收起，从菜单栏图标重新打开。App 内嵌的 server 出错会在 2s 后自动重启。
+- **悬浮窗**：顶栏设置按钮旁边的按钮把完整界面换成一个只放几张图的小窗（类似 Intel Power Gadget），始终在所有窗口最前面、所有桌面可见；默认是功耗、CPU 频率、温度、CPU 四张，一张卡一行标题和读数、下面一张图。放哪些、什么顺序在设置 → 卡片 → 悬浮窗。窗口高度跟着卡片数走，可以拖动、调整大小；右上角的按钮回到完整界面。菜单栏面板底部也有“悬浮窗”；`Vitals.app/Contents/MacOS/Vitals --gauge` 启动后直接是悬浮窗。浏览器里同一个按钮开 `/?gauge=1`：Chromium 系用“文档画中画”（窗口置顶），别的浏览器只能开普通小窗（网页没法让自己的窗口置顶）。
 - **菜单栏面板**（`tray_popover`，默认关，在设置页“菜单栏面板”打开）：开启后左键点菜单栏图标弹出一个小面板，用当前界面风格把所有卡片排成一列（只看，不能拖、不展开）。为了省纵向空间，一行放得下的读数都排在一行（CPU 的 S / P / W / °C 跟在大数字后面），所有硬盘合成一张“硬盘”卡、一块盘两行；底部是"打开 Vitals"和"退出"；右键仍是原来的菜单。点到面板外面就收起。
 - **前端健壮性**：ErrorBoundary 兜底 + JS 错误遥测（`POST /api/v1/client-log` → `client-errors.log`，512KB 轮转）；WS 断连 watchdog（断 >15s 且 snapshot API 活着 → 自动刷新页面，10 分钟内最多 3 次）；WS 指数退避重连。
 
@@ -178,7 +179,7 @@ sudo rm /Library/LaunchDaemons/com.vitals.helper.plist /Library/PrivilegedHelper
 ## 配置与数据
 
 - 目录：`~/Library/Application Support/Vitals/`（环境变量 `VITALS_HOME` 可覆盖）。
-  - `config.json`（权限 0600）：`port`、`lan_enabled`、`language`、`tokens`（访问 token 列表，每项 `id` / `name` / `token` / `created`；旧的单个 `token` 字段仍会写出第一个 token 的值，供旧脚本读取）、`powermetrics_enabled`、`autostart`（信息字段）、`hidden_cards`、`card_order`、`card_sizes`、`custom_series`、`tray_readout`（默认 false）、`tray_popover`（默认 false）、`color_scheme`（默认 `auto`）、`dock_icon`（默认 true）、`log_retention_days`（默认 7）、`cpu_display_mode`（默认 `total`）、`theme`（默认 `classic`；另有 `metal` / `frosted` / `glass` / `skeuo` / `pink`，其他值被忽略）。旧配置里的 `toolbar_time_controls` 不再起作用（时间预设始终显示）。旧 config 里的告警字段（thresholds/notify/silence）加载时被忽略，下次保存即消失。
+  - `config.json`（权限 0600）：`port`、`lan_enabled`、`language`、`tokens`（访问 token 列表，每项 `id` / `name` / `token` / `created`；旧的单个 `token` 字段仍会写出第一个 token 的值，供旧脚本读取）、`powermetrics_enabled`、`autostart`（信息字段）、`hidden_cards`、`card_order`、`panel_order` / `panel_hidden`（菜单栏面板自己的卡片顺序和隐藏表）、`gauge_order` / `gauge_hidden`（悬浮窗的）、`card_sizes`、`custom_series`、`tray_readout`（默认 false）、`tray_popover`（默认 false）、`color_scheme`（默认 `auto`）、`dock_icon`（默认 true）、`log_retention_days`（默认 7）、`cpu_display_mode`（默认 `total`）、`theme`（默认 `classic`；另有 `metal` / `frosted` / `glass` / `skeuo` / `pink`，其他值被忽略）。旧配置里的 `toolbar_time_controls` 不再起作用（时间预设始终显示）。旧 config 里的告警字段（thresholds/notify/silence）加载时被忽略，下次保存即消失。
   - `vitals.db`：serve 模式的采样（三档宽表 + per_core/temps/disks JSON blob）与注释。
   - `client-errors.log`：前端 JS 错误遥测（512KB 轮转为 `.log.1`）。
 - 访问 token：首次启动随机生成一个，名字叫 Default；之后在设置页生成、轮换、删除。每个都是 32 个随机字节的 base64（URL 安全、不带填充）。**明文存在 `config.json`（权限 0600），不进 Keychain**。旧版本留下的 12 字节 hex token 升级后继续有效（成为列表里的第一项），直到被轮换或删除。token 列表为空时，非本机的请求一律被拒绝（不是关闭鉴权）。
@@ -297,6 +298,6 @@ docs/              设计文稿、实施日志、疑问记录、路线图、测�
 从仓库根目录运行 `npm --prefix web test`。首次运行前用 `npm ci --prefix web` 安装依赖，并在 `web/` 下执行 `npx playwright install chromium`。测试命令构建前端和调试版服务，运行 Rust 单测与全部 Playwright 脚本。每套脚本使用临时 `VITALS_HOME` 和随机回环端口，自动生成一天历史数据，结束后清理。负载脚本需单独运行。
 
 - Rust 单元测试（`cargo test -p vitalsd`）：后台扫描、命令超时、历史降采样、SMC 解码、SSD JSON 解析、powermetrics 行解析（含簇名/单位变体）、核心拓扑构建、无风扇判定、磁盘名、HID 传感器分类、query_param、ring 序列提取。
-- Playwright：`tests/r2_ui_test.mjs`（卡片渲染/交互/持久化断言）、`tests/click_tour.mjs`（两轮点击巡游，验证卡片、缩放、注释与页面切换）、`tests/mobile_lan_test.mjs`（About 局域网开关的三种状态；390 / 320 竖屏、844 横屏、768 平板下的列数、无横向溢出、全屏展开视图、触屏入口）。`tests/topology_ui_test.mjs`（把快照里的核心拓扑换成 M1、M1 Ultra、M5、M5 Max、M6 的排列，核对 CPU 卡的类型汇总、分类型图、逐核标签和 About 的核心数）。`tests/login_test.mjs`（登录流程和访问 token：没登录只有登录页、错 / 对的 token、保持登录、生成 / 显示 / 轮换 / 删除、轮换后别的设备被请回登录页、登录页在每种风格下完整）。`tests/theme_test.mjs`（六套界面风格逐个切换：卡片菜单在每种风格、明暗下都压在最上层且长相各不相同、样式和字体确实变了、深浅色、1180 / 905 / 700 / 390 四种宽度下卡片不溢出、展开图换色、每套风格自己的设置图标、展开视图只有关闭按钮、粉色里没有纯白、不刷新不发事件也能跟上桌面换的风格、晚到的旧配置不会把界面带回去、记住上次的风格、拒绝不认识的风格名）。`tests/panel_test.mjs`（菜单栏面板：设置开关、六套风格下单列不溢出、只看不动、打开 / 退出两个动作）。测试实例只绑回环地址，局域网开关的请求在浏览器侧拦截；真实的开 / 关链路需按 TEST-PLAN 手动跑。
+- Playwright：`tests/r2_ui_test.mjs`（卡片渲染/交互/持久化断言）、`tests/click_tour.mjs`（两轮点击巡游，验证卡片、缩放、注释与页面切换）、`tests/mobile_lan_test.mjs`（About 局域网开关的三种状态；390 / 320 竖屏、844 横屏、768 平板下的列数、无横向溢出、全屏展开视图、触屏入口）。`tests/topology_ui_test.mjs`（把快照里的核心拓扑换成 M1、M1 Ultra、M5、M5 Max、M6 的排列，核对 CPU 卡的类型汇总、分类型图、逐核标签和 About 的核心数）。`tests/login_test.mjs`（登录流程和访问 token：没登录只有登录页、错 / 对的 token、保持登录、生成 / 显示 / 轮换 / 删除、轮换后别的设备被请回登录页、登录页在每种风格下完整）。`tests/theme_test.mjs`（六套界面风格逐个切换：卡片菜单在每种风格、明暗下都压在最上层且长相各不相同、样式和字体确实变了、深浅色、1180 / 905 / 700 / 390 四种宽度下卡片不溢出、展开图换色、每套风格自己的设置图标、展开视图只有关闭按钮、粉色里没有纯白、不刷新不发事件也能跟上桌面换的风格、晚到的旧配置不会把界面带回去、记住上次的风格、拒绝不认识的风格名）。`tests/panel_test.mjs`（菜单栏面板：设置开关、六套风格下单列不溢出、只看不动、悬浮窗 / 打开 / 退出三个动作）。`tests/cards_test.mjs`（设置页三张卡片列表：默认内容、拖动和键盘排序、开关、三张互不影响、主界面列表和主界面拖卡片双向一致、附加指标卡和频率卡；悬浮窗在六套风格下的版面、只读、按自己的清单排；顶栏按钮在浏览器里开小窗、在 App 里交给原生一侧）。测试实例只绑回环地址，局域网开关的请求在浏览器侧拦截；真实的开 / 关链路需按 TEST-PLAN 手动跑。
 - `tests/load/`：cpu_spin / mem_fill / disk_io / net_pull / thermal_sox 负载脚本。
 - 合成历史（仅在独立测试目录中运行）：`VITALS_HOME="$(mktemp -d)" vitalsd --seed-fixture 30d`（昼夜曲线 + 节流/压力事件 + 2h 睡眠缺口 + 注释）。

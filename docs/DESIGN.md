@@ -258,7 +258,7 @@ selector 恒 2。读一个 key 两遍：`command=9 GET_KEY_INFO` 取 info.size/t
 
 // GET /api/v1/config → {port, lan_enabled(生效值), lan_persisted, token, powermetrics_enabled,
 //                       autostart(信息), lan_url, mdns_name, running, started_ms, build,
-//                       hidden_cards, card_order, card_sizes, custom_series,
+//                       hidden_cards, card_order, panel_order, panel_hidden, gauge_order, gauge_hidden, card_sizes, custom_series,
 //                       tray_readout, tray_popover, theme, color_scheme, dock_icon, log_retention_days, cpu_display_mode, rev}
 // POST /api/v1/config 同上子集 patch；autostart 另触发 LaunchAgent install/uninstall
 
@@ -311,7 +311,7 @@ v0.4 设计的七项阈值状态机（CPU 温度/内存压力/功耗/SSD 温度/
 └──────────────┴───────────────┴──────────────┴───────────────┘
 ```
 
-- **卡片交互**：显示哪些卡片在设置页“卡片”里点选（写 `hidden_cards`；卡片上没有隐藏入口）；CPU 卡 ⋯ 菜单是四种显示模式；整卡拖拽排序（指针事件自实现——WKWebView HTML5 DnD 的 drop 根本不触发；FLIP 换位动画带门控，否则 1Hz 刷新会误判位移）；右下角手柄拖大/小/特大三档（跟手缩放 + 落档占位指导，档位持久化 `card_sizes`）。
+- **卡片交互**：每个界面显示哪些卡片、什么顺序在设置页“卡片”的三张列表里定（见下“三个界面的卡片清单”；卡片上没有隐藏入口）；CPU 卡 ⋯ 菜单是四种显示模式；整卡拖拽排序（指针事件自实现——WKWebView HTML5 DnD 的 drop 根本不触发；FLIP 换位动画带门控，否则 1Hz 刷新会误判位移）；右下角手柄拖大/小/特大三档（跟手缩放 + 落档占位指导，档位持久化 `card_sizes`）。
 - **大数字取值链**：最新 WS 帧（≤3s）→ snapshot（REST 轮询）→ 默认值。
 - **GPU 卡**：大数字 = 利用率（powermetrics GPU HW active residency，需特权助手/免密 sudo）；利用率图固定 0–100%，每 20% 一条网格线。无利用率时回退到功耗或温度，使用对应单位。展开视图分开显示利用率、功耗和温度，GPU 利用率已是百分数。
 - **CPU 和 GPU 卡**均在主行末尾用 12px 次要文字显示功耗和温度，缺测项省略。CPU 卡在总利用率旁以次要文字显示各集群利用率，按 perflevel 排列。小卡空间不足时只留 S、P、E 等类型字母。
@@ -334,7 +334,7 @@ v0.4 设计的七项阈值状态机（CPU 温度/内存压力/功耗/SSD 温度/
 
 ### 展开视图（uPlot）
 
-拖拽 zoom（`hooks.setScale` 回写顶栏时间范围，全卡片跟随）、双击重置全范围、共享 crosshair（All 模式）、legend min/max/mean、annotations 垂直线+区域阴影、Cmd+click 加点 / Cmd+drag 加区域、对比上一周期（虚线叠绘）、导出 CSV/JSON。每卡内容块：CPU +负载/频率、内存 +分解/换页、温度 +热状态、GPU +利用率、磁盘 +逐盘、电池 +健康/速率、进程 Top 表、SSD 逐盘 SMART 表、网络逐接口表。CPU 展开 = 逐核热力图（240 列，长区间每列聚合变粗，视觉密度问题非数据问题）。
+拖拽 zoom（`hooks.setScale` 回写顶栏时间范围，全卡片跟随）、双击重置全范围、共享 crosshair（All 模式）、legend min/max/mean、annotations 垂直线+区域阴影、Cmd+click 加点 / Cmd+drag 加区域、导出 CSV/JSON；操作提示只在弹窗底部一行。每卡内容块（2026-12-30 清理过，标题不带实现术语）：CPU = 利用率 / 各核心类型利用率 / 平均负载 / 各核心类型频率 / 逐核热力图；内存 = 已用+交换 / 分解 / 压力色带；温度 = CPU+GPU；功耗 = 整机 / 芯片分项；GPU = 利用率 / 功耗 / 温度；电池 = 电量 / 充放电功率 / 充电状态色带；硬盘 = 读写 + SMART + 容量；进程 Top 表、网络逐接口表。删掉的：对比上一周期、热力图 7d / 24h 切换（按钮背后的状态从没被读过，本来就不起作用）、CPU 的温度 / package 功耗混合图（°C 和 W 共用一根轴，且与温度卡、功耗卡重复）、内存压力折线（和色带重复）、换页速率、热状态阶梯图、电池图里的充电 0/1 线和健康度、打不开的 `ane` / `disk` / `ssd` / `capacity` 定义。CPU 展开 = 逐核热力图（240 列，长区间每列聚合变粗，视觉密度问题非数据问题）。
 
 ### 卡片菜单（“⋯”）
 
@@ -390,7 +390,7 @@ v0.4 设计的七项阈值状态机（CPU 温度/内存压力/功耗/SSD 温度/
 
 | `theme` | 设计依据 | 要点 |
 |---|---|---|
-| `glass` | Liquid Glass | 五色壁纸（蓝、紫、青、粉，深色加靛蓝、浅色加暖黄）透过半透明卡片，每张卡片染上不同的色；卡片有渐变折射描边（`::before`）、顶部内发光、底部透镜阴影，一道反光（`::after`）在进场和悬停时扫过；没有实心顶栏，时间范围是浮着的玻璃胶囊、选中项是一片透镜，设置按钮是玻璃珠；圆角 24px；系统色；SF Pro；动效带弹性，卡片 / 弹层 / 菜单从模糊里凝出来（卡片只动透明度和 filter，位移留给换位动画） |
+| `glass` | Liquid Glass | 五色壁纸（蓝、紫、青、粉，深色加靛蓝、浅色加暖黄）透过半透明卡片，每张卡片染上不同的色；卡片有渐变折射描边（`::before`）、顶部内发光、底部透镜阴影，悬停时一团跟着指针的柔光（`::after`，见下“液态玻璃的悬停高光”）；没有实心顶栏，时间范围是浮着的玻璃胶囊、选中项是一片透镜，设置按钮是玻璃珠；圆角 24px；系统色；SF Pro；动效带弹性，卡片 / 弹层 / 菜单从模糊里凝出来（卡片只动透明度和 filter，位移留给换位动画） |
 | `metal` | OS X Lion（10.7） | 工具栏和标题栏是带细颗粒（SVG 噪点）的金属渐变 `#e4e4e4 → #b4b4b4` 加白色浮雕字；主区域是 Lion 窗口内容区的浅灰 `#ededed`（亚麻布在 Lion 里只在窗口后面，不用）；按钮是灰白渐变小圆角，选中是压下去的深灰，默认动作是蓝色并且会呼吸；滚动条用系统的。卡片是"非活跃窗口"（浅色标题栏，用负 margin 顶到卡片边缘，内容区宽度不变），悬停变成"活跃窗口"（深一档的金属经 `::before` 淡入）。展开视图是活跃窗口，`.close-row` 变标题栏，只有红色关闭按钮。字体全部是 Lucida Grande + 黑体-简。颜色全部走 `metal.css` 顶部的变量；深色（石墨灰，Lion 没有深色模式，自己设计的）在 `@media (prefers-color-scheme: dark)` 里只改变量，造型一条规则都不重写 |
 | `frosted` | OS X Yosemite – macOS 10.15 | 浓郁的壁纸（浅色：天蓝、紫、金橙、绿、粉；深色：靛、紫、沙丘、青、玫瑰）透过哑光面板：半透明填充 + 细噪点 + 很淡的顶部光泽，**没有**高光描边和反光（和 `glass` 正相反）；顶部 84px 渐变到 `--bg`，和原生标题栏接上；扁平控件，发丝线分段控件配实心蓝选中项；圆角 8px、0.5px 发丝线；Helvetica Neue 超细体数字（大卡 200，小卡 300）；菜单是 Yosemite 系统菜单（5px 圆角、通栏蓝色高亮）；动效平稳不回弹，按下是变暗而不是缩小 |
 | `skeuo` | iOS 5 | 光泽蓝灰导航栏（上半截高光）+ 白色浮雕标题；细条纹底；卡片是白色 9px 圆角分组单元格，卡片标题是通栏的蓝灰小标题条（负 margin 做出来，卡片内宽不变）；ON / OFF 滑动开关、带立体边的分段控件（时间预设、浅色 / 深色）、凹槽里的光泽进度条、黑色半透明气泡；Helvetica Neue 粗体数字（中文黑体-简）；展开视图自下滑入，自带导航栏和蓝色“完成”。深色是自己设计的：黑色半透明导航栏 + 深色亚麻布，只换变量 |
@@ -410,8 +410,13 @@ v0.4 设计的七项阈值状态机（CPU 温度/内存压力/功耗/SSD 温度/
 - **拖拽排序**（Monitor.tsx）：格子留在网格里当落点（虚线框），里面的 `.card` 用内联 `transform` 浮起来跟着光标；拖动中直接改乐观顺序 `orderOpt`，其他卡片走 FLIP 滑动；命中判断用每张卡"最终落在哪"（把 FLIP 的 transform 反算掉），否则滑到一半的卡片会被再次命中来回换；拖拽期间每帧判断一次并处理边缘自动滚动；松手时卡片过渡回落点，Esc 取消。
 - **Dock 图标与菜单栏图标**：`scripts/make-icons.mjs` 用同一条心电折线画出菜单栏模板图标和每套风格的 Dock 图标（`app/icons/dock/<风格>-<dark|light>.png`，各风格只换底板材质）。App 里 `refresh_dock_icon` 按当前风格和实际明暗用 `NSApplication.applicationIconImage` 换图（风格、明暗设置、系统外观变化时都调）；包里的静态图标是默认风格深色那张，App 没在运行时 Dock / Finder 显示它。`dock_icon = false` 时 `set_dock_visibility(false)`（进程变成 UIElement）：没有 App 菜单栏，所以菜单栏图标的右键菜单里另有一份外观 / 语言（`menu_set` 建两份，`Menus::sync` 一起更新），关主窗口改为收起。
 - **缺数据**：`web/src/gaps.ts` 的 `gapThreshold`（中位采样间隔 ×3，至少 +2 秒）。`Sparkline` 把点切成几段各画各的线和面积；`ExpandedChart` 在缺口中点插一个 `null`（uPlot 断线），对齐多条序列时补的空位用 `undefined`（不断线），`spanGaps: false`。服务端采样循环先空采一轮（差分量第一轮是 0，不入库）。
+- **三个界面的卡片清单**（`web/src/cards.ts`）：主界面存 `card_order` / `hidden_cards`，菜单栏面板存 `panel_order` / `panel_hidden`，悬浮窗存 `gauge_order` / `gauge_hidden`，互不影响。`availableCards(界面)` 给出本机在这个界面上能有的卡片（没有的硬件不列；主界面一块盘一张卡，另两个界面所有盘合成 `disks` 一张；附加指标卡是 `custom-<指标>`）；`arrange` 按存的顺序排，存的顺序里没有的接在后面（新插的盘挨着别的盘）。一张卡显示与否：在 hidden 里 → 不显示；在 order 里 → 显示；两边都不在（这个界面上的新卡）→ 按界面的默认：悬浮窗只开功耗 / 频率 / 温度 / CPU，主界面和面板除频率卡外都开。每次保存两张表一起写（`listPatch`）：不显示的一定写进 hidden，“两边都不在”才始终等于“新卡”。设置页 `CardLists.tsx` 的三张列表和主界面的拖拽都走这几个函数——主界面拖完存的是完整清单（`withShownOrder`：没显示的卡留在原位），所以列表顺序和主界面顺序是同一份数据的两种读法。旧配置没有面板清单：`Config::load` 把主界面的清单抄一份过去（`adopt_panel_lists`，只做一次），升级后面板里显示的东西不变。面板的合并硬盘卡里不列主界面上关掉的盘。
+- **设置页的卡片列表**：一行 = 把手 + 名字 + 开关。鼠标按住整行拖（触屏只有把手能拖，否则手指按在列表上没法滚页面），被拖的行跟着指针、别的行用 0.2s 过渡让位，松手才保存；把手可聚焦，上 / 下方向键移动一行。
+- **悬浮窗**：同一个前端加 `?gauge=1`（`panel.ts` 的 `IS_GAUGE`；和面板共用 `IS_COMPACT` 的单列、小卡、只读）。`.app.panel.gauge` 沿用面板的排版，再把每张卡压成两行：标题和读数同一行（读数靠右，放不下从右边截）、下面一张图，116px 高；进程卡和合并硬盘卡保持原样。顶上一行是名字、CPU / 内存一句话和“完整界面”按钮。原生侧 `ensure_gauge`：340×548 的普通窗口（透明标题栏按风格上色，可拖可调大小，不能最小化 / 最大化），`always_on_top` + `visible_on_all_workspaces`，放在主窗口所在屏幕的右上角（`gauge_origin`）。`show_gauge` 收起主窗口、显示悬浮窗；页面排好后把内容高度报给原生一侧，窗口高度跟着卡片数走（`fit_gauge` / `gauge_height`，不超过屏幕可用高度）。
+- **页面 → 原生的动作**：页面导航到 `/__panel/<动作>`，原生一侧拦下执行、页面留在原地（`run_page_action`）：`open`、`quit`、`gauge`（切到悬浮窗）、`full`（回完整界面）、`size/<高度>`（只认悬浮窗报的）。主窗口是 `tauri.conf.json` 建的，没法单独挂导航回调，所以用一个插件（`vitals-actions`）的 `on_navigation` 在所有窗口上统一拦。页面怎么知道自己在 App 里：App 给自己窗口的地址加 `app=1`（`IN_APP`）；浏览器里顶栏按钮改用文档画中画（`documentPictureInPicture`，里面放一个指向 `/?gauge=1` 的框），没有这个接口就 `window.open` 一个小窗。
+- **液态玻璃的悬停高光**：`spotlight.ts` 在 `document` 上挂一个 `pointermove`，把指针在卡片里的位置写进那张卡的 `--mx` / `--my`（一帧最多一次，触屏不管，“减弱动态效果”时不跟）。`glass.css` 的 `.card::after` 是以这个位置为中心的 260px 径向渐变，遮罩让边框那一圈保持全亮、里面只留两成，所以靠近指针一侧的边更亮、内容上只有很淡的一层；只过渡透明度（进 0.35s、出 0.55s），拖动中的卡不显示，面板里减半。原来的扫光动画和悬停时整块换底色（渐变没法过渡，所以是“跳”的）都删了。
 - **菜单栏面板的排版**：`.app.panel` 下取消窄卡的“标签在上、数字在下”堆叠，读数一行排开；`IS_PANEL` 时所有 `disk-*` 卡换成一张 `disks` 卡（`.disk-row`：名字 + 可用 / 总量、占用条、读写 · 温度 · 健康度），高度随盘数。
-- **菜单栏面板**：同一个前端加 `?panel=1`（`panel.ts` 的 `IS_PANEL`）：没有顶栏，网格强制单列，卡片固定小号且不可拖、不可改大小、不展开；底部两个按钮导航到 `/__panel/open|quit`，由原生外壳的 `on_navigation` 拦下执行。原生侧是第二个无边框透明置顶窗口（`ensure_panel / toggle_panel / panel_frame`），设置开着时预先建好、左键点托盘图标切换显示、失焦收起；右键仍是菜单。
+- **菜单栏面板**：同一个前端加 `?panel=1`（`panel.ts` 的 `IS_PANEL`）：没有顶栏，网格强制单列，卡片固定小号且不可拖、不可改大小、不展开；底部三个按钮导航到 `/__panel/gauge|open|quit`，由原生外壳的 `on_navigation` 拦下执行。原生侧是第二个无边框透明置顶窗口（`ensure_panel / toggle_panel / panel_frame`），设置开着时预先建好、左键点托盘图标切换显示、失焦收起；右键仍是菜单。
 - `glass` / `frosted` 的卡片不用 `backdrop-filter`：卡片下面是静态背景，模糊了也看不出区别，白白每秒重算。真正的背景模糊只给顶栏、菜单和展开视图。 展开窗口的底色不透明度在 0.9 以上：没有模糊时背后的大数字也不能透上来。
 
 ---

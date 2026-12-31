@@ -176,6 +176,11 @@ fn apply_theme_everywhere(app: &AppHandle, theme: &str, scheme: &str) {
         let _ = panel.set_theme(forced);
         let _ = panel.eval("window.dispatchEvent(new Event('vitals-config'))");
     }
+    if let Some(gauge) = app.get_webview_window(GAUGE) {
+        let _ = gauge.set_theme(forced);
+        paint_title_bar(&gauge, theme, forced.or_else(|| gauge.theme().ok()));
+        let _ = gauge.eval("window.dispatchEvent(new Event('vitals-config'))");
+    }
     refresh_dock_icon(app);
 }
 
@@ -368,7 +373,7 @@ fn ensure_panel(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     if !SERVER_READY.load(Ordering::Relaxed) {
         return None;
     }
-    let url: tauri::Url = format!("http://127.0.0.1:{}/?panel=1&v={}", server_port(), vitalsd::BUILD_ID).parse().ok()?;
+    let url: tauri::Url = format!("http://127.0.0.1:{}/?panel=1&app=1&v={}", server_port(), vitalsd::BUILD_ID).parse().ok()?;
     let handle = app.clone();
     let window = tauri::WebviewWindowBuilder::new(app, PANEL, tauri::WebviewUrl::External(url))
         .title("Vitals")
@@ -391,11 +396,7 @@ fn ensure_panel(app: &AppHandle) -> Option<tauri::WebviewWindow> {
                     if let Some(panel) = handle.get_webview_window(PANEL) {
                         let _ = panel.hide();
                     }
-                    match action.as_str() {
-                        "open" => show_main(&handle),
-                        "quit" => handle.exit(0),
-                        _ => {}
-                    }
+                    run_page_action(&handle, PANEL, &action);
                 });
                 false
             }
@@ -461,6 +462,130 @@ fn toggle_panel(app: &AppHandle, rect: tauri::Rect) {
     let _ = window.set_focus();
 }
 
+// ---- 悬浮窗：只放几张图的小窗，一直在最前面（类似 Intel Power Gadget）。页面是同一个前端加 ?gauge=1 ----
+
+const GAUGE: &str = "gauge";
+/// 悬浮窗的大小（逻辑像素）。高度是默认四张图的高度；页面排好后会按实际卡片数再报一次（见 fit_gauge）
+const GAUGE_W: f64 = 340.0;
+const GAUGE_H: f64 = 548.0;
+const GAUGE_MIN: (f64, f64) = (280.0, 180.0);
+
+/// 悬浮窗放在哪：屏幕可用区域的右上角，留一点边。全部是物理像素。
+/// work = 屏幕可用区域 (x, y, 宽, 高)，size = 窗口外框 (宽, 高)。返回左上角 (x, y)。
+fn gauge_origin(work: (f64, f64, f64, f64), size: (f64, f64), scale: f64) -> (f64, f64) {
+    let margin = 20.0 * scale;
+    let x = (work.0 + work.2 - size.0 - margin).max(work.0);
+    let y = (work.1 + margin).min((work.1 + work.3 - size.1).max(work.1));
+    (x, y)
+}
+
+/// 页面报上来的内容高度（逻辑像素）→ 窗口内容区该多高：不小于最小高度，不超过屏幕可用高度（留出标题栏和边）
+fn gauge_height(wanted: f64, work_height: f64) -> f64 {
+    let most = (work_height - 80.0).max(GAUGE_MIN.1);
+    wanted.clamp(GAUGE_MIN.1, most)
+}
+
+fn ensure_gauge(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    if let Some(window) = app.get_webview_window(GAUGE) {
+        return Some(window);
+    }
+    if !SERVER_READY.load(Ordering::Relaxed) {
+        return None;
+    }
+    let url: tauri::Url = format!("http://127.0.0.1:{}/?gauge=1&app=1&v={}", server_port(), vitalsd::BUILD_ID).parse().ok()?;
+    let window = tauri::WebviewWindowBuilder::new(app, GAUGE, tauri::WebviewUrl::External(url))
+        .title("Vitals")
+        .inner_size(GAUGE_W, GAUGE_H)
+        .min_inner_size(GAUGE_MIN.0, GAUGE_MIN.1)
+        .resizable(true)
+        .minimizable(false)
+        .maximizable(false)
+        .always_on_top(true)
+        .visible_on_all_workspaces(true)
+        .title_bar_style(tauri::TitleBarStyle::Transparent)
+        .hidden_title(true)
+        .accept_first_mouse(true)
+        .visible(false)
+        .build()
+        .map_err(|err| eprintln!("Could not create the floating window: {err}"))
+        .ok()?;
+    let cfg = vitalsd::Config::load();
+    let forced = forced_appearance(&cfg.theme, &cfg.color_scheme);
+    let _ = window.set_theme(forced);
+    paint_title_bar(&window, &cfg.theme, forced.or_else(|| window.theme().ok()));
+    // 右上角：跟主窗口在同一块屏幕上
+    let monitor = app
+        .get_webview_window("main")
+        .and_then(|main| main.current_monitor().ok().flatten())
+        .or_else(|| window.primary_monitor().ok().flatten());
+    if let (Some(m), Ok(size)) = (monitor, window.outer_size()) {
+        let area = m.work_area();
+        let work = (area.position.x as f64, area.position.y as f64, area.size.width as f64, area.size.height as f64);
+        let (x, y) = gauge_origin(work, (size.width as f64, size.height as f64), m.scale_factor());
+        let _ = window.set_position(tauri::PhysicalPosition::new(x as i32, y as i32));
+    }
+    // 系统在深色 / 浅色之间切换时标题栏底色跟着换
+    let handle = window.clone();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::ThemeChanged(appearance) = event {
+            let theme = WINDOW_THEME.lock().unwrap().clone();
+            paint_title_bar(&handle, &theme, Some(*appearance));
+        }
+    });
+    Some(window)
+}
+
+/// 切到悬浮窗：主窗口收起（完整界面换成这几张图），悬浮窗浮到最前面
+fn show_gauge(app: &AppHandle) {
+    let Some(window) = ensure_gauge(app) else { return };
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.hide();
+    }
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
+/// 页面排好后报上来它的内容有多高：窗口高度跟着卡片数走（宽度不动，用户拖宽了就保持）
+fn fit_gauge(app: &AppHandle, wanted: f64) {
+    let Some(window) = app.get_webview_window(GAUGE) else { return };
+    let scale = window.scale_factor().unwrap_or(2.0);
+    let Ok(current) = window.inner_size() else { return };
+    let work_height = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .map(|m| m.work_area().size.height as f64 / m.scale_factor())
+        .unwrap_or(900.0);
+    let height = gauge_height(wanted, work_height);
+    if (current.height as f64 / scale - height).abs() > 2.0 {
+        let _ = window.set_size(tauri::LogicalSize::new(current.width as f64 / scale, height));
+    }
+}
+
+/// 页面交给原生一侧的动作：页面导航到 /__panel/<动作>，被拦下来后到这里执行（页面留在原地）。
+///   open / full → 回到主窗口（full 同时收起悬浮窗）；gauge → 切到悬浮窗；quit → 退出；
+///   size/<高度> → 悬浮窗按内容高度调整（只认悬浮窗自己报的）。
+fn run_page_action(app: &AppHandle, from: &str, action: &str) {
+    match action {
+        "open" => show_main(app),
+        "quit" => app.exit(0),
+        "gauge" => show_gauge(app),
+        "full" => {
+            if let Some(gauge) = app.get_webview_window(GAUGE) {
+                let _ = gauge.hide();
+            }
+            show_main(app);
+        }
+        _ => {
+            if let Some(height) = action.strip_prefix("size/").and_then(|h| h.parse::<f64>().ok()) {
+                if from == GAUGE && height.is_finite() {
+                    fit_gauge(app, height);
+                }
+            }
+        }
+    }
+}
+
 fn paint_title_bar(window: &tauri::WebviewWindow, theme: &str, appearance: Option<tauri::Theme>) {
     let color = chrome_color(theme).map(|(dark, light)| {
         let (r, g, b) = if appearance == Some(tauri::Theme::Dark) { dark } else { light };
@@ -471,6 +596,22 @@ fn paint_title_bar(window: &tauri::WebviewWindow, theme: &str, appearance: Optio
 
 pub fn run() {
     tauri::Builder::default()
+        // 页面 → 原生的动作（见 run_page_action）。主窗口是 tauri.conf.json 建的，没法单独挂导航回调，
+        // 所以用一个插件在所有窗口上统一拦 /__panel/<动作>。
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry, ()>::new("vitals-actions")
+                .on_navigation(|webview, url| match url.path().strip_prefix("/__panel/") {
+                    Some(action) => {
+                        let handle = webview.app_handle().clone();
+                        let from = webview.label().to_string();
+                        let action = action.to_string();
+                        let _ = handle.clone().run_on_main_thread(move || run_page_action(&handle, &from, &action));
+                        false
+                    }
+                    None => true,
+                })
+                .build(),
+        )
         .setup(|app| {
             // 进程内启动 vitalsd server（同一 axum 实例）+ 崩溃自愈 supervise 循环
             // （ROADMAP 追加 E：内嵌 server 崩了重启而非留一个死端口）
@@ -730,7 +871,7 @@ fn open_when_server_is_ready(app: AppHandle, port: u16, zh: bool) {
             // 曾被缓存为 max-age=3600（fresh），重启 app 仍从缓存喂旧前端。
             // 每次构建 BUILD_ID 变 → URL 变 → 缓存未命中 → 拉新 index.html（no-store）→ 新哈希 JS。
             if let Some(window) = handle.get_webview_window("main") {
-                let url: tauri::Url = format!("http://127.0.0.1:{}/?v={}", port, vitalsd::BUILD_ID).parse().expect("valid url");
+                let url: tauri::Url = format!("http://127.0.0.1:{}/?app=1&v={}", port, vitalsd::BUILD_ID).parse().expect("valid url");
                 // 留一行启动记录：以后再有“打开是空白”的反馈，日志里能看出等了多久、从哪一页切过去的
                 let from = window.url().map(|u| u.to_string()).unwrap_or_default();
                 eprintln!("Vitals: service ready after {:.1}s, main window {from} -> {url}", started.elapsed().as_secs_f64());
@@ -740,6 +881,10 @@ fn open_when_server_is_ready(app: AppHandle, port: u16, zh: bool) {
             if PANEL_ON.load(Ordering::Relaxed) {
                 ensure_panel(&handle);
             }
+            // `--gauge`：启动后直接是悬浮窗（主窗口收着），不用先开完整界面再点按钮
+            if std::env::args().any(|arg| arg == "--gauge") {
+                show_gauge(&handle);
+            }
         });
     });
 }
@@ -747,6 +892,25 @@ fn open_when_server_is_ready(app: AppHandle, port: u16, zh: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn floating_window_sits_in_the_top_right_corner_and_stays_on_screen() {
+        // 2x 屏，可用区域从菜单栏下面开始
+        let work = (0.0, 50.0, 3024.0, 1850.0);
+        assert_eq!(gauge_origin(work, (680.0, 1150.0), 2.0), (3024.0 - 680.0 - 40.0, 90.0));
+        // 第二块屏在右边
+        assert_eq!(gauge_origin((3024.0, 0.0, 1920.0, 1080.0), (340.0, 580.0), 1.0), (3024.0 + 1920.0 - 340.0 - 20.0, 20.0));
+        // 窗口比屏幕还高、还宽：贴着左上角，不跑到屏幕外面
+        assert_eq!(gauge_origin((0.0, 25.0, 600.0, 400.0), (700.0, 500.0), 1.0), (0.0, 25.0));
+    }
+
+    #[test]
+    fn floating_window_height_follows_the_cards_within_the_screen() {
+        assert_eq!(gauge_height(548.0, 1000.0), 548.0);
+        assert_eq!(gauge_height(40.0, 1000.0), GAUGE_MIN.1);
+        assert_eq!(gauge_height(2400.0, 1000.0), 920.0);
+        assert_eq!(gauge_height(600.0, 200.0), GAUGE_MIN.1);
+    }
 
     #[test]
     fn appearance_follows_the_setting_except_for_colour_themes() {

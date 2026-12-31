@@ -108,7 +108,7 @@ await withUi(async page => {
       const rect = s => document.querySelector(s).getBoundingClientRect()
       const presets = document.querySelector('.time-presets')
       return { rows: new Set([...presets.children].map(b => Math.round(b.getBoundingClientRect().top))).size,
-        gearTop: rect('.topbar > .icon-btn').top, brandBottom: rect('.brand').bottom, presetsTop: rect('.time-presets').top }
+        gearTop: rect('.topbar > .icon-btn:not(.gauge-btn)').top, brandBottom: rect('.brand').bottom, presetsTop: rect('.time-presets').top }
     })
     assert.equal(bar.rows, 1)
     assert.ok(bar.gearTop < bar.brandBottom && bar.presetsTop >= bar.brandBottom)
@@ -134,7 +134,7 @@ await withUi(async page => {
     await fits(p, `process table @${width}`)
     await closeBtn.tap()
 
-    await p.locator('.topbar > .icon-btn').tap()
+    await p.locator('.topbar > .icon-btn:not(.gauge-btn)').tap()
     await p.locator('.about-grid .diag-row').first().waitFor()
     await fits(p, `about @${width}`)
     assert.equal(await p.locator('.diag-row').evaluateAll(els => new Set(els.map(el => Math.round(el.getBoundingClientRect().left))).size), 1)
@@ -157,7 +157,7 @@ await withUi(async page => {
   const tablet = await device(768, 1024)
   assert.equal(await columns(tablet.p), 2)
   await fits(tablet.p, 'monitor tablet')
-  await tablet.p.locator('.topbar > .icon-btn').tap()
+  await tablet.p.locator('.topbar > .icon-btn:not(.gauge-btn)').tap()
   await tablet.p.locator('.about-grid .diag-row').first().waitFor()
   await fits(tablet.p, 'about tablet')
   assert.deepEqual(tablet.errors, [])

@@ -10,7 +10,8 @@ import { fanSeries } from '../fans'
 import { api } from '../api'
 import { fanIndexOf, seriesAvailable, seriesInfo, seriesLabel, seriesValue, type SeriesGroup } from '../series'
 import { reducedMotion, reorderSpring, settleFrames } from '../motion'
-import { IS_PANEL } from '../panel'
+import { IS_COMPACT, IS_GAUGE, IS_PANEL } from '../panel'
+import { arrange, availableCards, listPatch, SURFACE, withShownOrder } from '../cards'
 import { currentRange, useStore } from '../store'
 import type { DiskDevIo, Frame } from '../types'
 import { byLevel, coreColor as coreColorOf, coreGroups, coreLabel, coreStyle, pick, type CoreGroup } from '../cores'
@@ -320,6 +321,12 @@ export function Monitor() {
   const freqE = lv(latest('cpu.freq_e_mhz'), cur?.cpu.freq_e_mhz, null)
   // 第三级：只有三级机型（M6 的 E 核）有值
   const freqL2 = lv(latest('cpu.freq_l2_mhz'), cur?.cpu.freq_l2_mhz, null)
+  // 频率卡的线：本机有几级核心就几条，名字和颜色跟 CPU 卡的核心类型一致
+  const freqLines = ([[0, 'cpu.freq_p_mhz', freqP], [1, 'cpu.freq_e_mhz', freqE], [2, 'cpu.freq_l2_mhz', freqL2]] as const)
+    .flatMap(([level, series, now]) => {
+      const label = lvlLabel(level) ?? (level === 0 ? 'P' : null)
+      return label == null || (level > 0 && now == null) ? [] : [{ label, series, now, color: coreStyle(label).color }]
+    })
   const throttled = cur?.cpu.throttled ?? false
   const procCount = cur?.cpu.proc_count ?? 0
   const threadCount = cur?.cpu.thread_count ?? 0
@@ -392,47 +399,38 @@ export function Monitor() {
   const xDomain: [number, number] | undefined = [range.from, range.to]
 
   // ---- 卡片排序/隐藏（R2.1 功能 #2；用户反馈 2026-12-29：上移/下移 → 整卡拖拽）----
+  // 这个界面（主界面 / 菜单栏面板 / 悬浮窗）自己的卡片清单和顺序，见 cards.ts。三个界面各存各的；
+  // 设置页“卡片”里的三张列表读写的是同一份，所以主界面上拖出来的顺序和列表里的顺序是一回事。
   const hidden = new Set(config?.hidden_cards ?? [])
-  const diskIds = (cur?.disk.devices ?? []).map((d) => `disk-${d.name}`)
-  // card_order 直接存可见 id（含 disk-<bsd> 具体盘）；旧 'disk' token 兼容：被具体盘 id 取代时不再重复展开
   // 乐观序（补12）：drop 后立刻本地换位（FLIP 动画一次到位），config 回包后清除
   const [orderOpt, setOrderOpt] = useState<string[] | null>(null)
-  // 配置里的卡序真的变了才清（每次重新取配置都会换一个新数组，不能按引用比）；拖动中不清
-  const savedOrder = (config?.card_order ?? []).join('|')
+  // 配置里的清单真的变了才清（每次重新取配置都会换一个新数组，不能按引用比）；拖动中不清
+  const savedOrder = JSON.stringify([config?.card_order, config?.hidden_cards, config?.panel_order, config?.panel_hidden, config?.gauge_order, config?.gauge_hidden, config?.custom_series])
   useEffect(() => { if (!dragSrc.current) setOrderOpt(null) }, [savedOrder])
-  const ordered = useMemo(() => {
-    const src = orderOpt ?? (config?.card_order ?? [])
-    const cfg = src.filter((id) => DEFAULT_ORDER.includes(id) || id.startsWith('disk-'))
-    const hasDisk = cfg.some((id) => id.startsWith('disk-'))
-    const rest = DEFAULT_ORDER.filter((id) => !cfg.includes(id) && !(id === 'disk' && hasDisk))
-    return [...cfg, ...rest]
-  }, [config?.card_order, orderOpt])
-  const visible = ordered
-    // 'disk' token（无具体盘 id 入序时）展开为当前全部逐盘卡
-    .flatMap((id) => (id === 'disk' ? diskIds : [id]))
-    // 已保存的卡序里只有当时在场的盘；之后新插上的盘不在卡序里——接在最后一张磁盘卡后面，
-    // 否则新盘永远没有卡片
-    .reduce<string[]>((acc, id, i, arr) => {
-      acc.push(id)
-      const lastDisk = arr.map((x) => x.startsWith('disk-')).lastIndexOf(true)
-      if (i === lastDisk) for (const d of diskIds) if (!arr.includes(d)) acc.push(d)
-      return acc
-    }, [])
-    .filter((id) => !hidden.has(id))
+  const availableKey = availableCards(SURFACE, cur, config).map((c) => c.id).join('|')
+  const arranged = useMemo(
+    () => arrange(SURFACE, config, availableKey ? availableKey.split('|') : []),
+    [savedOrder, availableKey], // eslint-disable-line react-hooks/exhaustive-deps
+  )
+  const arrangedRef = useRef(arranged)
+  arrangedRef.current = arranged
+  const visible = (orderOpt
+    ? [...orderOpt.filter((id) => arranged.shown.includes(id)), ...arranged.shown.filter((id) => !orderOpt.includes(id))]
+    : arranged.shown)
     // 条件卡（用户反馈 2026-12-29）：电池仅当真有电池；风扇仅当真有风扇（fanless 机型服务端不合成）
     .filter((id) => (id !== 'battery' || batt != null) && (id !== 'fan' || fans.length > 0))
 
   // 大小档位：config 覆盖 > 内置默认 > 小
   const sizeOf = (id: string) => {
-    if (IS_PANEL) return 0 // 菜单栏面板里一律小卡
+    if (IS_COMPACT) return 0 // 菜单栏面板和悬浮窗里一律小卡
     const v = config?.card_sizes?.[id]
     return v != null ? Math.min(2, Math.max(0, Math.floor(v))) : (DEFAULT_SIZES[id] ?? 0)
   }
   // CPU 卡的高度：只有“逐核心·全部”固定用双倍高（一核一行，单倍高放不下）；
   // 其余三种模式都可以是单倍高（用户反馈 2026-12-30）——单倍高时几张图横着并排，双倍高时上下排。
-  const effSize = (id: string) => (id === 'cpu' && mode === 'core-all' && !IS_PANEL ? 2 : sizeOf(id))
+  const effSize = (id: string) => (id === 'cpu' && mode === 'core-all' && !IS_COMPACT ? 2 : sizeOf(id))
 
-  const patchCards = (next: { card_order?: string[]; card_sizes?: Record<string, number>; cpu_display_mode?: string }) => {
+  const patchCards = (next: { card_sizes?: Record<string, number>; cpu_display_mode?: string } | Record<string, string[]>) => {
     api.setConfig(next).then(setConfig).catch(() => {})
   }
   const menuFor = (id: string) => {
@@ -587,6 +585,8 @@ export function Monitor() {
   const visibleRef = useRef<string[]>([])
   visibleRef.current = visible
   const patchCardsRef = useRef(patchCards)
+  const configRef = useRef(config)
+  configRef.current = config
   patchCardsRef.current = patchCards
   const setOrderOptRef = useRef(setOrderOpt)
   setOrderOptRef.current = setOrderOpt
@@ -818,7 +818,11 @@ export function Monitor() {
       const d = endDrag(true)
       // 顺序在拖的过程中已经实时换好了，松手只是保存
       const order = visibleRef.current
-      if (d && order.join('|') !== d.startOrder) patchCardsRef.current({ card_order: order })
+      // 存的是完整清单：没显示的卡片留在原来的位置上（设置页的列表里它们还在），显示的按拖出来的顺序排
+      if (d && order.join('|') !== d.startOrder) {
+        const { all, shown } = arrangedRef.current
+        patchCardsRef.current(listPatch(SURFACE, configRef.current, withShownOrder(all, shown, order), shown))
+      }
     }
     // 补19：mouseup 可能丢失（窗口外/其他应用释放）→ 内联尺寸/浮卡/占位框卡死，
     // 网格右边放不下卡、要再 resize 一次才恢复。任意新 mousedown 清残留态。
@@ -854,7 +858,7 @@ export function Monitor() {
     }
   }, [])
 
-  const dragProps = (id: string) => IS_PANEL ? {} : ({
+  const dragProps = (id: string) => IS_COMPACT ? {} : ({
     onMouseDown: (e: React.MouseEvent) => {
       if (e.button !== 0) return
       dragPending.current = { id, x: e.clientX, y: e.clientY }
@@ -962,9 +966,19 @@ export function Monitor() {
         xDomain={xDomain} onClick={() => open('temp')} onMenu={menuFor('temp')} onResizeStart={resizeFor('temp')}
       />
     ),
+    // 频率卡：各核心类型的当前频率，一类一条线。悬浮窗默认显示；主界面和面板在设置里打开。
+    freq: (
+      <Card
+        key="freq" id="freq" title={tr('CPU frequency', 'CPU 频率')} icon={<IconCpu />}
+        value={<Readings unit="GHz" decimals={2} items={freqLines.map((l) => ({ label: l.label, value: l.now == null ? null : l.now / 1000, color: l.color }))} />}
+        multi={freqLines.map((l) => ({ points: points[l.series].map((p) => ({ t: p.t, v: p.v / 1000 })), color: l.color, label: l.label }))}
+        color={BLUE} formatValue={(v) => `${v.toFixed(1)} GHz`} yFloor={0}
+        xDomain={xDomain} onClick={() => open('cpu')}
+      />
+    ),
     power: (
       <Card
-        key="power" id="power" title={`${tr('Power', '功耗')} · ${powerLabel}`} icon={<IconPower />}
+        key="power" id="power" title={IS_GAUGE ? tr('Power', '功耗') : `${tr('Power', '功耗')} · ${powerLabel}`} icon={<IconPower />}
         value={powerW?.toFixed(1) ?? null} unit="W"
         valueMeta={
           <span className="cluster-values power-values">
@@ -988,6 +1002,8 @@ export function Monitor() {
       <Card
         key="net" id="net" title={tr('Network', '网络')} icon={<IconNet />}
         value={rateParts(netRx).v} unit={`${rateParts(netRx).u} ↓`}
+        // 悬浮窗里卡片只有一行读数（下面那行说明不显示）：上传速率跟在下载后面
+        valueMeta={IS_GAUGE && <span className="cluster-values"><span>↑ {fmtRate(netTx)}</span></span>}
         sub={
           <>
             ↑ {tr('Sent', '发送')} {fmtRate(netTx)}
@@ -1148,22 +1164,18 @@ export function Monitor() {
       </div>
     </div>
   )
-  // 面板里的卡片序列：第一块盘的位置换成合并卡，其余的盘去掉
-  const shown = IS_PANEL
-    ? visible.flatMap((id, i, arr) => !id.startsWith('disk-') ? [id] : arr.findIndex((x) => x.startsWith('disk-')) === i ? ['disks'] : [])
-    : visible
-
   // 附加指标卡：设置页“卡片 → 附加指标卡”里选的指标，一项一张卡。名字、单位、图标都按指标来（series.ts）。
   // 没有的硬件不出卡：与风扇卡 / 电池卡同一条规则（以前选过 fan.rpm 的配置换到无风扇机型上也不显示）
   const zh = isZh()
-  const customCards = (config?.custom_series ?? []).flatMap((name) => {
+  const customCards: Record<string, ReactNode> = {}
+  for (const name of config?.custom_series ?? []) {
     const info = seriesInfo(name)
-    if (!info || !seriesAvailable(name, cur)) return []
+    if (!info || !seriesAvailable(name, cur)) continue
     const scale = info.scale ?? 1
     const pts = points[name] ?? []
     const shown = seriesValue(info, latest(name) ?? hist?.[name]?.at(-1)?.[1], zh)
     const Icon = GROUP_ICONS[info.group]
-    return [(
+    customCards[`custom-${name}`] = (
       <Card
         key={`custom-${name}`} id={`custom-${name}`} title={seriesLabel(info, cur?.device, zh)} icon={<Icon />}
         value={shown.value} unit={shown.unit}
@@ -1176,14 +1188,14 @@ export function Monitor() {
         yFloor={info.domain || info.states ? undefined : 0}
         xDomain={xDomain}
       />
-    )]
-  })
+    )
+  }
 
   return (
     <div>
       {/* 统一 4 列网格：大卡跨 2 列 → 第二行 GPU + 功耗 + 温度；整卡拖拽排序 */}
       <div className={`grid${entered ? ' entered' : ''}`}>
-        {shown.map((id) => {
+        {visible.map((id) => {
           let node: ReactNode = null
           if (id === 'disks') {
             node = disksCard || null
@@ -1191,6 +1203,8 @@ export function Monitor() {
             // 按盘名找，不按序号（插拔后序号会变）
             const d = cur?.disk.devices?.find((x) => `disk-${x.name}` === id)
             node = d ? diskCard(d) : null
+          } else if (id.startsWith('custom-')) {
+            node = customCards[id] ?? null
           } else {
             node = CARDS[id] ?? null
           }
@@ -1206,7 +1220,6 @@ export function Monitor() {
             </div>
           )
         })}
-        {customCards}
       </div>
 
       {/* 补19：常驻逐核热力行移除（用户：底部莫名长条方块）——逐核利用率已由 CPU 卡 core 模式承担 */}

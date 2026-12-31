@@ -163,6 +163,12 @@ export interface ConfigResponse {
   started_ms: number
   hidden_cards?: string[]
   card_order?: string[]
+  /** Menu bar panel: its own card order and hidden cards */
+  panel_order?: string[] | null
+  panel_hidden?: string[] | null
+  /** Floating window: its own card order and hidden cards */
+  gauge_order?: string[]
+  gauge_hidden?: string[]
   /** 卡片大小档位：0=小 1=大(2列) 2=特大(2列×2倍高)；缺省按内置默认 */
   card_sizes?: Record<string, number>
   custom_series?: string[]

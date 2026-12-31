@@ -5,6 +5,16 @@
 
 ---
 
+## 2026-12-30（第四十一轮）· 展开视图清理、液态玻璃悬停高光、悬浮窗、三个界面各自的卡片清单
+
+- **展开视图**（`ExpandedChart.tsx` / `Heatmap.tsx` / `Timeline.tsx`）：删“对比上一周期”（按钮、第二次请求、虚线序列）；删热力图的 7d / 24h 切换（它背后的状态从没被读过）；每张图上的操作提示删掉，底部留一行；删 CPU 温度 / 功耗混合图、内存压力折线和换页速率、热状态阶梯图、电池图里的充电 0/1 线和健康度；删打不开的 `ane` / `disk` / `ssd` / `capacity` 定义；标题去掉实现术语；压力色带的图例跟着语言走；热力图时间刻度按宽度取个数（390px 下原来会叠在一起）。
+- **液态玻璃**（`glass.css` + 新的 `spotlight.ts`）：扫光和悬停换底色删掉，换成跟着指针的柔光（`--mx` / `--my`），只过渡透明度。
+- **卡片清单**（新的 `web/src/cards.ts`）：三个界面各存各的顺序和隐藏表；服务端 `Config` 加 `panel_order` / `panel_hidden` / `gauge_order` / `gauge_hidden`，`ConfigPatch` 收进来时过 `clean_card_ids`（长度、字符、去重、上限 256）；旧配置的面板清单从主界面抄一次（`adopt_panel_lists`）。`Monitor.tsx` 的排序改走 `arrange`，附加指标卡进同一个网格、同一份顺序；主界面拖完存完整清单。新的“CPU 频率”卡。
+- **设置页**（新的 `CardLists.tsx`）：三张可拖动排序的列表，替换原来那排主界面卡片标签。
+- **悬浮窗**：页面 `?gauge=1`（`App.tsx::Gauge`、`gauge.ts`、`.app.gauge` 样式）；顶栏按钮（`GaugeIcon`）；原生侧 `ensure_gauge` / `show_gauge` / `fit_gauge`，页面动作统一走 `run_page_action`（插件 `vitals-actions` 拦 `/__panel/<动作>`）；App 的窗口地址带 `app=1`；`--gauge` 启动参数。
+- **顺手修的**：从设置页回主界面时带着设置页的滚动位置（共用一个滚动区）——换页时回到顶部。
+- **测试**：新增 `tests/cards_test.mjs`；`r2_ui_test`、`click_tour`、`mobile_lan_test`、`theme_test`、`panel_test` 里跟着改了选择器和按钮名单。
+
 ## 2026-12-30（第四十轮 · 补）· CPU 单倍高度保持原版面；图表提示框不再被盖住
 
 - **CPU 卡**：上一版在单倍高度时把几张图改成左右并排，用户指出做错了。删掉 `styles.css` 里那三条横排规则，单倍高度和特大档是同一个版面（上下排、各带纵轴）。

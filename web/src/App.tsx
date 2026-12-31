@@ -6,7 +6,9 @@ import { ExpandedView } from './components/ExpandedChart'
 import { Login } from './components/Login'
 import { Monitor } from './components/Monitor'
 import { TopBar } from './components/TopBar'
-import { IS_PANEL, panelAction } from './panel'
+import { IN_APP, IS_COMPACT, IS_GAUGE, IS_PANEL, panelAction } from './panel'
+import { GAUGE_CAN_RETURN, leaveGauge } from './gauge'
+import { ExpandIcon } from './components/icons'
 import { useStore } from './store'
 import { applyScheme, applyTheme, storedScheme, storedTheme } from './theme'
 import { startWs, stopWs } from './ws'
@@ -56,8 +58,56 @@ function Panel() {
       <Monitor />
     </div>
     <div className="panel-foot">
+      <button className="chip" onClick={() => panelAction('gauge')}>{tr('Floating window', '悬浮窗')}</button>
       <button className="chip" onClick={() => panelAction('open')}>{tr('Open Vitals', '打开 Vitals')}</button>
       <button className="chip" onClick={() => panelAction('quit')}>{tr('Quit', '退出')}</button>
+    </div>
+  </>)
+}
+
+// 悬浮窗：一列图，一直在最前面。顶上一行是名字、CPU / 内存一句话，和“回到完整界面”。卡片同样只读。
+function Gauge() {
+  const snapshot = useStore((s) => s.snapshot)
+  const stop = (e: React.SyntheticEvent) => { e.stopPropagation(); e.preventDefault() }
+  const cpu = snapshot?.cpu?.util
+  const mem = snapshot?.mem
+  // App 里窗口高度跟着内容走：卡片排好、或者卡片数变了，把内容高度报给原生一侧（它按屏幕高度收一收）。
+  // 用户自己把窗口拖高拖矮不会触发——单列、定高的卡片，内容高度不随窗口变。
+  useEffect(() => {
+    if (!IN_APP) return
+    let sent = 0
+    let timer = 0
+    const report = () => {
+      const head = document.querySelector<HTMLElement>('.gauge-head')
+      const main = document.querySelector<HTMLElement>('.app.gauge .main')
+      const grid = main?.querySelector<HTMLElement>('.grid')
+      if (!head || !main || !grid || grid.offsetHeight < 60) return
+      const style = getComputedStyle(main)
+      const height = Math.ceil(head.offsetHeight + grid.offsetHeight + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom))
+      if (Math.abs(height - sent) < 2) return
+      sent = height
+      panelAction(`size/${height}`)
+    }
+    const observer = new ResizeObserver(() => { clearTimeout(timer); timer = window.setTimeout(report, 250) })
+    const grid = document.querySelector('.app.gauge .grid')
+    if (grid) observer.observe(grid)
+    return () => { clearTimeout(timer); observer.disconnect() }
+  }, [])
+  return (<>
+    <div className="panel-head gauge-head">
+      <span className="brand">Vitals<span className="dot">.</span></span>
+      <span className="panel-summary">
+        {cpu != null && `CPU ${(cpu * 100).toFixed(0)}%`}
+        {mem?.used_gb != null && ` · ${tr('MEM', '内存')} ${mem.used_gb.toFixed(1)} GB`}
+      </span>
+      {GAUGE_CAN_RETURN && (
+        <button className="icon-btn gauge-full" title={tr('Full window', '完整界面')} aria-label={tr('Full window', '完整界面')} onClick={leaveGauge}>
+          <ExpandIcon />
+        </button>
+      )}
+    </div>
+    <div className="main" onClickCapture={stop} onMouseDownCapture={(e) => e.stopPropagation()}>
+      <Monitor />
     </div>
   </>)
 }
@@ -171,10 +221,13 @@ export default function App() {
     return () => { clearInterval(iv); stopWs(); window.removeEventListener('vitals-config', refreshConfig) }
   }, [setSnapshot, setConfig, auth])
 
+  // 主界面和设置页共用一个滚动区：换页时回到顶部，不带着上一页滚到一半的位置
+  useEffect(() => { document.querySelector('.app > .main')?.scrollTo(0, 0) }, [view])
+
   return (
     <AppErrorBoundary>
-    <div className={`app${IS_PANEL ? ' panel' : ''}`} key={`${theme}-${scheme}`}>
-      {auth !== 'ok' ? <Login /> : IS_PANEL ? <Panel /> : (<>
+    <div className={`app${IS_COMPACT ? ' panel' : ''}${IS_GAUGE ? ' gauge' : ''}`} key={`${theme}-${scheme}`}>
+      {auth !== 'ok' ? <Login /> : IS_PANEL ? <Panel /> : IS_GAUGE ? <Gauge /> : (<>
         <TopBar />
         <div className="main">
           {view === 'monitor' && <Monitor />}

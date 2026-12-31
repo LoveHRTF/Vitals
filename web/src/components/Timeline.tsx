@@ -1,5 +1,6 @@
 import { tr } from '../i18n'
-// state timeline（DESIGN §6）：内存压力 / 电池充放电 彩色带。
+// 状态色带（DESIGN §6）：内存压力 / 电池充放电。只有几种取值的状态量画成折线就是一条平线，用色带一眼能看出什么时候变过。
+// 电量曲线在上面的图里，这里不再重复画。
 import { useEffect, useRef } from 'react'
 import { api } from '../api'
 import { palette } from '../theme'
@@ -11,14 +12,14 @@ export function Timeline({ kind, from, to }: { kind: 'pressure' | 'battery'; fro
     let cancelled = false
     const span = to - from
     const step = Math.max(1, Math.floor(span / 600))
-    const series = kind === 'pressure' ? ['mem.pressure'] : ['batt.charging', 'batt.pct']
-    api.history(series, from, to, step).then((r) => {
+    const name = kind === 'pressure' ? 'mem.pressure' : 'batt.charging'
+    api.history([name], from, to, step).then((r) => {
       if (cancelled) return
       const cv = cvRef.current
       if (!cv) return
       const dpr = window.devicePixelRatio || 1
       const cssW = cv.parentElement?.clientWidth ?? 800
-      const cssH = kind === 'pressure' ? 34 : 60
+      const cssH = 34
       cv.width = cssW * dpr
       cv.height = cssH * dpr
       cv.style.width = `${cssW}px`
@@ -27,57 +28,31 @@ export function Timeline({ kind, from, to }: { kind: 'pressure' | 'battery'; fro
       ctx.scale(dpr, dpr)
       ctx.clearRect(0, 0, cssW, cssH)
       const colors = palette()
+      // 每种状态的颜色和图例
+      const states: [string, string][] = kind === 'pressure'
+        ? [[tr('Normal', '正常'), colors.green], [tr('Warning', '警告'), colors.amber], [tr('Critical', '严重'), colors.red]]
+        : [[tr('On battery', '用电池'), colors.green], [tr('Charging', '充电'), colors.blue]]
+      const stateOf = (v: number) => (kind === 'pressure' ? (v >= 2 ? 2 : v >= 1 ? 1 : 0) : v >= 0.5 ? 1 : 0)
+      const bandH = cssH - 14
       ctx.fillStyle = colors.track
-      ctx.fillRect(0, 0, cssW, cssH)
-
-      if (kind === 'pressure') {
-        const rows = r.series['mem.pressure'] ?? []
-        const bandH = cssH - 14
-        let prevT = from
-        for (const [t, v] of rows) {
-          const x1 = ((prevT - from) / span) * cssW
-          const x2 = ((t - from) / span) * cssW
-          ctx.fillStyle = v >= 2 ? colors.red : v >= 1 ? colors.amber : colors.green
-          ctx.globalAlpha = 0.75
-          ctx.fillRect(x1, 0, Math.max(1, x2 - x1), bandH)
-          ctx.globalAlpha = 1
-          prevT = t
-        }
-        ctx.fillStyle = colors.text2
-        ctx.font = '10px -apple-system, sans-serif'
-        ctx.fillText('normal', 4, bandH + 10)
-        ctx.fillStyle = colors.amber; ctx.fillText('warn', 60, bandH + 10)
-        ctx.fillStyle = colors.red; ctx.fillText('critical', 100, bandH + 10)
-      } else {
-        // 充电带
-        const chg = r.series['batt.charging'] ?? []
-        const bandH = 16
-        let prevT = from
-        for (const [t, v] of chg) {
-          const x1 = ((prevT - from) / span) * cssW
-          const x2 = ((t - from) / span) * cssW
-          ctx.fillStyle = v >= 0.5 ? colors.blue : colors.green
-          ctx.globalAlpha = 0.7
-          ctx.fillRect(x1, 0, Math.max(1, x2 - x1), bandH)
-          ctx.globalAlpha = 1
-          prevT = t
-        }
-        // 电量线
-        const pct = r.series['batt.pct'] ?? []
-        if (pct.length > 1) {
-          ctx.strokeStyle = colors.green
-          ctx.lineWidth = 1.5
-          ctx.beginPath()
-          pct.forEach(([t, v], i) => {
-            const x = ((t - from) / span) * cssW
-            const y = bandH + 8 + (1 - v) * (cssH - bandH - 16)
-            if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y)
-          })
-          ctx.stroke()
-        }
-        ctx.fillStyle = colors.text2
-        ctx.font = '10px -apple-system, sans-serif'
-        ctx.fillText(tr('Charging (blue) / discharging (green) · Lower line shows charge %', '充电(蓝)/放电(绿) · 下线 = 电量%'), 4, cssH - 4)
+      ctx.fillRect(0, 0, cssW, bandH)
+      let prevT = from
+      for (const [t, v] of r.series[name] ?? []) {
+        const x1 = ((prevT - from) / span) * cssW
+        const x2 = ((t - from) / span) * cssW
+        ctx.fillStyle = states[stateOf(v)][1]
+        ctx.globalAlpha = 0.75
+        ctx.fillRect(x1, 0, Math.max(1, x2 - x1), bandH)
+        ctx.globalAlpha = 1
+        prevT = t
+      }
+      // 图例：各用自己的颜色，位置按文字宽度排
+      ctx.font = '10px -apple-system, sans-serif'
+      let x = 4
+      for (const [text, color] of states) {
+        ctx.fillStyle = color
+        ctx.fillText(text, x, bandH + 11)
+        x += ctx.measureText(text).width + 14
       }
     }).catch(() => {})
     return () => { cancelled = true }
@@ -85,7 +60,7 @@ export function Timeline({ kind, from, to }: { kind: 'pressure' | 'battery'; fro
 
   return (
     <div className="timeline-wrap" style={{ marginTop: 16 }}>
-      <div className="section-title">{kind === 'pressure' ? tr('Memory pressure over time', '内存压力时间线') : tr('Charging history', '电池充放电时间线')}</div>
+      <div className="section-title">{kind === 'pressure' ? tr('Memory pressure', '内存压力') : tr('Charging', '充电状态')}</div>
       <canvas ref={cvRef} />
     </div>
   )

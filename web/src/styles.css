@@ -362,7 +362,6 @@ body {
 .modal .close-row { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 10px; }
 .chart-stack { display: flex; flex-direction: column; gap: 10px; }
 .chart-block .chart-label { font-size: 12px; color: var(--text2); margin-bottom: 2px; display: flex; gap: 12px; }
-.chart-block .chart-label .stat { font-variant-numeric: tabular-nums; }
 .uplot-wrap { position: relative; }
 .legend-row { display: flex; gap: 14px; font-size: 12px; color: var(--text2); margin-top: 8px; flex-wrap: wrap; }
 .legend-row b { color: var(--text); font-variant-numeric: tabular-nums; }
@@ -791,3 +790,70 @@ html.panel, html.panel body { background: transparent; }
 .disk-meta .crit { color: var(--red); font-weight: 600; }
 .disk-row .mem-bar { margin-top: 0; }
 .app.panel .card-menu, .app.panel .card-resize, .app.panel .hint { display: none !important; }
+
+/* ---- 悬浮窗（?gauge=1）：一直在最前面的小窗，几张图上下排（Intel Power Gadget 那种样子）。
+   沿用面板的单列、只读、一行读数；不同的是窗口有自己的标题栏（不画圆角外框），
+   每张卡片压成“一行标题 + 读数、下面一张图”，一屏能放四五张。 ---- */
+html.gauge, html.gauge body { overflow: hidden; }
+.app.panel.gauge { border: 0 !important; border-radius: 0 !important; }
+.gauge-head { padding: 5px 8px 5px 12px; }
+.gauge-head .brand { font-size: 13px; }
+.gauge-head .icon-btn { width: 26px; height: 26px; flex: none; }
+.app.gauge .main { padding: 8px 8px 10px !important; }
+.app.gauge .grid { gap: 8px; }
+.app.gauge { --card-h-sm: 116px; }
+.app.gauge .card:not([data-card="proc"]):not(.disks-card) {
+  display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
+  column-gap: 10px; row-gap: 5px; padding: 9px 12px 8px;
+}
+.app.gauge .card:not([data-card="proc"]):not(.disks-card) > .card-head { grid-area: 1 / 1; gap: 6px; }
+.app.gauge .card:not([data-card="proc"]):not(.disks-card) > .card-value {
+  /* 靠右；放不下时从右边截（大数字在最左边，先保住它），不是从左边截 */
+  grid-area: 1 / 2; justify-self: end; max-width: 100%; justify-content: flex-start; align-items: baseline; gap: 6px; min-width: 0;
+  font-size: 15px; letter-spacing: 0; line-height: 1.25; white-space: nowrap; overflow: hidden;
+}
+.app.gauge .card-value > * { flex: none; }
+.app.gauge .card:not([data-card="proc"]):not(.disks-card) > .card-head { min-width: 0; }
+/* 风道温度是附带信息，这么窄的一行里不放 */
+.app.gauge .airflow-values { display: none; }
+.app.gauge .spark-yaxis { white-space: nowrap; width: 44px; }
+.app.gauge .card:not([data-card="proc"]):not(.disks-card) > .card-sub,
+.app.gauge .card:not([data-card="proc"]):not(.disks-card) > .card-extra { display: none; }
+.app.gauge .card:not([data-card="proc"]):not(.disks-card) > .spark,
+.app.gauge .card:not([data-card="proc"]):not(.disks-card) > .card-charts { grid-area: 2 / 1 / 3 / -1; height: auto !important; min-height: 0; margin-top: 0; }
+.app.gauge .card .card-icon { width: 15px; height: 15px; }
+.app.gauge .card .card-icon svg { width: 15px; height: 15px; }
+.app.gauge .card .card-title { flex: none; font-size: 12px; font-weight: 600; color: var(--text); max-width: 150px; }
+.app.gauge .card .card-unit { font-size: 11px; }
+.app.gauge .readings, .app.gauge .readings.compact { font-size: 15px; gap: 10px; }
+.app.gauge .reading-unit { font-size: 11px; }
+.app.gauge .cluster-values, .app.gauge .card .power-values { font-size: 11px; gap: 7px; }
+.app.gauge .card[data-card="proc"] { height: 176px; }
+
+/* ---- 设置 → 卡片：三个界面各一张可拖动排序的列表 ---- */
+.card-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px 20px; margin-bottom: 16px; }
+.card-list { min-width: 0; }
+.card-list-title { font-size: 13px; font-weight: 600; }
+.card-list-hint { margin: 2px 0 8px; }
+@media (min-width: 760px) { .card-list-hint { min-height: 2.9em; } }
+.card-list ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.card-row {
+  display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 8px 4px 3px;
+  border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, var(--text) 3%, transparent);
+  font-size: 13px; cursor: grab; user-select: none; -webkit-user-select: none; position: relative;
+}
+.card-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-row.off .card-row-name { color: var(--text2); }
+.card-row-grip {
+  flex: none; display: grid; place-items: center; width: 22px; height: 26px; padding: 0;
+  border: 0; border-radius: 5px; background: none; color: var(--text2); cursor: grab; touch-action: none;
+}
+.card-row:hover .card-row-grip { color: var(--text); }
+.card-row-grip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.card-list ul.sorting .card-row:not(.dragging) { transition: transform 0.2s var(--ease); }
+.card-row.dragging {
+  z-index: 2; cursor: grabbing; border-color: var(--accent); background: var(--card);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
+}
+.card-row .toggle { transform: scale(0.86); transform-origin: right center; }
+@media (prefers-reduced-motion: reduce) { .card-list ul.sorting .card-row:not(.dragging) { transition: none; } }

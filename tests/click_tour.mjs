@@ -33,8 +33,9 @@ await withUi(async page => {
       await preset(label)
     }
     await open('cpu')
-    await modal.getByText('Show 7d').click()
-    await modal.getByText('Show 24h').waitFor()
+    // 展开视图里只有一处说明图上怎么操作，热力图不再有自己的范围切换
+    assert.equal(await modal.locator('.pointer-hint').count(), 1)
+    assert.equal(await modal.getByText(/Show 7d|Compare previous/).count(), 0)
     // 图表先建空图，历史数据和注释到了再重建一次；重建会丢掉拖到一半的选区。
     // 等第一张图有数据、且同一个绘图节点稳定了一小会儿再去拖。
     await page.waitForFunction(() => {

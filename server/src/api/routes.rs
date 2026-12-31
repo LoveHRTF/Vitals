@@ -456,6 +456,10 @@ struct ConfigPatch {
     autostart: Option<bool>,
     hidden_cards: Option<Vec<String>>,
     card_order: Option<Vec<String>>,
+    panel_order: Option<Vec<String>>,
+    panel_hidden: Option<Vec<String>>,
+    gauge_order: Option<Vec<String>>,
+    gauge_hidden: Option<Vec<String>>,
     card_sizes: Option<std::collections::HashMap<String, u8>>,
     custom_series: Option<Vec<String>>,
     language: Option<crate::config::Language>,
@@ -492,6 +496,10 @@ fn config_response(state: &Arc<AppState>) -> axum::response::Response {
         "build": crate::BUILD_ID,
         "hidden_cards": cfg.hidden_cards,
         "card_order": cfg.card_order,
+        "panel_order": cfg.panel_order,
+        "panel_hidden": cfg.panel_hidden,
+        "gauge_order": cfg.gauge_order,
+        "gauge_hidden": cfg.gauge_hidden,
         "card_sizes": cfg.card_sizes,
         "custom_series": cfg.custom_series,
         "language": cfg.language,
@@ -540,11 +548,24 @@ async fn post_config(
         if let Some(pm) = patch.powermetrics_enabled {
             cfg.powermetrics_enabled = pm;
         }
+        use crate::config::clean_card_ids;
         if let Some(hc) = patch.hidden_cards {
-            cfg.hidden_cards = hc;
+            cfg.hidden_cards = clean_card_ids(hc);
         }
         if let Some(co) = patch.card_order {
-            cfg.card_order = co;
+            cfg.card_order = clean_card_ids(co);
+        }
+        if let Some(ids) = patch.panel_order {
+            cfg.panel_order = Some(clean_card_ids(ids));
+        }
+        if let Some(ids) = patch.panel_hidden {
+            cfg.panel_hidden = Some(clean_card_ids(ids));
+        }
+        if let Some(ids) = patch.gauge_order {
+            cfg.gauge_order = clean_card_ids(ids);
+        }
+        if let Some(ids) = patch.gauge_hidden {
+            cfg.gauge_hidden = clean_card_ids(ids);
         }
         if let Some(cs) = patch.card_sizes {
             cfg.card_sizes = cs;

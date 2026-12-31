@@ -1,6 +1,6 @@
 import { tr } from '../i18n'
-// {tr('CPU utilization by core', '逐核 CPU 利用率热力图')}（DESIGN §6：单色相 sequential 渐变，绿 ramp 浅→深）
-// canvas 渲染：{tr('Rows: cores', '行 = 核')} (按服务端 core_types 的顺序与标签），列 = 时间桶。
+// 逐核 CPU 利用率热力图（DESIGN §6：单色相 sequential 渐变，绿 ramp 浅→深）。
+// canvas 渲染：一行一个核（按服务端 core_types 的顺序与标签），一列一个时间桶；时间范围就是展开视图当前的范围。
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { palette } from '../theme'
@@ -21,7 +21,6 @@ function ramp(t: number): string {
 export function Heatmap({ from, to }: { from: number; to: number }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [hoverInfo, setHoverInfo] = useState<string | null>(null)
-  const [rangeLabel, setRangeLabel] = useState<'24h' | '7d'>('24h')
   const [data, setData] = useState<number[][] | null>(null) // [core][col]
   // 核数与标签来自本机实际拓扑（以前写死 16 核、前 4 个是 E 核）
   const device = useStore((st) => st.snapshot?.device)
@@ -90,14 +89,17 @@ export function Heatmap({ from, to }: { from: number; to: number }) {
     }
     // 时间轴刻度
     ctx.fillStyle = colors.text2
-    const ticks = 6
+    // 刻度个数按宽度来（窄屏上 7 个会叠在一起）；首尾两个贴边对齐，不伸出画布
+    const ticks = Math.max(2, Math.min(6, Math.floor(gridW / 110)))
     for (let i = 0; i <= ticks; i++) {
       const t = from + ((to - from) * i) / ticks
       const x = labelW + (gridW * i) / ticks
       const d = new Date(t * 1000)
       const s = to - from > 86400 ? `${d.getMonth() + 1}/${d.getDate()}` : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      ctx.fillText(s, x - 14, 12)
+      ctx.textAlign = i === 0 ? 'left' : i === ticks ? 'right' : 'center'
+      ctx.fillText(s, x, 12)
     }
+    ctx.textAlign = 'left'
   }, [data, from, to, nCores, groups])
 
   const onMove = (e: React.MouseEvent) => {
@@ -118,15 +120,11 @@ export function Heatmap({ from, to }: { from: number; to: number }) {
   return (
     <div className="heatmap-wrap" style={{ marginTop: 16 }}>
       <div className="section-title" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-        {tr('CPU utilization by core', '逐核 CPU 利用率热力图')}
-        <button className="icon-btn" style={{ width: 'auto', padding: '2px 8px', fontSize: 11 }}
-          onClick={() => setRangeLabel((l) => (l === '24h' ? '7d' : '24h'))}>
-          {rangeLabel === '24h' ? tr('Show 7d', '切 7d') : tr('Show 24h', '切 24h')}
-        </button>
+        {tr('Utilization by core', '逐核利用率')}
         {hoverInfo && <span style={{ color: 'var(--text2)', fontWeight: 400 }}>{hoverInfo}</span>}
       </div>
       <canvas ref={canvasRef} onMouseMove={onMove} onMouseLeave={() => setHoverInfo(null)} />
-      <div className="hint">{tr('Rows: cores', '行 = 核')} ({groups.map((g) => `${g.label}×${g.count}`).join(' · ')}) · {tr('Columns: time intervals · Darker green means higher utilization', '列 = 时间桶 · 绿越深利用率越高')}</div>
+      <div className="hint">{tr('One row per core; darker means busier.', '一行一个核，颜色越深利用率越高。')}</div>
     </div>
   )
 }

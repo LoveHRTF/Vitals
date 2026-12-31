@@ -35,6 +35,20 @@ pub struct Config {
     /// 卡片顺序（缺省按内置顺序；名字集合与 hidden_cards 同域）
     #[serde(default)]
     pub card_order: Vec<String>,
+    /// Panel card order and hidden cards (menu bar panel). Missing in a config file written before
+    /// the panel had its own list: `load` then copies the main window's lists once, so the panel
+    /// keeps showing what it showed (see `adopt_panel_lists`).
+    #[serde(default)]
+    pub panel_order: Option<Vec<String>>,
+    #[serde(default)]
+    pub panel_hidden: Option<Vec<String>>,
+    /// Floating window (the compact always-on-top view) card order and hidden cards. A card named in
+    /// neither list is new to this surface and takes the front end's default (power, frequency,
+    /// temperature and CPU are shown, the rest hidden).
+    #[serde(default)]
+    pub gauge_order: Vec<String>,
+    #[serde(default)]
+    pub gauge_hidden: Vec<String>,
     /// 卡片大小档位（用户反馈 2026-12-29：右下角拖拽调整；0=小 1=大(2列) 2=特大(2列×2倍高)）
     /// 缺省空 → 前端按内置默认（cpu/mem/gpu=1）
     #[serde(default)]
@@ -93,6 +107,16 @@ fn now_s() -> i64 {
 }
 
 /// 名字只留可见字符，最多 40 个；空的给个默认名
+/// Card id lists from the front end: bounded, plain ids only, no duplicates.
+pub fn clean_card_ids(ids: Vec<String>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    ids.into_iter()
+        .filter(|id| !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)))
+        .filter(|id| seen.insert(id.clone()))
+        .take(256)
+        .collect()
+}
+
 pub fn clean_token_name(name: &str) -> String {
     let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
     let name = name.trim();
@@ -186,6 +210,10 @@ impl Default for Config {
             autostart: false,
             hidden_cards: Vec::new(),
             card_order: Vec::new(),
+            panel_order: Some(Vec::new()),
+            panel_hidden: Some(Vec::new()),
+            gauge_order: Vec::new(),
+            gauge_hidden: Vec::new(),
             card_sizes: std::collections::HashMap::new(),
             custom_series: Vec::new(),
             language: Language::En,
@@ -216,6 +244,7 @@ impl Config {
         if let Ok(s) = std::fs::read_to_string(&path) {
             if let Ok(mut c) = serde_json::from_str::<Config>(&s) {
                 c.adopt_legacy_token();
+                c.adopt_panel_lists();
                 c.theme = canonical_theme(&c.theme).map(str::to_string).unwrap_or_else(default_theme);
                 return c;
             }
@@ -231,6 +260,28 @@ impl Config {
         if self.tokens.is_empty() && !self.token.is_empty() {
             self.tokens.push(AccessToken { id: new_token_id(), name: "Default".to_string(), token: self.token.clone(), created: now_s() });
         }
+    }
+
+    /// A config written before the panel had its own card list: the panel used to follow the main
+    /// window, so it starts from a copy of the main window's lists. The panel shows every disk in one
+    /// card (`disks`), so the per-disk ids fold into that; a disk hidden on the dashboard does not
+    /// hide the whole card.
+    fn adopt_panel_lists(&mut self) {
+        if self.panel_order.is_some() || self.panel_hidden.is_some() {
+            self.panel_order.get_or_insert_with(Vec::new);
+            self.panel_hidden.get_or_insert_with(Vec::new);
+            return;
+        }
+        let is_disk = |id: &str| id == "disk" || id.starts_with("disk-");
+        let mut order: Vec<String> = Vec::new();
+        for id in &self.card_order {
+            let id = if is_disk(id) { "disks".to_string() } else { id.clone() };
+            if !order.contains(&id) {
+                order.push(id);
+            }
+        }
+        self.panel_hidden = Some(self.hidden_cards.iter().filter(|id| !is_disk(id)).cloned().collect());
+        self.panel_order = Some(order);
     }
 
     /// 出示的密钥是哪一个 token 的。每一个都比一遍，不因为前面的对上了就提前返回。
@@ -374,6 +425,43 @@ mod tests {
         cfg.adopt_legacy_token();
         assert!(cfg.tokens.is_empty());
         assert!(cfg.token_matching("").is_none(), "no tokens means nobody can sign in, not everybody");
+    }
+
+    #[test]
+    fn card_id_lists_are_bounded_and_deduplicated() {
+        let cleaned = clean_card_ids(vec!["cpu".into(), "disk-disk4".into(), "custom-cpu.load1".into(), "cpu".into(), "".into(), "<script>".into(), "a b".into()]);
+        assert_eq!(cleaned, ["cpu", "disk-disk4", "custom-cpu.load1"]);
+        assert_eq!(clean_card_ids((0..400).map(|i| format!("c{i}")).collect()).len(), 256);
+        assert!(clean_card_ids(vec!["x".repeat(81)]).is_empty());
+        let config = Config::default();
+        assert_eq!((config.panel_order, config.panel_hidden), (Some(vec![]), Some(vec![])));
+        assert!(config.gauge_order.is_empty() && config.gauge_hidden.is_empty());
+    }
+
+    #[test]
+    fn panel_starts_from_the_main_window_lists_once() {
+        // A config file from before the panel had its own list
+        let mut old = serde_json::to_value(Config::default()).unwrap();
+        old.as_object_mut().unwrap().remove("panel_order");
+        old.as_object_mut().unwrap().remove("panel_hidden");
+        old["card_order"] = serde_json::json!(["mem", "disk-disk3", "cpu", "disk-disk7", "net"]);
+        old["hidden_cards"] = serde_json::json!(["gpu", "disk-disk7"]);
+        let mut cfg: Config = serde_json::from_value(old).unwrap();
+        assert_eq!(cfg.panel_order, None);
+        cfg.adopt_panel_lists();
+        assert_eq!(cfg.panel_order.as_deref().unwrap(), ["mem", "disks", "cpu", "net"]);
+        assert_eq!(cfg.panel_hidden.as_deref().unwrap(), ["gpu"]);
+        // After that the two are independent: a later change to the main window is not copied again
+        cfg.card_order = vec!["net".into(), "cpu".into()];
+        cfg.hidden_cards.clear();
+        cfg.adopt_panel_lists();
+        assert_eq!(cfg.panel_order.as_deref().unwrap(), ["mem", "disks", "cpu", "net"]);
+        assert_eq!(cfg.panel_hidden.as_deref().unwrap(), ["gpu"]);
+        // A fresh install is not a migration: its panel list is its own from the start
+        let mut fresh = Config::default();
+        fresh.card_order = vec!["net".into()];
+        fresh.adopt_panel_lists();
+        assert!(fresh.panel_order.unwrap().is_empty());
     }
 
     #[test]

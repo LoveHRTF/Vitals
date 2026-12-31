@@ -1,3 +1,4 @@
+import { CardLists } from './CardLists'
 import { isZh, tr } from '../i18n'
 // 设置页：本机配置 / 外观与菜单栏 / 服务与访问 / 卡片 / 采集器诊断。
 // 开关的名字只写名词（“局域网访问”“菜单栏面板”），不写整句；macOS 顶上那一条统一叫“菜单栏 / Menu bar”。
@@ -149,13 +150,6 @@ const inputStyle: CSSProperties = {
 // 只有一种配色的颜色主题：明暗模式的设置对它不起作用
 const SINGLE_SCHEME = ['pink']
 
-// 主界面的固定卡片（顺序同默认卡序；硬盘按盘展开，插在风扇后面）
-const DASHBOARD_CARDS: [string, string, string][] = [
-  ['cpu', 'CPU', 'CPU'], ['mem', 'Memory', '内存'], ['gpu', 'GPU', 'GPU'], ['power', 'Power', '功耗'],
-  ['temp', 'Temperature', '温度'], ['fan', 'Fans', '风扇'], ['disk', '', ''],
-  ['net', 'Network', '网络'], ['battery', 'Battery', '电池'], ['proc', 'Processes', '进程'],
-]
-
 // 附加指标卡可选的序列
 const onOff = (v: string | undefined) => (v === 'On' ? tr('On', '已开启') : v === 'Off' ? tr('Off', '已关闭') : '')
 
@@ -250,15 +244,6 @@ export function About() {
   const cfg = config
   const scheme = cfg?.color_scheme ?? 'auto'
   const oneScheme = SINGLE_SCHEME.includes(cfg?.theme ?? '')
-  // 主界面卡片的清单：没有的硬件不列（无风扇 / 无电池），硬盘一块盘一项
-  const hiddenCards = cfg?.hidden_cards ?? []
-  const dashboardCards: [string, string][] = DASHBOARD_CARDS.flatMap(([id, en, zh]): [string, string][] => {
-    if (id === 'disk') return (snapshot?.disk.devices ?? []).map((disk) => [`disk-${disk.name}`, disk.display_name || disk.name])
-    if (snapshot && id === 'fan' && snapshot.fans.length === 0) return []
-    if (snapshot && id === 'battery' && snapshot.battery == null) return []
-    return [[id, tr(en, zh)]]
-  })
-
   const patch = async (p: Record<string, unknown>) => {
     setBusy(true)
     try {
@@ -392,23 +377,11 @@ export function About() {
       </div>
       </div>
 
-      {/* 卡片：主界面上有哪些卡片都在这里选——固定卡片和附加指标卡是同一种操作（点一下显示 / 不显示） */}
+      {/* 卡片：每个界面显示哪些卡片、什么顺序，加上“附加指标卡”里选要哪些指标 */}
       <div className="about-card" data-section="cards" style={{ gridColumn: '1 / -1' }}>
         <h3>{tr('Cards', '卡片')}</h3>
-        <div className="chip-label">{tr('Dashboard cards', '主界面卡片')}</div>
-        <div className="chip-row" data-cards="dashboard">
-          {dashboardCards.map(([id, label]) => {
-            const on = !hiddenCards.includes(id)
-            return (
-              <button
-                key={id} className={`chip ${on ? 'on' : ''}`} aria-pressed={on} data-card-id={id} disabled={!cfg}
-                onClick={() => patch({ hidden_cards: on ? [...hiddenCards, id] : hiddenCards.filter((x) => x !== id) })}
-              >
-                {label}
-              </button>
-            )
-          })}
-        </div>
+        {/* 三个界面各一张列表：拖动排序，开关显示。附加指标卡选中后也出现在这三张列表里 */}
+        <CardLists />
         <div className="chip-label">{tr('Extra metric cards', '附加指标卡')}</div>
         {/* 按类别分组；本机没有的硬件不列出来（与主界面不显示风扇卡 / 电池卡一致） */}
         <div className="chip-groups" data-cards="metrics">

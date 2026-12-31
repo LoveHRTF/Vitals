@@ -42,14 +42,15 @@
   /* 玻璃材质：斜向的明暗（左上受光、中间通透、右下回光）叠在一层很淡的烟色上 */
   --glass-tint: rgba(34, 34, 42, 0.2);
   --glass: linear-gradient(135deg, rgba(255, 255, 255, 0.17) 0%, rgba(255, 255, 255, 0.06) 26%, rgba(255, 255, 255, 0.025) 62%, rgba(255, 255, 255, 0.1) 100%);
-  --glass-hover: linear-gradient(135deg, rgba(255, 255, 255, 0.23) 0%, rgba(255, 255, 255, 0.09) 26%, rgba(255, 255, 255, 0.05) 62%, rgba(255, 255, 255, 0.14) 100%);
   /* 高光边：绕一圈的亮度 */
   --rim: linear-gradient(135deg, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.24) 20%, rgba(255, 255, 255, 0.06) 50%, rgba(255, 255, 255, 0.16) 78%, rgba(255, 255, 255, 0.5) 100%);
   /* 厚度：上缘内高光、下缘内阴影、里面一圈柔光 */
   --glass-rim: inset 0 1px 1px rgba(255, 255, 255, 0.3), inset 0 -1px 1px rgba(0, 0, 0, 0.25), inset 0 14px 26px -18px rgba(255, 255, 255, 0.3), inset 0 -18px 26px -22px rgba(0, 0, 0, 0.5);
   --glass-shadow: 0 1px 1px rgba(0, 0, 0, 0.25), 0 14px 34px -14px rgba(0, 0, 0, 0.7);
   --glass-shadow-hover: 0 1px 1px rgba(0, 0, 0, 0.25), 0 22px 44px -16px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.05);
-  --glint: rgba(255, 255, 255, 0.13);
+  /* 跟着指针的高光：边上那一圈的峰值，和里面被压掉多少 */
+  --spot-a: 0.45;
+  --spot-cut: 0.8;
   --control: linear-gradient(180deg, rgba(255, 255, 255, 0.17), rgba(255, 255, 255, 0.08));
   --control-hover: linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.13));
   --control-rim: inset 0 1px 0.5px rgba(255, 255, 255, 0.42), inset 0 -1px 0.5px rgba(255, 255, 255, 0.08), inset 0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 20px -8px rgba(0, 0, 0, 0.5);
@@ -92,12 +93,12 @@
 
   --glass-tint: rgba(255, 255, 255, 0.3);
   --glass: linear-gradient(135deg, rgba(255, 255, 255, 0.86) 0%, rgba(255, 255, 255, 0.34) 28%, rgba(255, 255, 255, 0.18) 62%, rgba(255, 255, 255, 0.56) 100%);
-  --glass-hover: linear-gradient(135deg, rgba(255, 255, 255, 1) 0%, rgba(255, 255, 255, 0.56) 28%, rgba(255, 255, 255, 0.4) 62%, rgba(255, 255, 255, 0.78) 100%);
   --rim: linear-gradient(135deg, #ffffff 0%, rgba(255, 255, 255, 0.75) 24%, rgba(255, 255, 255, 0.3) 52%, rgba(255, 255, 255, 0.55) 78%, #ffffff 100%);
   --glass-rim: inset 0 1px 1px #ffffff, inset 0 -1px 1px rgba(0, 0, 0, 0.04), inset 0 14px 26px -18px rgba(255, 255, 255, 0.9), inset 0 -18px 26px -22px rgba(90, 90, 140, 0.22);
   --glass-shadow: 0 1px 2px rgba(40, 40, 80, 0.06), 0 14px 32px -16px rgba(40, 40, 90, 0.3);
   --glass-shadow-hover: 0 1px 2px rgba(40, 40, 80, 0.06), 0 22px 44px -18px rgba(40, 40, 90, 0.42);
-  --glint: rgba(255, 255, 255, 0.75);
+  --spot-a: 0.9;
+  --spot-cut: 0.8;
   --control: linear-gradient(180deg, rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.52));
   --control-hover: linear-gradient(180deg, #ffffff, rgba(255, 255, 255, 0.78));
   --control-rim: inset 0 1px 0.5px #ffffff, inset 0 -1px 0.5px rgba(0, 0, 0, 0.04), inset 0 0 0 0.5px rgba(255, 255, 255, 0.8), 0 1px 2px rgba(40, 40, 80, 0.1), 0 8px 20px -8px rgba(40, 40, 90, 0.3);
@@ -200,20 +201,32 @@
   -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
 }
-/* 反光：平时看不见，鼠标移上来时一道光从左往右扫过去；卡片刚出现时也扫一次 */
+/* 高光：鼠标在卡片上时，指针所在的地方有一团很柔的亮（位置由 spotlight.ts 写进 --mx / --my，
+   没人写的时候停在上沿中间）。慢慢亮起来、更慢地暗下去；边框那一圈在靠近指针的一侧更亮一点，
+   里面只留一小部分亮度（遮罩把内侧压暗），不抢内容的戏 */
+:root[data-theme="glass"] .card { --mx: 50%; --my: 10%; }
 :root[data-theme="glass"] .card::after {
-  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
-  background: linear-gradient(112deg, transparent 34%, var(--glint) 47%, transparent 58%) no-repeat;
-  background-size: 280% 100%; background-position: 130% 0;
+  content: ""; position: absolute; inset: -1px; border-radius: inherit; padding: 1px; pointer-events: none;
+  background:
+    radial-gradient(circle 260px at var(--mx) var(--my),
+      rgba(255, 255, 255, var(--spot-a)) 0%,
+      rgba(255, 255, 255, calc(var(--spot-a) * 0.62)) 25%,
+      rgba(255, 255, 255, calc(var(--spot-a) * 0.3)) 50%,
+      rgba(255, 255, 255, calc(var(--spot-a) * 0.1)) 75%,
+      rgba(255, 255, 255, 0) 100%),
+    linear-gradient(rgba(255, 255, 255, calc(var(--spot-a) * 0.2)) 0 0);
+  -webkit-mask: linear-gradient(rgba(0, 0, 0, var(--spot-cut)) 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(rgba(0, 0, 0, var(--spot-cut)) 0 0) content-box exclude, linear-gradient(#000 0 0);
   opacity: 0;
-  transition: background-position 0.9s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.35s ease-out;
-  animation: glass-glint 1s cubic-bezier(0.3, 0.7, 0.2, 1) 0.3s backwards;
+  transition: opacity 0.55s cubic-bezier(0.3, 0, 0.3, 1);
 }
-:root[data-theme="glass"] .card:hover {
-  background: var(--glass-hover), var(--glass-tint); border-color: transparent;
-  box-shadow: var(--glass-rim), var(--glass-shadow-hover);
-}
-:root[data-theme="glass"] .card:hover::after { background-position: -30% 0; opacity: 1; }
+:root[data-theme="glass"] .card:hover { box-shadow: var(--glass-rim), var(--glass-shadow-hover); }
+:root[data-theme="glass"] .card:hover::after { opacity: 1; transition-duration: 0.35s; }
+/* 拖着走的那张不要高光（它在跟着手动，亮点会跟着抖） */
+:root[data-theme="glass"] .grid-item.dragging > .card::after { opacity: 0; }
+/* 菜单栏小面板：卡片小、只是看一眼的东西，高光减半 */
+:root[data-theme="glass"] .app.panel .card:hover::after { opacity: 0.5; }
 :root[data-theme="glass"] .grid-item.dragging > .card {
   box-shadow: var(--glass-rim), 0 24px 48px -12px rgba(0, 0, 0, 0.55);
   background: var(--sheet);
@@ -344,8 +357,13 @@
   }
 }
 @media (hover: none) {
-  :root[data-theme="glass"] .card:hover { background: var(--glass), var(--glass-tint); box-shadow: var(--glass-rim), var(--glass-shadow); }
-  :root[data-theme="glass"] .card:hover::after { opacity: 0; background-position: 130% 0; }
+  :root[data-theme="glass"] .card:hover { box-shadow: var(--glass-rim), var(--glass-shadow); }
+  :root[data-theme="glass"] .card:hover::after { opacity: 0; }
+}
+/* “减弱动态效果”时亮点不跟着指针（spotlight.ts 不写位置），淡入淡出留着：它只是透明度 */
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="glass"] .card::after { transition-duration: 0.55s !important; }
+  :root[data-theme="glass"] .card:hover::after { transition-duration: 0.35s !important; }
 }
 
 /* ---- 动效：液态——东西带着模糊凝出来、弹一下才停；控件悬停时微微鼓起；
@@ -356,7 +374,6 @@
 @keyframes glass-menu-in { from { opacity: 0; transform: scale(0.7, 0.5); filter: blur(10px); } }
 @keyframes glass-view-in { from { opacity: 0; transform: scale(0.985); filter: blur(8px); } }
 @keyframes glass-condense { from { opacity: 0; filter: blur(10px) brightness(1.4); } }
-@keyframes glass-glint { from { opacity: 0; background-position: 130% 0; } 35% { opacity: 1; } to { opacity: 0; background-position: -30% 0; } }
 @keyframes glass-lens-in { from { transform: scale(0.72, 0.86); filter: blur(3px) brightness(1.5); } }
 @keyframes glass-tip-in { from { opacity: 0; transform: scale(0.86); filter: blur(6px); } }
 
@@ -364,12 +381,6 @@
 :root[data-theme="glass"] .main > div { animation: glass-view-in 0.42s cubic-bezier(0.2, 0.9, 0.3, 1); }
 :root[data-theme="glass"] .grid-item > .card,
 :root[data-theme="glass"] .about-card { animation-name: glass-condense; animation-duration: 0.5s; animation-timing-function: ease-out; }
-:root[data-theme="glass"] .grid-item:nth-child(2) > .card::after { animation-delay: 0.36s; }
-:root[data-theme="glass"] .grid-item:nth-child(3) > .card::after { animation-delay: 0.42s; }
-:root[data-theme="glass"] .grid-item:nth-child(4) > .card::after { animation-delay: 0.48s; }
-:root[data-theme="glass"] .grid-item:nth-child(5) > .card::after { animation-delay: 0.54s; }
-:root[data-theme="glass"] .grid-item:nth-child(n + 6) > .card::after { animation-delay: 0.6s; }
-:root[data-theme="glass"] .app.panel .card::after { animation: none; }
 
 :root[data-theme="glass"] .modal { animation: glass-in 0.4s var(--spring); }
 :root[data-theme="glass"] .modal-backdrop.closing .modal { animation: glass-out 0.16s ease-in forwards; }

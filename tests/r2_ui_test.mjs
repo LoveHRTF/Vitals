@@ -47,7 +47,8 @@ await withUi(async page => {
   assert.equal((await get('config')).language, 'en')
   assert.equal(await page.locator('.time-presets .active').textContent(), '5m')
   assert.equal(await page.getByText('Live', {exact:true}).count(), 0)
-  assert.equal(await page.locator('.topbar .icon-btn').count(), 1)
+  // 顶栏右边两个按钮：悬浮窗、设置
+  assert.deepEqual(await page.locator('.topbar .icon-btn').evaluateAll(bs => bs.map(b => b.title)), ['Floating window (always on top)', 'About'])
   assert.equal((await page.request.get('/api/v1/hub/hosts')).status(), 404)
   assert.equal(await card('mem').locator('.card-title').textContent(), 'Unified memory')
   await cpu.locator('.card-title').click()
@@ -88,7 +89,7 @@ await withUi(async page => {
   const expected = ['cpu', 'mem', 'gpu', 'power', 'temp', ...(s.fans.length ? ['fan'] : []),
     ...disks.map(d => 'disk-' + d.name), 'net', ...(s.battery ? ['battery'] : []), 'proc']
   assert.deepEqual(await ids(), expected)
-  assert.deepEqual(await page.locator('.topbar .icon-btn').evaluateAll(bs => bs.map(b => b.title)), ['关于'])
+  assert.deepEqual(await page.locator('.topbar .icon-btn').evaluateAll(bs => bs.map(b => b.title)), ['悬浮窗（始终在最前面）', '关于'])
   assert.equal(await page.locator('.live-badge, .core-strip').count(), 0)
   assert.doesNotMatch(await page.locator('body').textContent(), /需 powermetrics|未授权SSID|台式机/)
   assert.ok(await page.locator('.time-presets').isVisible())
@@ -236,7 +237,7 @@ await withUi(async page => {
   await card('net').click()
   if (Object.keys(s.net).length) {
     await modal.locator('.proc-table tbody tr').first().waitFor()
-    assert.match(await modal.textContent(), /逐接口/)
+    assert.match(await modal.textContent(), /各网络接口/)
   } else await modal.getByText('暂无接口数据').waitFor()
   await close()
   await card('proc').click()
@@ -334,14 +335,14 @@ await withUi(async page => {
   assert.equal(await temp.locator('.card-menu').count(), 0)
   assert.doesNotMatch(await (await menu('cpu')).textContent(), /隐藏|上移|下移/)
   await page.mouse.click(5, 300)
-  // 显示哪些卡片在设置页的“卡片”里选，和附加指标卡是同一种操作
+  // 显示哪些卡片在设置页“卡片”的“主界面”列表里开关（三张列表的细节在 cards_test）
   await about.click()
-  const chips = section('cards').locator('[data-cards="dashboard"] .chip')
-  const chip = id => section('cards').locator(`[data-card-id="${id}"]`)
-  assert.ok(await chips.count() >= 7, 'every dashboard card is listed')
+  const rows = section('cards').locator('[data-surface="main"] .card-row')
+  const chip = id => section('cards').locator(`[data-surface="main"] [data-card-id="${id}"] .toggle`)
+  assert.ok(await rows.count() >= 7, 'every dashboard card is listed')
   assert.equal(await chip('temp').getAttribute('aria-pressed'), 'true')
   await save(() => chip('temp').click())
-  assert.deepEqual((await get('config')).hidden_cards, ['temp'])
+  assert.ok((await get('config')).hidden_cards.includes('temp'))
   assert.equal(await chip('temp').getAttribute('aria-pressed'), 'false')
   await about.click()
   await card('cpu').waitFor()
@@ -349,7 +350,7 @@ await withUi(async page => {
   assert.equal(await page.getByText(/张卡已隐藏|全部恢复/).count(), 0)
   await about.click()
   await save(() => chip('temp').click())
-  assert.deepEqual((await get('config')).hidden_cards, [])
+  assert.ok(!(await get('config')).hidden_cards.includes('temp'))
   await about.click()
   await tier('temp', 'small').waitFor()
   // 用相邻的两张固定卡，避免接入多块外置盘时拖动起点落在视口外。

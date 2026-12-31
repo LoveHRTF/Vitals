@@ -11,6 +11,9 @@ import './themes/frosted.css'
 import './themes/glass.css'
 import './themes/skeuo.css'
 import './themes/pink.css'
+import { installSpotlight } from './spotlight'
+
+installSpotlight()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -108,3 +108,22 @@ export function SettingsIcon({ size = 18 }: { size?: number }) {
   }
   return <svg {...svg} {...line} strokeWidth={1.7}><path d={GEAR_OUTLINE} /><circle cx="12" cy="12" r="3" /></svg>
 }
+
+/** 悬浮窗（只放几张图、一直在最前面的小窗）：一扇小窗，里面一条曲线 */
+export function GaugeIcon({ size = 18 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" className="gauge-icon">
+      <rect x="3.5" y="4.5" width="17" height="15" rx="3" />
+      <path d="M6.8 14.6l2.6-3.2 2.4 2.2 2.3-4.2 3.1 3.4" />
+    </svg>
+  )
+}
+
+/** 回到完整界面：向外展开的两个角 */
+export function ExpandIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+      <path d="M14 4.5h5.5V10M19.5 4.5l-6.2 6.2M10 19.5H4.5V14M4.5 19.5l6.2-6.2" />
+    </svg>
+  )
+}

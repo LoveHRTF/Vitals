@@ -291,7 +291,7 @@ await withUi(async page => {
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.goto('/')
   await page.locator('[data-card="cpu"] .spark-line').first().waitFor()
-  await page.locator('.topbar > .icon-btn').click()
+  await page.locator('.topbar > .icon-btn:not(.gauge-btn)').click()
   const appearance = page.locator('[data-section="appearance"]')
   const follow = appearance.locator('.switch-row').first().locator('.toggle')
   assert.equal(await follow.getAttribute('aria-pressed'), 'true')
