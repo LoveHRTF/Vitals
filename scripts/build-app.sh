@@ -1,14 +1,15 @@
 #!/bin/sh
 # Builds a Vitals.app that runs on other Macs, and zips it.
 #
-#   scripts/build-app.sh
+#   scripts/build-app.sh             a local build: signed, not notarized
+#   scripts/build-app.sh --release   a release: signed and notarized by Apple, so the package
+#                                    opens on another Mac with a double-click
 #
 # Output:
 #   target/release/bundle/macos/Vitals.app      the signed and verified app
 #   dist/Vitals-<version>-macos-arm64.zip       the file to distribute
 #
-# The standard package is signed with a Developer ID and notarized by Apple, so it opens on another
-# Mac with a double-click. One-time setup on the build Mac:
+# One-time setup on the build Mac for releases:
 #   1. Install a "Developer ID Application" certificate in the keychain.
 #   2. xcrun notarytool store-credentials vitals-notary --apple-id <Apple ID> --team-id <Team ID>
 # The script finds the certificate by itself. Without one it falls back to an ad-hoc signature:
@@ -19,8 +20,7 @@
 #   VITALS_BUILD_ID        build id shown in About; the default is <date>-<short commit hash>
 #   VITALS_SIGN_IDENTITY   signing identity; the default is the first Developer ID Application
 #                          certificate in the keychain. "-" forces an ad-hoc signature.
-#   VITALS_NOTARY_PROFILE  notarytool keychain profile; the default is vitals-notary.
-#                          "-" signs with the Developer ID but does not notarize.
+#   VITALS_NOTARY_PROFILE  notarytool keychain profile for --release; the default is vitals-notary
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -31,6 +31,16 @@ if [ -z "$IDENTITY" ]; then
   [ -n "$IDENTITY" ] || IDENTITY=-
 fi
 NOTARY_PROFILE=${VITALS_NOTARY_PROFILE:-vitals-notary}
+RELEASE=no
+case "${1:-}" in
+  --release) RELEASE=yes ;;
+  "") ;;
+  *) echo "用法: scripts/build-app.sh [--release]" >&2; exit 1 ;;
+esac
+if [ "$RELEASE" = "yes" ] && [ "$IDENTITY" = "-" ]; then
+  echo "--release 需要钥匙串里有 Developer ID Application 证书" >&2
+  exit 1
+fi
 APP="$ROOT/target/release/bundle/macos/Vitals.app"
 HELPER="$ROOT/target/release/vitals-helper"
 
@@ -83,7 +93,7 @@ mkdir -p "$ROOT/dist"
 rm -f "$ZIP"
 
 NOTARIZED=no
-if [ "$IDENTITY" != "-" ] && [ "$NOTARY_PROFILE" != "-" ]; then
+if [ "$RELEASE" = "yes" ]; then
   echo "==> 公证（等待 Apple 返回结果）"
   ditto -c -k --keepParent "$APP" "$ZIP"
   xcrun notarytool submit "$ZIP" --keychain-profile "$NOTARY_PROFILE" --wait
@@ -115,5 +125,5 @@ elif [ "$NOTARIZED" = "yes" ]; then
   echo "已用 Developer ID 签名并公证：对方解压后双击即可打开。"
 else
   echo
-  echo "已用 Developer ID 签名，但没有公证：对方第一次打开仍会被系统拦。去掉 VITALS_NOTARY_PROFILE=- 后重新构建。"
+  echo "本机构建：已用 Developer ID 签名，没有公证。要发给别人，用 scripts/build-app.sh --release。"
 fi

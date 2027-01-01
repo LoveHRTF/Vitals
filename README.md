@@ -59,18 +59,24 @@ Build it from source with Rust, Node.js, the Xcode Command Line Tools, and the T
 scripts/build-app.sh
 ```
 
-One command builds the app, signs it, has Apple notarize it, and packs it:
+The command builds the app, signs it, and packs it:
 
 | Result | Use |
 |---|---|
 | `target/release/bundle/macos/Vitals.app` | The app for this Mac. |
-| `dist/Vitals-<version>-macos-arm64.zip` | The package to share. It opens on any Mac with a double-click. |
+| `dist/Vitals-<version>-macos-arm64.zip` | The package. |
 
 Open it, and your Mac starts talking.
 
-### Set up packaging once
+### Make a release
 
-The package is signed with an Apple Developer ID and notarized. Prepare the build Mac one time:
+A release is signed with an Apple Developer ID and notarized by Apple, so the package opens on any Mac with a double-click:
+
+```sh
+scripts/build-app.sh --release
+```
+
+Prepare the build Mac one time:
 
 1. Install a "Developer ID Application" certificate in the keychain.
 2. Save the credentials for the Apple notary service under the name `vitals-notary`:
@@ -79,9 +85,9 @@ The package is signed with an Apple Developer ID and notarized. Prepare the buil
    xcrun notarytool store-credentials vitals-notary --apple-id <Apple ID> --team-id <Team ID>
    ```
 
-After that, `scripts/build-app.sh` finds the certificate and the credentials by itself. Each build is sent to Apple and comes back approved in a minute or two.
+The script finds the certificate and the credentials by itself. The release is sent to Apple and comes back approved in a minute or two.
 
-No Developer ID? The same command still works. The package then carries a local signature, and the person who receives it opens it the first time through System Settings > Privacy & Security > "Open Anyway".
+A build without `--release` is for your own Mac: it is signed but not notarized.
 
 ### Unlock the full picture
 
