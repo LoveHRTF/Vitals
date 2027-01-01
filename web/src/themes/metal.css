@@ -63,14 +63,14 @@
   --well-shade: rgba(0, 0, 0, 0.3);
   --emboss: 0 1px 0 rgba(255, 255, 255, 0.85);
 
-  --button: linear-gradient(to bottom, #fefefe 0%, #f0f0f1 48%, #e0e0e2 52%, #d0d0d3 100%);
-  --button-press: linear-gradient(to bottom, #c4c4c6, #b3b3b6);
-  --button-on: linear-gradient(to bottom, #5c5c5e 0%, #717173 55%, #858588 100%);
-  --button-blue: linear-gradient(to bottom, #a3cdf7 0%, #6fb0f2 50%, #4b9aee 51%, #6eb1f4 100%);
+  --button: linear-gradient(to bottom, #ffffff 0%, #f7f8f9 38%, #e3e5e8 62%, #cdd0d4 100%);
+  --button-press: linear-gradient(to bottom, #a9acb1 0%, #b6b9be 60%, #c4c7cb 100%);
+  --button-on: linear-gradient(to bottom, #4c4f55 0%, #62666c 50%, #7c8086 100%);
+  --button-blue: linear-gradient(to bottom, #e6f2ff 0%, #a4cff9 10%, #68b0f3 46%, #3f95eb 50%, #52a4f1 72%, #96d4ff 100%);
   --button-edge: #8c8c8e;
   --button-edge-low: #6a6a6d;
-  --button-hi: inset 0 1px 0 rgba(255, 255, 255, 0.95);
-  --button-shadow: 0 1px 0 rgba(255, 255, 255, 0.8);
+  --button-hi: inset 0 1px 0 rgba(255, 255, 255, 0.98), inset 0 -1px 0 rgba(0, 0, 0, 0.07);
+  --button-shadow: 0 1px 0 rgba(255, 255, 255, 0.9), 0 -1px 1px rgba(0, 0, 0, 0.2);
   --seg-hi: rgba(255, 255, 255, 0.65);
   --press-shade: inset 0 1px 3px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(0, 0, 0, 0.12);
   --window-shadow: inset 0 0 0 1px var(--frame-hi), 0 0 0 1px rgba(0, 0, 0, 0.38), 0 1px 0 1px rgba(255, 255, 255, 0.5), 0 5px 14px rgba(0, 0, 0, 0.24);
@@ -111,10 +111,16 @@
   --tip-sub: #555555;
   --bar-track: #d3d3d6;
   --toggle-track: linear-gradient(to bottom, #8d8d90, #bcbcbf);
-  --toggle-on: linear-gradient(to bottom, #2c63bb, #6ba3ec);
+  --toggle-on: linear-gradient(to bottom, #1d52ad 0%, #3b7ad8 45%, #74adf3 100%);
   --toggle-edge: #6a6a6d;
   --knob: repeating-radial-gradient(circle, rgba(255, 255, 255, 0.18) 0 0.5px, rgba(0, 0, 0, 0.1) 0.5px 1px, rgba(255, 255, 255, 0) 1px 1.5px), conic-gradient(from 20deg, #fdfdfd, #c2c5c9 9%, #8e9297 18%, #c2c5c9 27%, #fdfdfd 36%, #c2c5c9 45%, #8e9297 52%, #c2c5c9 60%, #fdfdfd 70%, #c2c5c9 79%, #8e9297 87%, #c2c5c9 94%, #fdfdfd);
   --knob-edge: #626265;
+  /* Round toolbar buttons: the brushed disc under a veil, so the glyph stays clear. */
+  --knob-face: linear-gradient(rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.3)), var(--knob);
+  --knob-down: linear-gradient(rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0.3)), var(--knob);
+  --knob-ink: #3c3e42;
+  --knob-ring: 0 0 0 1px var(--knob-edge), inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 2px 0 rgba(255, 255, 255, 0.75), 0 -1px 1px 1px rgba(0, 0, 0, 0.16), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --gloss: linear-gradient(to bottom, rgba(255, 255, 255, 0.75) 0%, rgba(255, 255, 255, 0.28) 44%, rgba(255, 255, 255, 0) 50%, rgba(255, 255, 255, 0.28) 100%);
   --knob-hi: rgba(255, 255, 255, 0.95);
   --link: #0b3fc4;
   --link-hover: #1f6fdc;
@@ -164,14 +170,14 @@
   --well-shade: rgba(0, 0, 0, 0.7);
   --emboss: 0 -1px 0 rgba(0, 0, 0, 0.65);
 
-  --button: linear-gradient(to bottom, #858588 0%, #717174 48%, #5e5e61 52%, #505053 100%);
-  --button-press: linear-gradient(to bottom, #3a3a3c, #464648);
-  --button-on: linear-gradient(to bottom, #19191b 0%, #252527 55%, #2f2f32 100%);
-  --button-blue: linear-gradient(to bottom, #6aa9f2 0%, #4189e2 50%, #2f74d0 51%, #4a90e6 100%);
+  --button: linear-gradient(to bottom, #8f9297 0%, #787b80 38%, #5f6267 62%, #4b4e53 100%);
+  --button-press: linear-gradient(to bottom, #2c2e31 0%, #3a3c40 60%, #46494d 100%);
+  --button-on: linear-gradient(to bottom, #141517 0%, #202225 50%, #2e3034 100%);
+  --button-blue: linear-gradient(to bottom, #b9d9fb 0%, #6fb0f3 10%, #3f8fe6 46%, #2273d6 50%, #3586e3 72%, #6cbcff 100%);
   --button-edge: #171718;
   --button-edge-low: #0e0e0f;
-  --button-hi: inset 0 1px 0 rgba(255, 255, 255, 0.3);
-  --button-shadow: 0 1px 0 rgba(255, 255, 255, 0.1);
+  --button-hi: inset 0 1px 0 rgba(255, 255, 255, 0.34), inset 0 -1px 0 rgba(0, 0, 0, 0.25);
+  --button-shadow: 0 1px 0 rgba(255, 255, 255, 0.14), 0 -1px 1px rgba(0, 0, 0, 0.55);
   --seg-hi: rgba(255, 255, 255, 0.1);
   --press-shade: inset 0 1px 3px rgba(0, 0, 0, 0.8), inset 0 0 0 1px rgba(0, 0, 0, 0.3);
   --window-shadow: inset 0 0 0 1px var(--frame-hi), 0 0 0 1px rgba(0, 0, 0, 0.85), 0 1px 0 1px rgba(255, 255, 255, 0.06), 0 5px 14px rgba(0, 0, 0, 0.5);
@@ -211,10 +217,15 @@
   --tip-sub: #b4b4b8;
   --bar-track: #131315;
   --toggle-track: linear-gradient(to bottom, #111113, #262628);
-  --toggle-on: linear-gradient(to bottom, #2a62bd, #4f93f2);
+  --toggle-on: linear-gradient(to bottom, #1c4fa8 0%, #3473d2 45%, #5f9ff0 100%);
   --toggle-edge: #09090a;
   --knob: repeating-radial-gradient(circle, rgba(255, 255, 255, 0.18) 0 0.5px, rgba(0, 0, 0, 0.1) 0.5px 1px, rgba(255, 255, 255, 0) 1px 1.5px), conic-gradient(from 20deg, #c9ccd0, #6a6d72 9%, #2f3135 18%, #6a6d72 27%, #c9ccd0 36%, #6a6d72 45%, #2f3135 52%, #6a6d72 60%, #c9ccd0 70%, #6a6d72 79%, #2f3135 87%, #6a6d72 94%, #c9ccd0);
   --knob-edge: #0a0a0b;
+  --knob-face: linear-gradient(rgba(0, 0, 0, 0.3), rgba(0, 0, 0, 0.42)), var(--knob);
+  --knob-down: linear-gradient(rgba(0, 0, 0, 0.72), rgba(0, 0, 0, 0.6)), var(--knob);
+  --knob-ink: #f2f3f5;
+  --knob-ring: 0 0 0 1px var(--knob-edge), inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 2px 0 rgba(255, 255, 255, 0.1), 0 -1px 1px 1px rgba(0, 0, 0, 0.5), 0 1px 2px rgba(0, 0, 0, 0.6);
+  --gloss: linear-gradient(to bottom, rgba(255, 255, 255, 0.5) 0%, rgba(255, 255, 255, 0.16) 44%, rgba(255, 255, 255, 0) 50%, rgba(255, 255, 255, 0.18) 100%);
   --knob-hi: rgba(255, 255, 255, 0.4);
   --link: #6db0ff;
   --link-hover: #9ccaff;
@@ -244,15 +255,15 @@
 :root[data-theme="metal"] .topbar .brand .dot { color: var(--title-ink); }
 
 /* ---- Segmented controls ---- */
-:root[data-theme="metal"] .time-presets { gap: 0; flex-wrap: nowrap; border-radius: 4px; box-shadow: var(--button-shadow); }
+:root[data-theme="metal"] .time-presets { gap: 0; flex-wrap: nowrap; border-radius: 999px; box-shadow: var(--button-shadow); }
 :root[data-theme="metal"] .time-presets button {
   background: var(--button); color: var(--button-ink);
   border: 1px solid var(--button-edge); border-bottom-color: var(--button-edge-low); border-left-width: 0; border-radius: 0;
   padding: 3px 11px; font-size: 11px; line-height: 14px; text-shadow: var(--button-emboss);
   box-shadow: var(--button-hi), inset 1px 0 0 var(--seg-hi);
 }
-:root[data-theme="metal"] .time-presets button:first-child { border-left-width: 1px; border-radius: 4px 0 0 4px; }
-:root[data-theme="metal"] .time-presets button:last-child { border-radius: 0 4px 4px 0; }
+:root[data-theme="metal"] .time-presets button:first-child { border-left-width: 1px; border-radius: 999px 0 0 999px; padding-left: 13px; }
+:root[data-theme="metal"] .time-presets button:last-child { border-radius: 0 999px 999px 0; padding-right: 13px; }
 :root[data-theme="metal"] .time-presets button:hover { border-color: var(--button-edge); border-bottom-color: var(--button-edge-low); color: var(--ink-strong); }
 :root[data-theme="metal"] .time-presets button:active { background: var(--button-press); box-shadow: var(--press-shade); transform: none; }
 :root[data-theme="metal"] .time-presets button.active {
@@ -277,40 +288,59 @@
 /* ---- Buttons ---- */
 :root[data-theme="metal"] .icon-btn {
   background: var(--button); color: var(--title-ink);
-  border: 1px solid var(--button-edge); border-bottom-color: var(--button-edge-low); border-radius: 4px;
+  border: 1px solid var(--button-edge); border-bottom-color: var(--button-edge-low); border-radius: 999px;
   box-shadow: var(--button-hi), var(--button-shadow);
 }
-:root[data-theme="metal"] .topbar .icon-btn { width: 32px; height: 23px; }
-:root[data-theme="metal"] .topbar .icon-btn .settings-icon { width: 15px; height: 15px; filter: drop-shadow(var(--emboss)); }
 :root[data-theme="metal"] .icon-btn:hover { color: var(--ink-strong); }
 :root[data-theme="metal"] .icon-btn:active { background: var(--button-press); box-shadow: var(--press-shade), var(--button-shadow); transform: none; }
 :root[data-theme="metal"] .icon-btn.active {
   background: var(--button-on); border-color: var(--on-edge); color: #ffffff;
   box-shadow: var(--press-shade), var(--button-shadow);
 }
-:root[data-theme="metal"] .topbar .icon-btn.active .settings-icon { filter: drop-shadow(0 -1px 0 rgba(0, 0, 0, 0.5)); }
+/* Toolbar buttons are round brushed discs set into the bar, like the round metal buttons of
+   early Mac OS X. The glyph does not turn: its engraved shadow must stay below it. */
+:root[data-theme="metal"] .topbar .icon-btn,
+:root[data-theme="metal"] .panel-head .icon-btn {
+  width: 25px; height: 25px; border: none; border-radius: 50%;
+  background: var(--knob-face); color: var(--knob-ink);
+  box-shadow: var(--knob-ring);
+}
+:root[data-theme="metal"] .topbar .icon-btn svg,
+:root[data-theme="metal"] .panel-head .icon-btn svg { width: 15px; height: 15px; filter: drop-shadow(var(--emboss)); }
+:root[data-theme="metal"] .icon-btn .settings-icon { transform: none; }
+:root[data-theme="metal"] .topbar .icon-btn:active,
+:root[data-theme="metal"] .panel-head .icon-btn:active,
+:root[data-theme="metal"] .topbar .icon-btn.active {
+  background: var(--knob-down); color: #ffffff;
+  box-shadow: 0 0 0 1px var(--knob-edge), inset 0 2px 4px rgba(0, 0, 0, 0.6), 0 2px 0 rgba(255, 255, 255, 0.5), 0 -1px 1px 1px rgba(0, 0, 0, 0.16);
+}
+:root[data-theme="metal"] .topbar .icon-btn:active svg,
+:root[data-theme="metal"] .panel-head .icon-btn:active svg,
+:root[data-theme="metal"] .topbar .icon-btn.active svg { filter: drop-shadow(0 -1px 0 rgba(0, 0, 0, 0.55)); }
 /* The default button is blue and pulses, as in Lion. */
 @keyframes metal-pulse { from { filter: brightness(1); } to { filter: brightness(1.14) saturate(1.1); } }
 :root[data-theme="metal"] .icon-btn.primary {
   background: var(--button-blue); border: 1px solid var(--blue-edge); border-bottom-color: var(--blue-edge-low); color: var(--blue-ink); font-weight: normal;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), inset 0 -3px 5px -2px rgba(255, 255, 255, 0.55), 0 1px 2px rgba(0, 0, 0, 0.35);
   animation: metal-pulse 0.95s ease-in-out infinite alternate;
 }
 :root[data-theme="metal"] .prompt-actions .icon-btn { height: 22px; padding: 0 16px; font-size: 13px; text-shadow: var(--button-emboss); }
 :root[data-theme="metal"] .icon-btn.card-menu-btn {
-  height: 17px; width: 17px; padding: 0; border-radius: 50%; color: var(--button-ink); line-height: 1;
-  background: var(--knob);
+  height: 17px; width: 17px; padding: 0; border: none; border-radius: 50%; color: var(--knob-ink); line-height: 1;
+  background: var(--knob-face);
+  box-shadow: 0 0 0 1px var(--knob-edge), inset 0 1px 0 var(--knob-hi), 0 1px 0 1px var(--hi-soft);
 }
 :root[data-theme="metal"] .card:hover .card-menu-btn { opacity: 1; }
 :root[data-theme="metal"] .icon-btn.card-menu-btn.open {
-  background: var(--button-on); border-color: var(--on-edge); color: #ffffff; opacity: 1;
-  box-shadow: var(--press-shade), var(--button-shadow);
+  background: var(--knob-down); color: #ffffff; opacity: 1;
+  box-shadow: 0 0 0 1px var(--knob-edge), inset 0 1px 3px rgba(0, 0, 0, 0.6), 0 1px 0 1px var(--hi-soft);
 }
 :root[data-theme="metal"] .chip,
 :root[data-theme="metal"] .copy-row button,
 :root[data-theme="metal"] .error-screen button {
   background: var(--button); color: var(--button-ink);
-  border: 1px solid var(--button-edge); border-bottom-color: var(--button-edge-low); border-radius: 4px;
-  padding: 2px 12px; font-size: 11px; line-height: 15px; text-decoration: none; text-shadow: var(--button-emboss);
+  border: 1px solid var(--button-edge); border-bottom-color: var(--button-edge-low); border-radius: 999px;
+  padding: 2px 13px; font-size: 11px; line-height: 15px; text-decoration: none; text-shadow: var(--button-emboss);
   box-shadow: var(--button-hi), var(--button-shadow);
 }
 :root[data-theme="metal"] .chip:active,
@@ -395,13 +425,13 @@
 :root[data-theme="metal"] .card .card-extra { height: 11px; }
 :root[data-theme="metal"] .mem-bar,
 :root[data-theme="metal"] .card .card-extra .mem-bar {
-  height: 10px; margin-top: 0; gap: 0; border-radius: 3px;
-  background: var(--bar-track); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(0, 0, 0, 0.1), 0 1px 0 var(--field-emboss);
+  height: 10px; margin-top: 0; gap: 0; border-radius: 5px; overflow: hidden;
+  background: var(--bar-track); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(0, 0, 0, 0.16), 0 1px 0 var(--field-emboss);
 }
 :root[data-theme="metal"] .mem-bar > span {
   border-radius: 0; min-width: 0;
-  background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0.2) 48%, rgba(0, 0, 0, 0.08) 52%, rgba(255, 255, 255, 0.12) 100%) !important;
-  box-shadow: inset -1px 0 0 rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  background-image: var(--gloss) !important;
+  box-shadow: inset -1px 0 0 rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.3), inset 0 -1px 0 rgba(0, 0, 0, 0.14);
 }
 :root[data-theme="metal"] .mem-bar .mem-bar-free { background: transparent !important; background-image: none !important; box-shadow: none; }
 :root[data-theme="metal"] .core-cell { border-radius: 1px; }
@@ -448,7 +478,9 @@
   display: inline-flex; align-items: center; justify-content: center; flex: none;
   box-sizing: border-box; width: 12px; height: 12px; min-width: 0; padding: 0; margin: 0;
   border-radius: 50%; border: 1px solid #a3261c; cursor: pointer;
-  background: radial-gradient(circle at 50% 96%, #ffc0b8 0%, #f4685e 40%, #dc3f33 100%);
+  background:
+    radial-gradient(ellipse 62% 40% at 50% 14%, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0) 100%),
+    radial-gradient(circle at 50% 96%, #ffc0b8 0%, #f4685e 40%, #dc3f33 100%);
   color: transparent; font-family: "Helvetica Neue", Helvetica, sans-serif; font-size: 0; font-weight: bold; line-height: 1;
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.5), inset 0 1px 1px rgba(0, 0, 0, 0.22);
 }
@@ -495,7 +527,7 @@
   background: var(--toggle-track);
   border: 1px solid var(--toggle-edge); box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.55), 0 1px 0 var(--field-emboss);
 }
-:root[data-theme="metal"] .toggle.on { background: var(--toggle-on); border-color: var(--blue-edge-low); }
+:root[data-theme="metal"] .toggle.on { background: var(--toggle-on); border-color: var(--blue-edge-low); box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.5), inset 0 -6px 6px -4px rgba(255, 255, 255, 0.45), 0 1px 0 var(--field-emboss); }
 /* The knob is a disc with concentric brushing, as on the iOS 6 volume slider. */
 :root[data-theme="metal"] .toggle .knob {
   top: 0; left: 0; width: 18px; height: 18px; border-radius: 50%;
@@ -578,6 +610,6 @@
 }
 @media (pointer: coarse) {
   :root[data-theme="metal"] .time-presets button { padding: 6px 13px; font-size: 12px; }
-  :root[data-theme="metal"] .topbar .icon-btn { width: 36px; height: 30px; }
+  :root[data-theme="metal"] .topbar .icon-btn { width: 32px; height: 32px; }
   :root[data-theme="metal"] .chip, :root[data-theme="metal"] .copy-row button { padding: 5px 13px; font-size: 12px; }
 }

@@ -161,11 +161,17 @@ body {
   position: relative; /* anchors the resize handle */
 }
 /* Resize handle: an L-shaped corner mark, shown on hover. */
+/* The grip's outer curve is concentric with the card corner: its radius is the card radius less the
+   grip's distance from the card's outer edge (inset + 1px border). A theme moves the grip with --grip-inset;
+   where that radius is larger than the grip, the theme also makes the grip that large. */
 .card-resize {
-  position: absolute; right: 4px; bottom: 4px; width: 10px; height: 10px;
+  --grip-inset: 4px;
+  --grip-r: max(3px, calc(var(--radius) - var(--grip-inset) - 1px));
+  position: absolute; right: var(--grip-inset); bottom: var(--grip-inset);
+  width: 10px; height: 10px;
   cursor: nwse-resize; opacity: 0; transition: opacity 0.15s;
   border-right: 2px solid var(--text2); border-bottom: 2px solid var(--text2);
-  border-radius: 0 0 3px 0;
+  border-radius: 0 0 var(--grip-r) 0;
 }
 /* Multi-chart cards: sparklines stacked vertically, label left, chart right. Normal rows flex to fill the
    card's fixed height; compact rows (per-core) have a fixed height. */

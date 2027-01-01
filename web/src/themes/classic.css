@@ -135,7 +135,7 @@
 :root[data-theme="classic"] .card .card-value { letter-spacing: -0.028em; }
 :root[data-theme="classic"] .card .card-unit { font-size: 14px; letter-spacing: 0; }
 :root[data-theme="classic"] .card .card-sub { opacity: 0.92; }
-:root[data-theme="classic"] .card-resize { right: 6px; bottom: 6px; }
+:root[data-theme="classic"] .card-resize { --grip-inset: 6px; }
 :root[data-theme="classic"] .mem-bar { border-radius: 999px; gap: 1.5px; }
 :root[data-theme="classic"] .mem-bar > span { border-radius: 1px; }
 :root[data-theme="classic"] .mem-bar .mem-bar-free { background: var(--c-well); }

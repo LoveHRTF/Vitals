@@ -1,8 +1,8 @@
 /* Liquid Glass.
    Clear glass over a vivid wallpaper. The panes are almost untinted, so the colour behind them shows
    through sharply; that is what separates this theme from Frosted Glass. Each pane reads as a thick lens:
-   a bright rim that varies with angle, a 6px bevel band, a dark refraction ring inside the edge, a cool
-   fringe on the left edge and a warm one on the right, a curved highlight at the top and a caustic pooled
+   one thin, soft edge that is brightest at the top left and fades around the shape, with a faint cool
+   fringe on the left and a warm one on the right, a curved highlight at the top and a caustic pooled
    at the bottom. There is no solid top bar: the controls are floating glass beads, and content blurs and
    fades as it scrolls under them. Motion is liquid: things condense out of blur and settle with a bounce.
    No backdrop-filter on cards: the wallpaper behind them is static, so blurring it changes nothing. Only the
@@ -44,9 +44,10 @@
     radial-gradient(60% 70px at 62% 100%, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0.03) 60%, transparent 100%),
     linear-gradient(135deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0) 34%, rgba(255, 255, 255, 0) 70%, rgba(255, 255, 255, 0.05) 100%);
   /* Rim highlight: brightness around the edge. */
-  --rim: linear-gradient(135deg, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0.4) 18%, rgba(255, 255, 255, 0.08) 46%, rgba(255, 255, 255, 0.14) 70%, rgba(255, 255, 255, 0.7) 100%);
-  /* Thickness, outside in: top and bottom edge lights, cool and warm fringes, bevel band, refraction ring, inner glow. */
-  --glass-rim: inset 0 1.5px 1px rgba(255, 255, 255, 0.5), inset 0 -1.5px 1px rgba(255, 255, 255, 0.16), inset 1.5px 0 1px rgba(130, 200, 255, 0.3), inset -1.5px 0 1px rgba(255, 170, 130, 0.22), inset 0 0 0 6px rgba(255, 255, 255, 0.04), inset 0 0 9px 3px rgba(0, 0, 0, 0.3), inset 0 0 44px rgba(255, 255, 255, 0.05);
+  --rim: linear-gradient(135deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0.2) 16%, rgba(255, 255, 255, 0.05) 42%, rgba(255, 255, 255, 0.04) 72%, rgba(255, 255, 255, 0.18) 100%);
+  /* The edge, outside in: top and bottom edge lights, cool and warm fringes, a soft inner glow. No hard band or
+     dark ring: they made the edge read as a frame. */
+  --glass-rim: inset 0 1px 1px rgba(255, 255, 255, 0.2), inset 0 -1px 1px rgba(255, 255, 255, 0.05), inset 1px 0 2px rgba(130, 200, 255, 0.09), inset -1px 0 2px rgba(255, 170, 130, 0.06), inset 0 0 16px rgba(255, 255, 255, 0.045), inset 0 0 44px rgba(255, 255, 255, 0.04);
   --glass-shadow: 0 1px 1px rgba(0, 0, 0, 0.3), 0 18px 40px -16px rgba(0, 0, 0, 0.75);
   --glass-shadow-hover: 0 1px 1px rgba(0, 0, 0, 0.25), 0 22px 44px -16px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.05);
   /* Pointer spotlight: peak brightness on the rim, and how much of it is cut inside the card. */
@@ -54,7 +55,7 @@
   --spot-cut: 0.8;
   --control: radial-gradient(90% 14px at 50% 0%, rgba(255, 255, 255, 0.3), transparent 100%), linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.03) 60%, rgba(255, 255, 255, 0.1));
   --control-hover: radial-gradient(90% 14px at 50% 0%, rgba(255, 255, 255, 0.42), transparent 100%), linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.07) 60%, rgba(255, 255, 255, 0.16));
-  --control-rim: inset 0 1px 0.5px rgba(255, 255, 255, 0.6), inset 0 -1px 0.5px rgba(255, 255, 255, 0.2), inset 1px 0 0.5px rgba(130, 200, 255, 0.24), inset -1px 0 0.5px rgba(255, 170, 130, 0.18), inset 0 0 5px 1px rgba(0, 0, 0, 0.22), 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 20px -8px rgba(0, 0, 0, 0.55);
+  --control-rim: inset 0 1px 0.5px rgba(255, 255, 255, 0.38), inset 0 -1px 0.5px rgba(255, 255, 255, 0.08), inset 1px 0 1px rgba(130, 200, 255, 0.09), inset -1px 0 1px rgba(255, 170, 130, 0.06), inset 0 0 6px rgba(255, 255, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 20px -8px rgba(0, 0, 0, 0.55);
   --lens: linear-gradient(180deg, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.2));
   --lens-rim: inset 0 1px 0.5px rgba(255, 255, 255, 0.7), inset 0 -1px 0.5px rgba(255, 255, 255, 0.16), 0 2px 8px rgba(0, 0, 0, 0.35);
   --tinted-rim: inset 0 1px 0.5px rgba(255, 255, 255, 0.55), inset 0 -1px 1px rgba(0, 0, 0, 0.18), 0 4px 14px -4px color-mix(in srgb, var(--accent) 70%, transparent);
@@ -98,15 +99,15 @@
     radial-gradient(70% 90px at 16% 0%, rgba(255, 255, 255, 0.85) 0%, rgba(255, 255, 255, 0.3) 55%, transparent 100%),
     radial-gradient(60% 70px at 62% 100%, rgba(255, 255, 255, 0.6) 0%, rgba(255, 255, 255, 0.18) 60%, transparent 100%),
     linear-gradient(135deg, rgba(255, 255, 255, 0.3) 0%, rgba(255, 255, 255, 0.04) 34%, rgba(255, 255, 255, 0.04) 70%, rgba(255, 255, 255, 0.26) 100%);
-  --rim: linear-gradient(135deg, #ffffff 0%, rgba(255, 255, 255, 0.85) 20%, rgba(255, 255, 255, 0.35) 48%, rgba(255, 255, 255, 0.5) 72%, #ffffff 100%);
-  --glass-rim: inset 0 1.5px 1px #ffffff, inset 0 -1.5px 1px rgba(255, 255, 255, 0.85), inset 1.5px 0 1px rgba(150, 210, 255, 0.55), inset -1.5px 0 1px rgba(255, 190, 160, 0.5), inset 0 0 0 6px rgba(255, 255, 255, 0.2), inset 0 0 9px 3px rgba(50, 60, 140, 0.16), inset 0 0 40px rgba(255, 255, 255, 0.3);
+  --rim: linear-gradient(135deg, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0.6) 16%, rgba(255, 255, 255, 0.28) 42%, rgba(255, 255, 255, 0.24) 72%, rgba(255, 255, 255, 0.5) 100%);
+  --glass-rim: inset 0 1px 1px rgba(255, 255, 255, 0.75), inset 0 -1px 1px rgba(255, 255, 255, 0.35), inset 1px 0 2px rgba(150, 210, 255, 0.2), inset -1px 0 2px rgba(255, 190, 160, 0.16), inset 0 0 16px rgba(255, 255, 255, 0.22), inset 0 0 40px rgba(255, 255, 255, 0.24);
   --glass-shadow: 0 1px 2px rgba(40, 40, 80, 0.08), 0 18px 36px -18px rgba(40, 40, 110, 0.45);
   --glass-shadow-hover: 0 1px 2px rgba(40, 40, 80, 0.06), 0 22px 44px -18px rgba(40, 40, 90, 0.42);
   --spot-a: 0.9;
   --spot-cut: 0.8;
   --control: radial-gradient(90% 14px at 50% 0%, rgba(255, 255, 255, 0.95), transparent 100%), linear-gradient(180deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.22) 60%, rgba(255, 255, 255, 0.45));
   --control-hover: radial-gradient(90% 14px at 50% 0%, #ffffff, transparent 100%), linear-gradient(180deg, rgba(255, 255, 255, 0.75), rgba(255, 255, 255, 0.45) 60%, rgba(255, 255, 255, 0.7));
-  --control-rim: inset 0 1px 0.5px #ffffff, inset 0 -1px 0.5px rgba(255, 255, 255, 0.8), inset 1px 0 0.5px rgba(150, 210, 255, 0.5), inset -1px 0 0.5px rgba(255, 190, 160, 0.45), inset 0 0 5px 1px rgba(50, 60, 140, 0.12), 0 1px 2px rgba(40, 40, 80, 0.12), 0 8px 20px -8px rgba(40, 40, 110, 0.35);
+  --control-rim: inset 0 1px 0.5px rgba(255, 255, 255, 0.9), inset 0 -1px 0.5px rgba(255, 255, 255, 0.4), inset 1px 0 1px rgba(150, 210, 255, 0.2), inset -1px 0 1px rgba(255, 190, 160, 0.16), inset 0 0 6px rgba(255, 255, 255, 0.25), 0 1px 2px rgba(40, 40, 80, 0.1), 0 8px 20px -8px rgba(40, 40, 110, 0.3);
   --lens: linear-gradient(180deg, #ffffff, rgba(255, 255, 255, 0.86));
   --lens-rim: inset 0 1px 0.5px #ffffff, inset 0 -1px 0.5px rgba(0, 0, 0, 0.05), 0 2px 8px rgba(40, 40, 90, 0.2);
   --tinted-rim: inset 0 1px 0.5px rgba(255, 255, 255, 0.6), inset 0 -1px 1px rgba(0, 0, 0, 0.12), 0 4px 14px -4px color-mix(in srgb, var(--accent) 60%, transparent);
@@ -247,7 +248,7 @@
 :root[data-theme="glass"] .inline-stats,
 :root[data-theme="glass"] .airflow-values,
 :root[data-theme="glass"] .cluster-values { font-family: var(--font); }
-:root[data-theme="glass"] .card-resize { right: 9px; bottom: 9px; border-radius: 0 0 6px 0; }
+:root[data-theme="glass"] .card-resize { --grip-inset: 9px; width: 14px; height: 14px; }
 :root[data-theme="glass"] .resize-guide { border-radius: 24px; background: color-mix(in srgb, var(--accent) 12%, transparent); }
 :root[data-theme="glass"] .resize-tip {
   border: none; border-radius: 999px; padding: 3px 10px; color: #ffffff;

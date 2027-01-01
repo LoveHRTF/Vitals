@@ -4,14 +4,14 @@
 
 :root[data-theme="pink"] {
   color-scheme: light;
-  --bg: #ffe6ef;
-  --chrome: #ffe6ef;
-  --card: #fff5f9;
-  --border: #ffc4d9;
+  --bg: #ffd4e3;
+  --chrome: #ffd4e3;
+  --card: #ffecf3;
+  --border: #ffb3cd;
   --text: #5b2a45;
-  --text2: #a35f7f;
-  --bg2: #ffdfea;
-  --menu-bg: rgba(255, 243, 248, 0.98);
+  --text2: #985574;
+  --bg2: #ffcadb;
+  --menu-bg: rgba(255, 238, 244, 0.98);
 
   --green: #1fb894;
   --amber: #ff9838;
@@ -20,8 +20,8 @@
   --violet: #a57bff;
   --accent: #ff5c9a;
   --accent-ink: #fff3f8;
-  --grid: #ffdce8;
-  --track: #ffe9f1;
+  --grid: #ffd0e0;
+  --track: #ffdbe7;
 
   --radius: 22px;
   --font: "Fredoka Variable", "Yuanti SC", "Yuanti TC", ui-rounded, "Arial Rounded MT Bold", "PingFang SC", system-ui, sans-serif;
@@ -31,13 +31,13 @@
   --spark-fill-top: 0.32;
   --spark-fill-bottom: 0.02;
 
-  --cream: #fff5f9;        /* surface color used instead of white */
+  --cream: #ffecf3;        /* surface color used instead of white */
   --milk: #fff0f6;         /* text on the pink gradient; toggle knob */
   --candy: linear-gradient(to bottom, #ff8fb9, #ff5c9a);
   --candy-edge: #e23f80;
-  --line: #ffbfd6;
-  --sticker: 0 0 0 1px var(--line), 0 4px 0 #ffc6da;
-  --dots: radial-gradient(circle, #ffd2e1 2.5px, transparent 3px) 0 0 / 22px 22px;
+  --line: #ffa9c8;
+  --sticker: 0 0 0 1px var(--line), 0 4px 0 #ffb2cd;
+  --dots: radial-gradient(circle, #ffc0d6 2.5px, transparent 3px) 0 0 / 22px 22px;
 }
 
 :root[data-theme="pink"] body { letter-spacing: 0.01em; }
@@ -55,7 +55,7 @@
   background: var(--cream); color: var(--text2);
   border: 1px solid var(--line); border-radius: 999px;
   padding: 4px 12px; font-weight: 600;
-  box-shadow: 0 2px 0 #ffd0e0;
+  box-shadow: 0 2px 0 #ffb8d0;
 }
 :root[data-theme="pink"] .time-presets button:hover { color: var(--accent); border-color: #ff9cc0; transform: translateY(-1px); }
 :root[data-theme="pink"] .time-presets button.active {
@@ -66,7 +66,7 @@
 :root[data-theme="pink"] .icon-btn {
   background: var(--cream); color: var(--accent);
   border: 1px solid var(--line); border-radius: 999px;
-  box-shadow: 0 2px 0 #ffd0e0;
+  box-shadow: 0 2px 0 #ffb8d0;
 }
 :root[data-theme="pink"] .topbar .icon-btn { width: 32px; height: 32px; }
 :root[data-theme="pink"] .topbar .icon-btn .settings-icon { width: 20px; height: 20px; }
@@ -100,7 +100,7 @@
 :root[data-theme="pink"] .inline-stats,
 :root[data-theme="pink"] .airflow-values,
 :root[data-theme="pink"] .cluster-values { font-family: var(--font); }
-:root[data-theme="pink"] .card-resize { right: 9px; bottom: 9px; border-color: #ff9cc0; border-radius: 0 0 6px 0; }
+:root[data-theme="pink"] .card-resize { --grip-inset: 9px; width: 12px; height: 12px; border-color: #ff9cc0; }
 :root[data-theme="pink"] .resize-guide { border-radius: 22px; background: rgba(255, 92, 154, 0.1); }
 :root[data-theme="pink"] .resize-tip { border: none; border-radius: 999px; padding: 3px 10px; background: var(--candy); color: var(--milk); }
 :root[data-theme="pink"] .spark-line { stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
@@ -142,7 +142,7 @@
 :root[data-theme="pink"] .uplot-wrap,
 :root[data-theme="pink"] .heatmap-wrap canvas,
 :root[data-theme="pink"] .timeline-wrap canvas { border-radius: 14px; }
-:root[data-theme="pink"] .uplot-wrap { background: #fff8fb; box-shadow: 0 0 0 1px #ffd6e4; }
+:root[data-theme="pink"] .uplot-wrap { background: #fff1f6; box-shadow: 0 0 0 1px #ffc6da; }
 :root[data-theme="pink"] .section-title { font-family: var(--title); color: #c2527f; font-weight: 600; }
 
 :root[data-theme="pink"] .chip,
@@ -151,7 +151,7 @@
   background: var(--cream); color: #c2527f;
   border: 1px solid var(--line); border-radius: 999px;
   padding: 4px 13px; font-weight: 600; text-decoration: none;
-  box-shadow: 0 2px 0 #ffd0e0;
+  box-shadow: 0 2px 0 #ffb8d0;
 }
 :root[data-theme="pink"] .chip:hover,
 :root[data-theme="pink"] .copy-row button:hover { color: var(--accent); border-color: #ff9cc0; transform: translateY(-1px); }
