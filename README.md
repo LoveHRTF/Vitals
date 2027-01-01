@@ -59,27 +59,35 @@ Build it from source with Rust, Node.js, the Xcode Command Line Tools, and the T
 scripts/build-app.sh
 ```
 
-The app lands in `target/release/bundle/macos/Vitals.app`, and a package to share in `dist/`.
+One command builds the app, signs it, has Apple notarize it, and packs it:
+
+| Result | Use |
+|---|---|
+| `target/release/bundle/macos/Vitals.app` | The app for this Mac. |
+| `dist/Vitals-<version>-macos-arm64.zip` | The package to share. It opens on any Mac with a double-click. |
 
 Open it, and your Mac starts talking.
+
+### Set up packaging once
+
+The package is signed with an Apple Developer ID and notarized. Prepare the build Mac one time:
+
+1. Install a "Developer ID Application" certificate in the keychain.
+2. Save the credentials for the Apple notary service under the name `vitals-notary`:
+
+   ```sh
+   xcrun notarytool store-credentials vitals-notary --apple-id <Apple ID> --team-id <Team ID>
+   ```
+
+After that, `scripts/build-app.sh` finds the certificate and the credentials by itself. Each build is sent to Apple and comes back approved in a minute or two.
+
+No Developer ID? The same command still works. The package then carries a local signature, and the person who receives it opens it the first time through System Settings > Privacy & Security > "Open Anyway".
 
 ### Unlock the full picture
 
 - **Power and frequency.** In Settings, under "Collector diagnostics", install the helper once. Vitals then shows processor power, graphics power, processor frequency, and graphics load.
 - **Disk health.** Run `brew install smartmontools` and every disk reports its temperature and condition, external disks included.
 - **Other devices.** In Settings, turn on "Local network access", generate a token, and open the address shown there on your phone or tablet.
-
-### Share a signed build
-
-With an Apple Developer ID, the package opens on any Mac with a double-click:
-
-```sh
-xcrun notarytool store-credentials vitals-notary --apple-id <Apple ID> --team-id <Team ID>
-
-VITALS_SIGN_IDENTITY="Developer ID Application: <name> (<Team ID>)" \
-VITALS_NOTARY_PROFILE=vitals-notary \
-scripts/build-app.sh
-```
 
 ### Run it without the app
 

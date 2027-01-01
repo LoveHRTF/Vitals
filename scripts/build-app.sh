@@ -7,24 +7,30 @@
 #   target/release/bundle/macos/Vitals.app      the signed and verified app
 #   dist/Vitals-<version>-macos-arm64.zip       the file to distribute
 #
-# A plain cargo build carries only the linker's ad-hoc signature, which does not seal Info.plist
-# and Resources. On another Mac, Gatekeeper reports such an app as "damaged". This script signs
-# the helper and the whole bundle before it packs them.
+# The standard package is signed with a Developer ID and notarized by Apple, so it opens on another
+# Mac with a double-click. One-time setup on the build Mac:
+#   1. Install a "Developer ID Application" certificate in the keychain.
+#   2. xcrun notarytool store-credentials vitals-notary --apple-id <Apple ID> --team-id <Team ID>
+# The script finds the certificate by itself. Without one it falls back to an ad-hoc signature:
+# a plain cargo build does not seal Info.plist and Resources, and Gatekeeper on another Mac reports
+# such an app as "damaged", so the bundle is always signed before it is packed.
 #
 # Environment variables (all optional):
 #   VITALS_BUILD_ID        build id shown in About; the default is <date>-<short commit hash>
-#   VITALS_SIGN_IDENTITY   signing identity; the default is "-" (ad-hoc, no developer account).
-#                          With a Developer ID certificate, give its name, for example
-#                          "Developer ID Application: Your Name (TEAMID)"
-#   VITALS_NOTARY_PROFILE  with a Developer ID: the notarytool keychain profile to notarize with.
-#                          Create it once with
-#                            xcrun notarytool store-credentials <profile> --apple-id <id> --team-id <team>
-#                          A notarized app opens on other Macs with a double-click.
+#   VITALS_SIGN_IDENTITY   signing identity; the default is the first Developer ID Application
+#                          certificate in the keychain. "-" forces an ad-hoc signature.
+#   VITALS_NOTARY_PROFILE  notarytool keychain profile; the default is vitals-notary.
+#                          "-" signs with the Developer ID but does not notarize.
 set -eu
 
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
-IDENTITY=${VITALS_SIGN_IDENTITY:--}
+IDENTITY=${VITALS_SIGN_IDENTITY:-}
+if [ -z "$IDENTITY" ]; then
+  IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application: .*\)"$/\1/p' | head -1)
+  [ -n "$IDENTITY" ] || IDENTITY=-
+fi
+NOTARY_PROFILE=${VITALS_NOTARY_PROFILE:-vitals-notary}
 APP="$ROOT/target/release/bundle/macos/Vitals.app"
 HELPER="$ROOT/target/release/vitals-helper"
 
@@ -77,10 +83,10 @@ mkdir -p "$ROOT/dist"
 rm -f "$ZIP"
 
 NOTARIZED=no
-if [ "$IDENTITY" != "-" ] && [ -n "${VITALS_NOTARY_PROFILE:-}" ]; then
+if [ "$IDENTITY" != "-" ] && [ "$NOTARY_PROFILE" != "-" ]; then
   echo "==> 公证（等待 Apple 返回结果）"
   ditto -c -k --keepParent "$APP" "$ZIP"
-  xcrun notarytool submit "$ZIP" --keychain-profile "$VITALS_NOTARY_PROFILE" --wait
+  xcrun notarytool submit "$ZIP" --keychain-profile "$NOTARY_PROFILE" --wait
   # The ticket is stapled to the app, so Gatekeeper accepts it without a network connection.
   xcrun stapler staple "$APP"
   spctl --assess --type execute --verbose "$APP"
@@ -98,7 +104,7 @@ echo "  大小  $(du -h "$ZIP" | cut -f1)    sha256 $(shasum -a 256 "$ZIP" | cut
 if [ "$IDENTITY" = "-" ]; then
   cat <<'EOF'
 
-这是 ad-hoc 签名（没有 Apple 开发者证书）。对方解压后第一次打开会被系统拦一次：
+这是 ad-hoc 签名（钥匙串里没有 Developer ID Application 证书）。对方解压后第一次打开会被系统拦一次：
   macOS 15 及以上：双击 → 提示无法验证 → 系统设置 › 隐私与安全性 › 最下方"仍要打开"
   macOS 14：       在 App 上点右键 › 打开 › 打开
   或者在终端执行： xattr -dr com.apple.quarantine /Applications/Vitals.app
@@ -109,5 +115,5 @@ elif [ "$NOTARIZED" = "yes" ]; then
   echo "已用 Developer ID 签名并公证：对方解压后双击即可打开。"
 else
   echo
-  echo "已用 Developer ID 签名，但没有公证：对方第一次打开仍会被系统拦。设置 VITALS_NOTARY_PROFILE 后重新构建。"
+  echo "已用 Developer ID 签名，但没有公证：对方第一次打开仍会被系统拦。去掉 VITALS_NOTARY_PROFILE=- 后重新构建。"
 fi
