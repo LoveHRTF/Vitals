@@ -303,7 +303,7 @@ pub fn read_fans(smc: &mut Smc) -> Option<Vec<FanMetrics>> {
         let key = [b'F', b'0' + i as u8, b'A', b'c'];
         if let Some(rpm) = smc.read_f64(&key) {
             if rpm.is_finite() && (0.0..20_000.0).contains(&rpm) {
-                fans.push(FanMetrics { name: format!("Fan {}", i), rpm: rpm as u32, inferred: false });
+                fans.push(FanMetrics { name: format!("Fan {}", i), rpm: rpm as u32 });
             }
         }
     }

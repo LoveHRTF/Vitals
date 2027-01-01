@@ -4,6 +4,7 @@
 //! whether it is signed in); `/api/v1/tokens*` is loopback only.
 //! Routes that change settings or show secrets also need the app key (see `AppState::app_key`).
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::extract::{Query, State, WebSocketUpgrade};
@@ -355,29 +356,7 @@ async fn export(
     let (ctype, body): (&str, String) = if fmt == "json" {
         ("application/json", serde_json::to_string_pretty(&serde_json::json!({ "step_s": step_s, "series": data })).unwrap_or_default())
     } else {
-        let mut names: Vec<&String> = data.keys().collect();
-        names.sort();
-        let mut csv = String::from("ts");
-        for n in &names {
-            csv.push(',');
-            csv.push_str(n);
-        }
-        csv.push('\n');
-        // The longest series sets the number of rows.
-        let longest = names.iter().map(|n| data.get(*n).map_or(0, |v| v.len())).max().unwrap_or(0);
-        for i in 0..longest {
-            csv.push_str(&format!("{}", q.from + (i as i64) * step_s as i64));
-            for n in &names {
-                csv.push(',');
-                if let Some(v) = data.get(*n).and_then(|v| v.get(i)) {
-                    if v.1.is_finite() {
-                        csv.push_str(&format!("{}", v.1));
-                    }
-                }
-            }
-            csv.push('\n');
-        }
-        ("text/csv", csv)
+        ("text/csv", history_csv(&data))
     };
     let mut res = Response::new(axum::body::Body::from(body));
     res.headers_mut().insert(axum::http::header::CONTENT_TYPE, ctype.parse().unwrap());
@@ -386,6 +365,36 @@ async fn export(
         format!("attachment; filename=\"{}\"", filename).parse().unwrap(),
     );
     res.into_response()
+}
+
+fn history_csv(data: &BTreeMap<String, Vec<(i64, f64)>>) -> String {
+    use std::fmt::Write;
+
+    let mut csv = String::from("ts");
+    for name in data.keys() {
+        csv.push(',');
+        if name.contains(['"', '\r', '\n', ',']) {
+            write!(csv, "\"{}\"", name.replace('"', "\"\"")).unwrap();
+        } else {
+            csv.push_str(name);
+        }
+    }
+    csv.push('\n');
+    // Merge sorted series by timestamp. A missing sample leaves its cell empty.
+    let mut columns: Vec<_> = data.values().map(|points| points.iter().peekable()).collect();
+    while let Some(ts) = columns.iter_mut().filter_map(|col| col.peek().map(|p| p.0)).min() {
+        write!(csv, "{ts}").unwrap();
+        for col in &mut columns {
+            csv.push(',');
+            if let Some((_, value)) = col.next_if(|p| p.0 == ts) {
+                if value.is_finite() {
+                    write!(csv, "{value}").unwrap();
+                }
+            }
+        }
+        csv.push('\n');
+    }
+    csv
 }
 
 async fn list_annotations(
@@ -835,7 +844,19 @@ async fn client_log(
 
 #[cfg(test)]
 mod tests {
-    use super::query_param;
+    use super::{history_csv, query_param, BTreeMap};
+
+    #[test]
+    fn csv_aligns_points_by_timestamp_across_gaps_and_missing_values() {
+        let data = BTreeMap::from([
+            ("cpu.util".into(), vec![(10, 0.5), (20, f64::NAN), (100, 0.0)]),
+            ("cpu.core.0".into(), vec![(12, 0.25), (100, 0.75), (120, 1.0)]),
+        ]);
+        assert_eq!(
+            history_csv(&data),
+            "ts,cpu.core.0,cpu.util\n10,,0.5\n12,0.25,\n20,,\n100,0.75,0\n120,1,\n"
+        );
+    }
 
     #[test]
     fn query_param_extracts_and_decodes() {

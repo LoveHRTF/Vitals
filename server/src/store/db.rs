@@ -192,7 +192,8 @@ fn col_for(series: &str) -> Option<&'static str> {
         "cpu.temp_c" => "cpu_temp",
         "cpu.package_w" => "package_w",
         "power.board_w" => "board_w",
-        "power.total_w" => "COALESCE(package_w, 0) + COALESCE(gpu_power, 0) + COALESCE(ane_power, 0)",
+        "power.total_w" => "CASE WHEN package_w IS NOT NULL OR gpu_power IS NOT NULL
+                            THEN COALESCE(package_w, 0) + COALESCE(gpu_power, 0) + COALESCE(ane_power, 0) END",
         "gpu.util" => "gpu_util",
         "gpu.power_w" => "gpu_power",
         "gpu.temp_c" => "gpu_temp",
@@ -243,6 +244,17 @@ fn col_for(series: &str) -> Option<&'static str> {
 pub struct Db {
     conn: Mutex<Connection>,
 }
+
+// Compaction runs hourly, so the actual tier boundaries can lag behind the clock.
+// Prefer finer readings when a rollup covers the same interval (e.g. seeded data).
+const HISTORY_TIERS: [(u32, &str); 3] = [
+    (1, "FROM samples_1s WHERE ts BETWEEN ?1 AND ?2"),
+    (60, "FROM samples_1m m WHERE ts BETWEEN ?1 AND ?2
+          AND NOT EXISTS (SELECT 1 FROM samples_1s WHERE ts >= m.ts AND ts < m.ts + 60)"),
+    (300, "FROM samples_5m f WHERE ts BETWEEN ?1 AND ?2
+           AND NOT EXISTS (SELECT 1 FROM samples_1s WHERE ts >= f.ts AND ts < f.ts + 300)
+           AND NOT EXISTS (SELECT 1 FROM samples_1m WHERE ts >= f.ts AND ts < f.ts + 300)"),
+];
 
 impl Db {
     pub fn open(path: &Path) -> anyhow::Result<Self> {
@@ -345,27 +357,26 @@ impl Db {
         Ok(())
     }
 
-    /// Range query. With no `step_req` it aims at about 600 points per series and picks the tier
-    /// (1 s / 1 min / 5 min) from the range. Returns `(step_s, series → [(ts, value)])`.
+    /// With no requested step, aim for about 600 points per series across all stored resolutions.
     pub fn query_history(&self, series: &[String], from: i64, to: i64, step_req: Option<u32>) -> anyhow::Result<(u32, BTreeMap<String, Vec<(i64, f64)>>)> {
-        let range = to.saturating_sub(from).max(1);
-        // Pick the tier by the age of the window as well as its length: the 1 s tier holds only the last 24 h,
-        // so a 6 h window from a day ago must not use it.
-        let now = chrono::Utc::now().timestamp();
-        let (tier, tier_step): (&str, i64) = if range <= 86400 && to > now - 86400 {
-            ("samples_1s", 1)
-        } else if to > now - 90 * 86400 {
-            ("samples_1m", 60)
-        } else {
-            ("samples_5m", 300)
-        };
-        let step = step_req.unwrap_or_else(|| {
-            let auto = (range / 600).max(1) as u32;
-            auto.max(tier_step as u32)
-        });
-        let step = step.max(tier_step as u32) as i64;
-
         let conn = self.conn.lock().unwrap();
+        let mut tiers = Vec::new();
+        for (seconds, source) in HISTORY_TIERS {
+            let mut check = conn.prepare_cached(&format!("SELECT 1 {source} LIMIT 1"))?;
+            if check.exists(params![from, to])? {
+                tiers.push((seconds, source));
+            }
+        }
+        if tiers.is_empty() {
+            tiers.push(HISTORY_TIERS[0]);
+        }
+        let auto = (to.saturating_sub(from) / 600).clamp(1, u32::MAX as i64) as u32;
+        let step = step_req.unwrap_or(auto).max(tiers[0].0) as i64;
+        let samples = |fields: &str| {
+            tiers.iter().map(|(seconds, source)| {
+                format!("SELECT ts, {seconds} AS seconds, {fields} {source}")
+            }).collect::<Vec<_>>().join(" UNION ALL ")
+        };
         let mut out: BTreeMap<String, Vec<(i64, f64)>> = BTreeMap::new();
         let blob_series: Vec<&String> = series
             .iter()
@@ -374,18 +385,22 @@ impl Db {
         let col_series: Vec<&String> = series.iter().filter(|s| col_for(s).is_some()).collect();
 
         if !col_series.is_empty() {
-            let mut sql = format!(
-                "SELECT ts/{}*{} AS bts, {} FROM {} WHERE ts >= ?1 AND ts <= ?2 GROUP BY bts ORDER BY bts",
-                step,
-                step,
-                col_series
-                    .iter()
-                    .map(|s| format!("AVG({})", col_for(s).unwrap()))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                tier
+            let fields = col_series.iter().enumerate()
+                .map(|(i, s)| format!("{} AS v{i}", col_for(s).unwrap()))
+                .collect::<Vec<_>>().join(", ");
+            // A minute average and a one-second reading can share an output bucket.
+            // Weight by duration, excluding missing readings from both sums.
+            let averages = (0..col_series.len()).map(|i| {
+                if tiers.len() == 1 {
+                    format!("AVG(v{i})")
+                } else {
+                    format!("SUM(v{i} * seconds) * 1.0 / SUM(seconds) FILTER (WHERE v{i} IS NOT NULL)")
+                }
+            }).collect::<Vec<_>>().join(", ");
+            let sql = format!(
+                "SELECT ts/{step}*{step} AS bts, {averages} FROM ({}) GROUP BY bts ORDER BY bts",
+                samples(&fields)
             );
-            let _ = &mut sql;
             let mut stmt = conn.prepare(&sql)?;
             let mut rows = stmt.query(params![from, to])?;
             let mut buckets: Vec<(i64, Vec<f64>)> = Vec::new();
@@ -407,10 +422,7 @@ impl Db {
         }
 
         if !blob_series.is_empty() {
-            let mut stmt = conn.prepare(&format!(
-                "SELECT ts, per_core, temps, disks FROM {} WHERE ts >= ?1 AND ts <= ?2 ORDER BY ts",
-                tier
-            ))?;
+            let mut stmt = conn.prepare(&format!("{} ORDER BY ts", samples("per_core, temps, disks")))?;
             let mut rows = stmt.query(params![from, to])?;
             // Blob columns can be NULL (rows older than the column), so read them as Option; otherwise one NULL row
             // fails the whole query. Downsample while reading, so that the JSON of the whole window is not held in
@@ -422,9 +434,9 @@ impl Db {
                 if last.is_some_and(|prev| ts.saturating_sub(prev) < step) {
                     continue;
                 }
-                let pc: Option<String> = row.get(1)?;
-                let tp: Option<String> = row.get(2)?;
-                let dk: Option<String> = row.get(3)?;
+                let pc: Option<String> = row.get(2)?;
+                let tp: Option<String> = row.get(3)?;
+                let dk: Option<String> = row.get(4)?;
                 sampled.push((ts, pc.unwrap_or_default(), tp.unwrap_or_default(), dk.unwrap_or_default()));
                 last = Some(ts);
             }
@@ -462,7 +474,8 @@ impl Db {
     pub fn compact(&self, retention_days: i64) -> anyhow::Result<()> {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().timestamp();
-        let cut_1s = now - 86400;
+        // Only move complete minutes. Otherwise the next pass replaces a partial minute.
+        let cut_1s = (now - 86400) / 60 * 60;
         let cut_all = now - retention_days.max(1) * 86400;
 
         let cols = [SAMPLE_COLS, &FAN_COLS, &LEVEL2_COLS].concat();
@@ -518,6 +531,90 @@ mod tests {
     use super::*;
 
     #[test]
+    fn history_includes_recent_samples_after_compaction() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let now = chrono::Utc::now().timestamp() / 300 * 300;
+        let names = ["cpu.util".into(), "cpu.core.0".into()];
+        for (ts, util) in [(now - 2 * 86400, 0.25), (now - 3600, 0.75)] {
+            let mut f = Frame::default();
+            f.cpu.util = util;
+            f.cpu.per_core = vec![util];
+            db.insert_sample(ts, &f).unwrap();
+        }
+        db.compact(7).unwrap();
+        for days in [7, 30] {
+            let (_, data) = db.query_history(&names, now - days * 86400, now, None).unwrap();
+            for name in &names {
+                assert_eq!(data[name].iter().map(|p| p.1).collect::<Vec<_>>(), [0.25, 0.75]);
+            }
+        }
+    }
+
+    #[test]
+    fn history_uses_available_tiers_and_prefers_finer_samples_on_overlap() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let t = chrono::Utc::now().timestamp() / 300 * 300 - 86400;
+        let names = ["cpu.util".into(), "cpu.core.0".into()];
+        for (table, offset, value) in [
+            ("samples_5m", -600, 0.125), ("samples_5m", -300, 1.0),
+            ("samples_1m", -300, 0.25), ("samples_1m", 0, 1.0),
+            ("samples_1s", 0, 0.5), ("samples_1s", 1, 1.0),
+        ] {
+            db.conn.lock().unwrap().execute(
+                &format!("INSERT INTO {table}(ts, cpu_util, per_core) VALUES (?1, ?2, ?3)"),
+                params![t + offset, value, format!("[{value}]")],
+            ).unwrap();
+        }
+        let (_, data) = db.query_history(&names, t - 600, t + 300, Some(300)).unwrap();
+        assert_eq!(data["cpu.util"], [(t - 600, 0.125), (t - 300, 0.25), (t, 0.75)]);
+        assert_eq!(data["cpu.core.0"], [(t - 600, 0.125), (t - 300, 0.25), (t, 0.5)]);
+    }
+
+    #[test]
+    fn mixed_bucket_weights_each_resolution_and_skips_missing_power() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let t = 1_800_000_000;
+        db.conn.lock().unwrap().execute(
+            "INSERT INTO samples_1m(ts, cpu_util) VALUES (?1, 0.25)", [t],
+        ).unwrap();
+        let mut f = Frame::default();
+        f.cpu.util = 0.75;
+        f.cpu.package_w = Some(2.5);
+        db.insert_sample(t + 60, &f).unwrap();
+        db.insert_sample(t + 61, &f).unwrap();
+        let names = ["cpu.util".into(), "power.total_w".into(), "power.board_w".into()];
+        let (_, data) = db.query_history(&names, t, t + 119, Some(120)).unwrap();
+        assert_eq!(data["cpu.util"], [(t, (60.0 * 0.25 + 2.0 * 0.75) / 62.0)]);
+        assert_eq!(data["power.total_w"], [(t, 2.5)]);
+        assert!(data["power.board_w"][0].1.is_nan());
+    }
+
+    #[test]
+    fn chip_power_matches_live_missing_zero_and_partial_readings() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let t = chrono::Utc::now().timestamp() / 60 * 60 - 60;
+        let mut frames = vec![Frame::default(); 5];
+        frames[1].ane.power_w = Some(1.0);
+        frames[2].cpu.package_w = Some(0.0);
+        frames[3].gpu.power_w = Some(2.0);
+        frames[4].cpu.package_w = Some(3.0);
+        frames[4].gpu.power_w = Some(1.0);
+        frames[4].ane.power_w = Some(0.5);
+        for (i, f) in frames.iter().enumerate() {
+            db.insert_sample(t + i as i64, f).unwrap();
+        }
+        let key = "power.total_w";
+        let (_, data) = db.query_history(&[key.into()], t, t + 4, Some(1)).unwrap();
+        let live = crate::store::ring::extract_series(&frames, key);
+        let values: Vec<_> = data[key].iter().map(|p| p.1).collect();
+        let json = serde_json::to_value(values).unwrap();
+        assert_eq!(json, serde_json::json!([null, null, 0.0, 2.0, 4.5]));
+        assert_eq!(json, serde_json::to_value(live).unwrap());
+        let (_, avg) = db.query_history(&[key.into()], t, t + 4, Some(60)).unwrap();
+        assert_eq!(avg[key], [(t, 6.5 / 3.0)]);
+    }
+
+    #[test]
     fn fan_history_keeps_channels_separate_and_preserves_legacy_data() {
         use crate::types::FanMetrics;
         let db = Db::open(Path::new(":memory:")).unwrap();
@@ -525,10 +622,10 @@ mod tests {
         let names = ["fan.rpm".into(), "fan.0.rpm".into(), "fan.1.rpm".into()];
         db.conn.lock().unwrap().execute("INSERT INTO samples_1s(ts,fan_rpm) VALUES (?1,990)", [t]).unwrap();
         let mut f = Frame::default();
-        f.fans.push(FanMetrics { name: "Fan 1".into(), rpm: 0, inferred: false });
+        f.fans.push(FanMetrics { name: "Fan 1".into(), rpm: 0 });
         db.insert_sample(t + 1, &f).unwrap();
         f.fans[0].rpm = 1240;
-        f.fans.push(FanMetrics { name: "Fan 0".into(), rpm: 1120, inferred: false });
+        f.fans.push(FanMetrics { name: "Fan 0".into(), rpm: 1120 });
         db.insert_sample(t + 2, &f).unwrap();
         let (_, data) = db.query_history(&names, t, t + 2, Some(1)).unwrap();
         for key in ["fan.rpm", "fan.0.rpm"] {

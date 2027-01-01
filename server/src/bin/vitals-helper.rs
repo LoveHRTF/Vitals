@@ -45,7 +45,7 @@ fn try_smc_fans(clients: &Clients, slot: &mut Option<Smc>) {
     if let Some(fans) = read_fans(smc) {
         let list: Vec<serde_json::Value> = fans
             .iter()
-            .map(|f| serde_json::json!({ "name": f.name, "rpm": f.rpm, "inferred": false }))
+            .map(|f| serde_json::json!({ "name": f.name, "rpm": f.rpm }))
             .collect();
         broadcast(clients, &format!("{}\n", serde_json::json!({ "type": "fans", "fans": list })));
     }

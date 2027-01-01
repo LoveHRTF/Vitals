@@ -288,10 +288,6 @@ pub struct WifiInfo {
 pub struct FanMetrics {
     pub name: String,
     pub rpm: u32,
-    /// true = the SMC fan path is dead on macOS 27 and `rpm` is inferred from CPU temperature and
-    /// thermal pressure, not measured.
-    #[serde(default)]
-    pub inferred: bool,
 }
 
 impl FanMetrics {

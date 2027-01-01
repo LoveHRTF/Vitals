@@ -148,7 +148,7 @@ fn helper_fans_set(v: &serde_json::Value) {
     for f in arr {
         let name = f.get("name").and_then(|n| n.as_str()).unwrap_or("Fan").to_string();
         let rpm = f.get("rpm").and_then(|n| n.as_f64()).unwrap_or(0.0) as u32;
-        out.push(FanMetrics { name, rpm, inferred: false });
+        out.push(FanMetrics { name, rpm });
     }
     // Replace even with an empty list: fans:[] from the helper means FNum = 0 (fanless), and inferred fans must give way.
     {

@@ -4,6 +4,21 @@ import assert from 'node:assert/strict'
 import { settle, withUi } from './ui_fixture.mjs'
 
 await withUi(async page => {
+  // The one-day fixture has a two-hour sleep gap. Compare both export formats across
+  // that gap with a scalar and a per-core series, whose timestamps can differ.
+  const now = Math.floor(Date.now() / 1000)
+  const query = `series=cpu.util,cpu.core.0&from=${now - 8 * 3600}&to=${now - 3600}&step=61`
+  const path = '/api/v1/export?' + query
+  const { series } = await (await page.request.get(path + '&format=json')).json()
+  const csv = await (await page.request.get(path + '&format=csv')).text()
+  const [header, ...rows] = csv.trimEnd().split('\n')
+  assert.equal(header, 'ts,cpu.core.0,cpu.util')
+  const exported = [new Map(series['cpu.core.0']), new Map(series['cpu.util'])]
+  const times = [...new Set(exported.flatMap(col => [...col.keys()]))].sort((a, b) => a - b)
+  assert.ok(times.some((t, i) => i && t - times[i - 1] > 3600))
+  assert.deepEqual(rows.map(row => row.split(',').map(v => v === '' ? null : Number(v))),
+    times.map(t => [t, ...exported.map(col => col.get(t) ?? null)]))
+
   // 1-hour window: the gap is wide enough to locate
   let gap = null
   await page.route('**/api/v1/history*', async route => {

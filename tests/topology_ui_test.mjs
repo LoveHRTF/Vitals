@@ -78,7 +78,7 @@ await withUi(async page => {
 
   console.log('Fanless / battery-less machines show no fan / battery card')
   const battery = { pct: 0.8, charging: false, present: true, cycle_count: 12, temperature_c: 30, health_pct: 99, rate_w: -8, time_min: 300 }
-  const fan = { name: 'Fan 0', rpm: 1200, inferred: false }
+  const fan = { name: 'Fan 0', rpm: 1200 }
   const cardIds = () => page.locator('[data-card]').evaluateAll(cs => cs.map(c => c.dataset.card))
   const chips = async () => {
     await page.getByTitle('About', { exact: true }).click()

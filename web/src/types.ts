@@ -99,7 +99,7 @@ export interface ProcessInfo {
   disk_read_mbs: number; disk_write_mbs: number
 }
 export interface WifiInfo { ssid: string; rssi: number | null; tx_rate_mbps: number | null; channel: number | null }
-export interface FanMetrics { name: string; rpm: number; inferred?: boolean }
+export interface FanMetrics { name: string; rpm: number }
 export interface TempSensor { name: string; temp_c: number; group: string }
 export interface SelfMetrics { cpu_pct: number; rss_mb: number }
 export interface CollectorDiag { name: string; status: string; detail: string }

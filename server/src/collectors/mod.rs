@@ -332,44 +332,14 @@ impl CollectorSet {
         let selfmon = self.selfmon.sample(dt);
         diags.push(CollectorDiag { name: "self".into(), status: "ok".into(), detail: format!("cpu={:.1}% rss={:.0}MB", selfmon.cpu_pct, selfmon.rss_mb) });
 
-        // When SMC cannot read the fans (rare), infer the rpm from the CPU temperature and mark it inferred.
-        // A fanless machine gets no synthetic fans, so the front end hides the fan card.
+        // No fan reading means no fan data: the front end then shows no fan card. Nothing is estimated.
         let fanless = fans_fanless(smc_fanless, &self.device.model, &self.device.product_name);
-        let fans_inferred = fans.is_empty();
-        if fans_inferred && !fanless {
-            let t = cpu_temp.unwrap_or(42.0);
-            let pressure_boost = match mem.pressure.as_str() {
-                "fair" => 700.0,
-                "serious" => 2000.0,
-                "critical" => 3500.0,
-                _ => 0.0,
-            };
-            // Approximate M3 Max fan curve (rpm), starting at 40 °C: 40–55 °C 0→2200, 55–75 °C 2200→3800,
-            // 75–95 °C 3800→5200, above 95 °C 5800.
-            let base = if t < 40.0 {
-                0.0
-            } else if t < 55.0 {
-                (t - 40.0) / 15.0 * 2200.0
-            } else if t < 75.0 {
-                2200.0 + (t - 55.0) / 20.0 * 1600.0
-            } else if t < 95.0 {
-                3800.0 + (t - 75.0) / 20.0 * 1400.0
-            } else {
-                5800.0
-            };
-            let rpm = (base + pressure_boost).min(6000.0);
-            for i in 0..2 {
-                fans.push(FanMetrics { name: format!("Fan {}", i), rpm: rpm as u32, inferred: true });
-            }
-        }
-        diags.push(if !fans.is_empty() && !fans_inferred {
+        diags.push(if !fans.is_empty() {
             CollectorDiag { name: "fans".into(), status: "ok".into(), detail: format!("{} fans (SMC)", fans.len()) }
         } else if fanless {
             CollectorDiag { name: "fans".into(), status: "ok".into(), detail: if smc_fanless { "fanless (SMC has no fans)".into() } else { format!("fanless (by model: {})", if self.device.product_name.is_empty() { &self.device.model } else { &self.device.product_name }) } }
-        } else if fans_inferred {
-            CollectorDiag { name: "fans".into(), status: "degraded".into(), detail: "SMC fan keys unreadable; rpm inferred from CPU temp".into() }
         } else {
-            CollectorDiag { name: "fans".into(), status: "missing".into(), detail: "no fan keys (FNum=0?)".into() }
+            CollectorDiag { name: "fans".into(), status: "missing".into(), detail: "SMC fan keys unreadable".into() }
         });
 
         let mut all_temps = temps;
