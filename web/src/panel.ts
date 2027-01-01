@@ -10,6 +10,6 @@ export const IS_COMPACT = IS_PANEL || IS_GAUGE
 export const IN_APP = CAN_EDIT && new URLSearchParams(window.location.search).has('app')
 
 /** Asks the native side to act: the app intercepts the /__panel/<action> navigation, so the page stays where it is. */
-export function panelAction(action: 'open' | 'quit' | 'gauge' | 'full' | `size/${number}`) {
+export function panelAction(action: 'open' | 'quit' | 'gauge' | 'full' | 'github' | `size/${number}`) {
   window.location.href = `/__panel/${action}`
 }

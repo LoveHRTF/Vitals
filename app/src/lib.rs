@@ -552,6 +552,8 @@ fn fit_gauge(app: &AppHandle, wanted: f64) {
 /// intercepted and the page stays where it is.
 ///   open / full → show the main window (full also hides the floating window); gauge → switch to the floating window;
 ///   quit → exit; size/<height> → fit the floating window to its content (accepted from the floating window only).
+const PROJECT_URL: &str = "https://github.com/LoveHRTF/Vitals";
+
 fn run_page_action(app: &AppHandle, from: &str, action: &str) {
     if from == PANEL {
         if let Some(panel) = app.get_webview_window(PANEL) {
@@ -562,6 +564,10 @@ fn run_page_action(app: &AppHandle, from: &str, action: &str) {
         "open" => show_main(app),
         "quit" => app.exit(0),
         "gauge" => show_gauge(app),
+        // The page cannot leave the webview, so the project page opens in the default browser.
+        "github" => {
+            let _ = std::process::Command::new("/usr/bin/open").arg(PROJECT_URL).spawn();
+        }
         "full" => {
             if let Some(gauge) = app.get_webview_window(GAUGE) {
                 let _ = gauge.hide();

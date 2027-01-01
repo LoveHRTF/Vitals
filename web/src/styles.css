@@ -388,6 +388,8 @@ body {
 .kv { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; font-size: 13px; border-bottom: 1px solid var(--border); }
 .kv:last-child { border-bottom: none; }
 .kv .k { color: var(--text2); }
+.kv .about-link { color: var(--accent); text-decoration: none; }
+.kv .about-link:hover { text-decoration: underline; }
 .kv .v { font-variant-numeric: tabular-nums; text-align: right; word-break: break-all; }
 .copy-row { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
 .copy-row input {

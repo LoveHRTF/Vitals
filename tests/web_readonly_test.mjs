@@ -79,7 +79,11 @@ await withServer([], async ({ baseURL, browser, env, daemon, appKey }) => {
   await web.page.locator('.about-grid .diag-row').first().waitFor()
   assert.deepEqual(await web.page.locator('.about-grid [data-section]').evaluateAll(els => els.map(el => el.dataset.section)), ['mac', 'diagnostics'])
   assert.deepEqual(await web.page.locator('.about-grid h3').allTextContents(), ['This Mac', 'Collector diagnostics'])
-  assert.equal(await web.page.locator('.about-grid button, .about-grid input, .about-grid select, .about-grid a').count(), 0, 'nothing on the Info page changes anything')
+  const link = web.page.locator('.kv .about-link')
+  assert.equal(await link.getAttribute('href'), 'https://github.com/LoveHRTF/Vitals')
+  assert.equal(await link.getAttribute('target'), '_blank')
+  assert.match(await web.page.locator('.kv').last().textContent(), /GitHub/, 'the link is the last row')
+  assert.equal(await web.page.locator('.about-grid button, .about-grid input, .about-grid select, .about-grid a:not(.about-link)').count(), 0, 'nothing on the Info page changes anything')
   await web.page.waitForTimeout(5500) // one refresh of the page's polling
   assert.deepEqual(requests, [], 'the web page sends no request that changes anything')
   assert.deepEqual(web.errors, [])

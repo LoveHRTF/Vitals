@@ -4,6 +4,9 @@ import { isZh, tr } from '../i18n'
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { api, setToken, token, type AccessToken } from '../api'
 import { CAN_EDIT } from '../appKey'
+import { IN_APP, panelAction } from '../panel'
+
+const PROJECT_URL = 'https://github.com/LoveHRTF/Vitals'
 import { coresSummary } from '../cores'
 import { SERIES_GROUPS, seriesLabel, seriesOptions } from '../series'
 import { useStore } from '../store'
@@ -435,7 +438,14 @@ export function About() {
         </div>
         <div className="kv">
           <span className="k">{tr('Version', '版本')}</span>
-          <span className="v">Vitals 0.5.0 · build {config?.build ?? 'dev'} · vitalsd</span>
+          <span className="v">Vitals 1.0.0 · build {config?.build ?? 'dev'} · vitalsd</span>
+        </div>
+        <div className="kv">
+          <span className="k">GitHub</span>
+          <a
+            className="v about-link" href={PROJECT_URL} target="_blank" rel="noreferrer"
+            onClick={(e) => { if (IN_APP) { e.preventDefault(); panelAction('github') } }}
+          >github.com/LoveHRTF/Vitals</a>
         </div>
       </div>
 
