@@ -21,6 +21,8 @@ pub struct AppState {
     pub power: Arc<Mutex<crate::collectors::PowerState>>,
     /// Asks for an immediate powermetrics retry (after the sudoers rule is installed).
     pub power_wake: Arc<tokio::sync::Notify>,
+    /// Ends the sampler's current wait, so a new sampling interval applies at once.
+    pub sample_wake: tokio::sync::Notify,
     pub tx: broadcast::Sender<Frame>,
     pub started_ms: i64,
     pub mdns: Mutex<Option<crate::mdns::MdnsHandle>>,
@@ -119,6 +121,7 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
         collectors: Mutex::new(collectors),
         power: power.clone(),
         power_wake,
+        sample_wake: tokio::sync::Notify::new(),
         tx: tx.clone(),
         started_ms: chrono::Utc::now().timestamp_millis(),
         mdns: Mutex::new(None),
@@ -145,7 +148,7 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
         );
     }
 
-    // Tick loop: sample at 1 Hz, then feed the ring, the database and the WebSocket subscribers.
+    // Tick loop: sample at the configured interval, then feed the ring, the database and the WebSocket subscribers.
     {
         let st = state.clone();
         tokio::spawn(async move {
@@ -216,7 +219,19 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
                     });
                 }
 
-                tokio::time::sleep(tokio::time::Duration::from_millis(1000)).await;
+                let waiting = Instant::now();
+                loop {
+                    let interval = st.config.read().unwrap().sample_interval_s.max(1) as u64;
+                    let left = std::time::Duration::from_secs(interval).saturating_sub(waiting.elapsed());
+                    if left.is_zero() {
+                        break;
+                    }
+                    tokio::select! {
+                        _ = tokio::time::sleep(left) => break,
+                        // The interval changed: wait only what the new one still needs.
+                        _ = st.sample_wake.notified() => {}
+                    }
+                }
             }
         });
     }

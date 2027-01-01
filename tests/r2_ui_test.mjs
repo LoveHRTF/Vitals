@@ -13,7 +13,7 @@ await withUi(async page => {
   }
   const ids = () => page.locator('[data-card]').evaluateAll(cs => cs.map(c => c.dataset.card))
   const sub = id => card(id).locator('.card-sub').textContent()
-  const about = page.getByTitle('关于', { exact: true })
+  const about = page.getByTitle('设置', { exact: true })
   const menu = async id => {
     await card(id).hover()
     await card(id).locator('.card-menu-btn').click()
@@ -49,9 +49,9 @@ await withUi(async page => {
   assert.equal((await get('config')).language, 'en')
   assert.equal(await page.locator('.time-presets .active').textContent(), '5m')
   assert.equal(await page.getByText('Live', {exact:true}).count(), 0)
-  assert.deepEqual(await page.locator('.topbar .icon-btn').evaluateAll(bs => bs.map(b => b.title)), ['Floating window (always on top)', 'About'])
+  assert.deepEqual(await page.locator('.topbar .icon-btn').evaluateAll(bs => bs.map(b => b.title)), ['Floating window', 'Settings'])
   assert.equal((await page.request.get('/api/v1/hub/hosts')).status(), 404)
-  assert.equal(await card('mem').locator('.card-title').textContent(), 'Unified memory')
+  assert.match(await card('mem').locator('.card-title').textContent(), /^Unified memory(?: · .+)?$/)
   await cpu.locator('.card-title').click()
   const link = new URL(await modal.getByText('Export JSON').getAttribute('href'), page.url())
   assert.equal(Number(link.searchParams.get('to')) - Number(link.searchParams.get('from')), 300)
@@ -77,7 +77,7 @@ await withUi(async page => {
   assert.equal(await page.locator('.time-presets .active').textContent(), '5m')
   assert.equal(await page.locator('.custom-range').count(), 0)
   await reload()
-  assert.equal(await card('mem').locator('.card-title').textContent(), '统一内存')
+  assert.match(await card('mem').locator('.card-title').textContent(), /^统一内存(?: · .+)?$/)
   console.log('Current data, hardware and layout')
   const line = cpu.locator('.spark-plot path[fill="none"]').first()
   const initial = await line.getAttribute('d')
@@ -91,7 +91,7 @@ await withUi(async page => {
   const expected = ['cpu', 'mem', 'gpu', 'power', 'temp', ...(s.fans.length ? ['fan'] : []),
     ...disks.map(d => 'disk-' + d.name), 'net', ...(s.battery ? ['battery'] : []), 'proc']
   assert.deepEqual(await ids(), expected)
-  assert.deepEqual(await page.locator('.topbar .icon-btn').evaluateAll(bs => bs.map(b => b.title)), ['悬浮窗（始终在最前面）', '关于'])
+  assert.deepEqual(await page.locator('.topbar .icon-btn').evaluateAll(bs => bs.map(b => b.title)), ['悬浮窗', '设置'])
   assert.equal(await page.locator('.live-badge, .core-strip').count(), 0)
   assert.doesNotMatch(await page.locator('body').textContent(), /需 powermetrics|未授权SSID|台式机/)
   assert.ok(await page.locator('.time-presets').isVisible())
@@ -101,13 +101,33 @@ await withUi(async page => {
     assert.equal((await card(id).boundingBox()).width, gpu.width)
   }
   assert.ok(gpu.width > 500)
+  // Main cards use the disk's type scale even when the card spans two columns.
+  const mismatches = await page.evaluate(() => {
+    const disk = document.querySelector('[data-card^="disk-"]')
+    const errors = []
+    for (const [ref, selectors] of [
+      ['.card-title', '.card-title'], ['.card-value', '.card-value, .reading-number'],
+      ['.card-unit', '.card-unit, .reading-unit'], ['.card-sub', '.card-sub'],
+      ['.card-value-meta', '.cluster-values, .inline-stats, .reading-label, .airflow-values'],
+    ]) {
+      const source = disk.querySelector(ref)
+      if (!source) continue
+      const expected = getComputedStyle(source).fontSize
+      for (const el of document.querySelectorAll(selectors)) {
+        if (getComputedStyle(el).fontSize !== expected) errors.push([el.closest('.card').dataset.card, el.className, expected, getComputedStyle(el).fontSize])
+      }
+    }
+    return errors
+  })
+  assert.deepEqual(mismatches, [])
   for (const id of ['power', 'temp', 'proc', ...(s.fans.length ? ['fan'] : [])]) {
     const box = await card(id).boundingBox()
     assert.equal(box.height, gpu.height)
     if (['power', 'temp'].includes(id)) assert.equal(box.y, gpu.y)
   }
   assert.ok(await page.locator('.card-sub').evaluateAll(els => els.every(el => getComputedStyle(el).whiteSpace === 'nowrap')))
-  assert.match(await sub('cpu'), /load \d/)
+  assert.doesNotMatch(await sub('cpu'), /load/i)
+  assert.doesNotMatch(await sub('cpu'), /^\d+\.\d+ ·/, 'no load figure')
   if (s.cpu.freq_p_mhz != null) assert.match(await sub('cpu'), /\d+\.\d+ GHz/)
   if (s.cpu.proc_count) assert.match(await sub('cpu'), /\d+ 进程 \/ \d+ 线程/)
   assert.ok(await card('mem').locator('.mem-bar > span').count() >= 3)
@@ -133,7 +153,7 @@ await withUi(async page => {
   const types = [...s.device.core_types].sort((a, b) => a.level - b.level)
   assert.equal(await clusters.count(), types.length)
   for (const [i, type] of types.entries()) {
-    assert.match(await clusters.nth(i).textContent(), new RegExp(type.label + ' 集群 [0-9]+%'))
+    assert.match(await clusters.nth(i).textContent(), new RegExp(type.label + ' [0-9]+%'))
   }
   assert.doesNotMatch(await sub('cpu'), /集群| W|°C/)
   assert.equal(await sub('gpu'), '')
@@ -143,6 +163,14 @@ await withUi(async page => {
     assert.ok(await row.evaluate(el => {
       const meta = el.lastElementChild
       if (!meta?.matches('.inline-stats, .airflow-values')) return false
+      if (meta.matches('.inline-stats')) {
+        const spans = [...meta.querySelectorAll('span')]
+        const top = spans[0].getBoundingClientRect().top
+        if (!spans.every(span => {
+          const rect = span.getBoundingClientRect()
+          return rect.width > 0 && Math.abs(rect.top - top) < 1
+        })) return false
+      }
       if (meta.matches('.airflow-values')) {
         const labels = [...meta.querySelectorAll('.airflow-label')]
         const top = labels[0].getBoundingClientRect().top
@@ -153,7 +181,7 @@ await withUi(async page => {
         })) return false
       }
       const style = getComputedStyle(meta)
-      return el.scrollWidth <= el.clientWidth && style.fontSize === '12px' &&
+      return el.scrollWidth <= el.clientWidth && style.fontSize === '13px' &&
         style.color === getComputedStyle(el.nextElementSibling).color &&
         Math.abs(meta.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom) < 8
     }), id + ' secondary readings must fit at the end of the main row')
@@ -189,6 +217,15 @@ await withUi(async page => {
         parseFloat(getComputedStyle(meta).fontSize) < parseFloat(getComputedStyle(row).fontSize)
     }))
   }
+  // One-column cards must keep the same inline units and separator as the wide cards.
+  await page.request.post('/api/v1/config', { data: { card_sizes: { gpu: 0, cpu: 0 } } })
+  await reload()
+  await tier('gpu', 'small').waitFor()
+  for (const id of ['cpu', 'gpu']) {
+    if (await card(id).locator('.inline-stats').count()) await checkSecondary(id)
+  }
+  await page.request.post('/api/v1/config', { data: { card_sizes: {} } })
+  await reload()
   if (s.fans.length) {
     const paths = card('fan').locator('.spark-plot path[fill="none"][d]:not([d=""])')
     assert.equal(await paths.count(), s.fans.length)
@@ -209,8 +246,8 @@ await withUi(async page => {
   if (s.battery?.health_pct != null) assert.match(await sub('battery'), /健康 \d+%/)
   for (const id of ['cpu', 'mem', ...(s.gpu.util != null ? ['gpu'] : []), ...(s.battery?.pct != null ? ['battery'] : [])]) {
     // In the first seconds after the server starts the GPU does not have two valid points yet: wait for the chart
-    await card(id).locator('.spark-yaxis span').first().waitFor()
-    const labels = await card(id).locator('.spark-yaxis span').allTextContents()
+    const labels = await card(id).locator('.spark-yaxis:has(span)').evaluate(axis =>
+      [...axis.querySelectorAll('span')].map(span => span.textContent))
     assert.deepEqual(labels, id === 'mem' ? [s.mem.total_gb.toFixed(1) + ' GB', '0.0 GB'] : ['100%', '0%'], id)
     await countOf(card(id).locator('svg g line'), 6, id + ': grid lines')
     await countOf(card(id).locator('svg g line[stroke-dasharray]'), 4, id + ': dashed grid lines')

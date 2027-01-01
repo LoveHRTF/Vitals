@@ -1,4 +1,4 @@
-//! The collector set, sampled on a 1 Hz tick. Each collector degrades on its own: a failure affects only its card.
+//! The collector set, sampled once per tick (every `sample_interval_s` seconds). Each collector degrades on its own: a failure affects only its card.
 
 pub mod batt;
 mod command;

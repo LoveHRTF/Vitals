@@ -9,7 +9,13 @@ use std::path::PathBuf;
 pub enum Language {
     #[default]
     En,
+    Es,
+    Fr,
+    Ja,
+    Ko,
     Zh,
+    #[serde(rename = "zh-Hant")]
+    ZhHant,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -65,6 +71,9 @@ pub struct Config {
     /// Clicking the menu bar icon opens the status panel instead of the Open / Quit menu.
     #[serde(default)]
     pub tray_popover: bool,
+    /// Seconds between two samples: one of [`SAMPLE_INTERVALS`].
+    #[serde(default = "default_sample_interval", deserialize_with = "sample_interval_from")]
+    pub sample_interval_s: u32,
     /// Samples older than this many days are deleted.
     #[serde(default = "default_retention_days")]
     pub log_retention_days: u32,
@@ -191,6 +200,22 @@ fn default_cpu_mode() -> String {
     "total".to_string()
 }
 
+pub const SAMPLE_INTERVALS: [u32; 4] = [1, 2, 5, 10];
+
+fn default_sample_interval() -> u32 {
+    1
+}
+
+/// The allowed interval nearest to `secs`; a tie goes to the shorter one.
+pub fn snap_sample_interval(secs: u32) -> u32 {
+    SAMPLE_INTERVALS.into_iter().min_by_key(|s| s.abs_diff(secs)).unwrap()
+}
+
+// A hand-edited config file cannot set an interval the sampler does not support.
+fn sample_interval_from<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    Ok(snap_sample_interval(u32::deserialize(d)?))
+}
+
 fn default_retention_days() -> u32 {
     7
 }
@@ -217,6 +242,7 @@ impl Default for Config {
             toolbar_time_controls: true,
             tray_readout: false,
             tray_popover: false,
+            sample_interval_s: default_sample_interval(),
             log_retention_days: default_retention_days(),
             cpu_display_mode: default_cpu_mode(),
             theme: default_theme(),
@@ -339,6 +365,19 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sample_interval_defaults_to_one_second_and_snaps_to_an_allowed_value() {
+        let mut old = serde_json::to_value(Config::default()).unwrap();
+        old.as_object_mut().unwrap().remove("sample_interval_s");
+        let cfg: Config = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(cfg.sample_interval_s, 1);
+        for (given, kept) in [(0, 1), (1, 1), (2, 2), (3, 2), (4, 5), (5, 5), (7, 5), (8, 10), (10, 10), (3600, 10)] {
+            assert_eq!(snap_sample_interval(given), kept, "{given}");
+            old["sample_interval_s"] = given.into();
+            assert_eq!(serde_json::from_value::<Config>(old.clone()).unwrap().sample_interval_s, kept);
+        }
+    }
 
     #[test]
     fn theme_defaults_to_classic_for_configs_written_before_themes() {

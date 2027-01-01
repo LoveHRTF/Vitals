@@ -1,4 +1,5 @@
 // Types of the vitalsd API; they mirror server/src/types.rs
+export type Language = 'en' | 'es' | 'fr' | 'ja' | 'ko' | 'zh' | 'zh-Hant'
 
 export interface DeviceInfo {
   model: string
@@ -32,6 +33,7 @@ export interface DeviceInfo {
   gpu_cores?: number | null
   metal?: string
   memory_type?: string
+  memory_speed?: string
   memory_vendor?: string
   local_hostname?: string
   displays?: { name: string; pixels: string; hz: number | null; main: boolean; builtin: boolean }[]
@@ -148,7 +150,7 @@ export interface Annotation {
 }
 
 export interface ConfigResponse {
-  language: 'en' | 'zh'
+  language: Language
   build?: string
   port: number
   /** Effective value: the saved config, or --lan on this launch */
@@ -177,6 +179,8 @@ export interface ConfigResponse {
   tray_popover?: boolean
   /** Incremented on every save */
   rev?: number
+  /** Seconds between two samples: 1, 2, 5 or 10 (default 1) */
+  sample_interval_s?: number
   /** Days of history to keep (default 7); older samples are deleted */
   log_retention_days?: number
   /** total / type / core */

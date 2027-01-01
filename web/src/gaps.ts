@@ -1,14 +1,18 @@
 // History has no points while the app is closed or asleep. A line joined across such a gap
 // looks like real data, so charts break their lines where the sample interval shows a gap.
 
-/** Seconds between neighbours that count as a gap: 3× the median interval and at least 2 s more. Infinity with fewer than 3 points. */
+// The sampling interval is a setting (10 s at most) and one window can hold data from two settings,
+// so spacing up to two of the longest intervals is ordinary sampling, never a gap.
+const ORDINARY = 2 * 10 + 2
+
+/** Seconds between neighbours that count as a gap: 3× the median interval, at least 2 s more, and more than ordinary sampling. Infinity with fewer than 3 points. */
 export function gapThreshold(times: number[]): number {
   if (times.length < 3) return Infinity
   const steps: number[] = []
   for (let i = 1; i < times.length; i++) steps.push(times[i] - times[i - 1])
   steps.sort((a, b) => a - b)
   const median = steps[Math.floor(steps.length / 2)]
-  return Math.max(median * 3, median + 2)
+  return Math.max(median * 3, median + 2, ORDINARY)
 }
 
 export function splitAtGaps<P extends { t: number }>(points: P[]): P[][] {

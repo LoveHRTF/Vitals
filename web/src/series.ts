@@ -1,5 +1,6 @@
 // Every metric an extra-metric card can show. The picker in Settings and the dashboard cards
 // share this table. An id is the server's series name (/api/v1/history?series=…).
+import { currentLanguage, tr } from './i18n'
 import type { Snapshot } from './types'
 
 export type SeriesGroup = 'cpu' | 'gpu' | 'mem' | 'disk' | 'net' | 'power' | 'temp' | 'fan' | 'batt' | 'sys'
@@ -113,12 +114,14 @@ export function seriesInfo(id: string): SeriesInfo | null {
 type Device = Snapshot['device'] | undefined
 
 /** Display name. A per-level metric takes this Mac's name for the level (Super / Performance / Efficiency). */
-export function seriesLabel(info: SeriesInfo, device: Device, zh: boolean): string {
-  if (info.level == null) return zh ? info.zh : info.en
+export function seriesLabel(info: SeriesInfo, device: Device): string {
+  const fan = fanIndexOf(info.id)
+  if (fan != null) return tr('Fan {0} speed', '风扇 {0} 转速', fan + 1)
+  if (info.level == null) return tr(info.en, info.zh)
   const types = device?.core_types ?? []
   const type = types.find((t) => t.level === info.level)
-  const name = type ? (zh ? `${type.label} ` : `${type.name} `) : info.level === 0 ? 'P ' : info.level === 1 ? 'E ' : 'L2 '
-  return name + (zh ? info.zh : info.en)
+  const name = type ? (currentLanguage() === 'en' ? `${type.name} ` : `${type.label} `) : info.level === 0 ? 'P ' : info.level === 1 ? 'E ' : 'L2 '
+  return name + tr(info.en, info.zh)
 }
 
 /** Whether this Mac has the hardware for the metric. Without it the metric is not listed and gets no card. */
@@ -146,11 +149,11 @@ export function seriesOptions(snapshot: Snapshot | null | undefined): SeriesInfo
 }
 
 /** The large number on the card, and its unit. */
-export function seriesValue(info: SeriesInfo, raw: number | null | undefined, zh: boolean): { value: string | null; unit?: string } {
+export function seriesValue(info: SeriesInfo, raw: number | null | undefined): { value: string | null; unit?: string } {
   if (raw == null || !isFinite(raw)) return { value: null }
   if (info.states) {
     const s = info.states[Math.max(0, Math.min(info.states.length - 1, Math.round(raw)))]
-    return { value: zh ? s[1] : s[0] }
+    return { value: tr(...s) }
   }
   const v = raw * (info.scale ?? 1)
   const digits = info.digits ?? (Math.abs(v) >= 100 ? 0 : 2)

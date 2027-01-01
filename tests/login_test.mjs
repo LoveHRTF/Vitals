@@ -78,7 +78,7 @@ await withServer(['--require-token', '--token-value', token], async ({ baseURL, 
   assert.equal(new URL(page.url()).search, '')
 
   console.log('Tokens in settings: generate, show, delete')
-  await page.getByTitle('About', { exact: true }).click()
+  await page.getByTitle('Settings', { exact: true }).click()
   const tokens = page.locator('[data-section="tokens"]')
   const rows = tokens.locator('.token-row')
   await rows.first().waitFor()

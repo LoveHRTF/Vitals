@@ -1,5 +1,5 @@
 import { hueSat, palette, storedTheme } from './theme'
-import { tr } from './i18n'
+import { coreCount } from './i18n'
 // Core groups come from the server's device.core_types (runs of cores in CPU index order).
 // Nothing is assumed about how many core types there are or how they are ordered:
 //   M1–M4          the E run first, then P
@@ -104,10 +104,10 @@ export function coreColor(groups: CoreGroup[], i: number): string {
   return `hsl(${st.hue} ${st.sat}% ${l.toFixed(0)}%)`
 }
 
-/** "12 P + 4 E (16 total)" */
+/** "16 cores · 12 P + 4 E" */
 export function coresSummary(device: DeviceInfo | undefined | null): string {
   if (!device) return '—'
   const gs = byLevel(coreGroups(device, 0))
   const total = gs.reduce((s, g) => s + g.count, 0)
-  return `${gs.map((g) => `${g.count} ${g.label}`).join(' + ')} ${tr(`(${total} total)`, `（共 ${total}）`)}`
+  return `${coreCount(total)} · ${gs.map((g) => `${g.count} ${g.label}`).join(' + ')}`
 }

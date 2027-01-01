@@ -6,10 +6,10 @@ import { arrange, availableCards, listPatch, type Surface } from '../cards'
 import { tr } from '../i18n'
 import { useStore } from '../store'
 
-const SURFACES: { surface: Surface; en: string; zh: string; hintEn: string; hintZh: string }[] = [
-  { surface: 'main', en: 'Dashboard', zh: '主界面', hintEn: 'Dragging cards on the dashboard changes this order too.', hintZh: '在主界面上直接拖卡片，这里的顺序也跟着变。' },
-  { surface: 'panel', en: 'Menu bar panel', zh: '菜单栏面板', hintEn: 'The list that opens from the menu bar icon.', hintZh: '点菜单栏图标弹出的那一列。' },
-  { surface: 'gauge', en: 'Floating window', zh: '悬浮窗', hintEn: 'The small always-on-top window, opened from the button next to Settings.', hintZh: '设置按钮旁边的按钮打开的小窗，始终在最前面。' },
+const SURFACES: { surface: Surface; en: string; zh: string }[] = [
+  { surface: 'main', en: 'Dashboard', zh: '主界面' },
+  { surface: 'panel', en: 'Menu bar panel', zh: '菜单栏面板' },
+  { surface: 'gauge', en: 'Floating window', zh: '悬浮窗' },
 ]
 
 export function CardLists() {
@@ -26,7 +26,7 @@ export function CardLists() {
 
 type Drag = { id: string; from: number; to: number; dy: number; step: number; startY: number }
 
-function CardList({ surface, en, zh, hintEn, hintZh }: (typeof SURFACES)[number]) {
+function CardList({ surface, en, zh }: (typeof SURFACES)[number]) {
   const snapshot = useStore((s) => s.snapshot)
   const config = useStore((s) => s.config)
   const setConfig = useStore((s) => s.setConfig)
@@ -90,7 +90,6 @@ function CardList({ surface, en, zh, hintEn, hintZh }: (typeof SURFACES)[number]
   return (
     <div className="card-list" data-surface={surface}>
       <div className="card-list-title">{tr(en, zh)}</div>
-      <div className="hint card-list-hint">{tr(hintEn, hintZh)}</div>
       <ul ref={list} className={drag ? 'sorting' : ''}>
         {all.map((id, index) => {
           const label = labels.get(id) ?? id
@@ -104,7 +103,7 @@ function CardList({ surface, en, zh, hintEn, hintZh }: (typeof SURFACES)[number]
               onPointerUp={onPointerUp} onPointerCancel={() => update(null)}
             >
               <button
-                className="card-row-grip" aria-label={tr(`Reorder ${label}: arrow keys move it`, `调整“${label}”的位置：按上下方向键移动`)}
+                className="card-row-grip" aria-label={tr('Reorder {0}: arrow keys move it', '调整“{0}”的位置：按上下方向键移动', label)}
                 onKeyDown={(e) => {
                   if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
                   e.preventDefault()
@@ -118,7 +117,7 @@ function CardList({ surface, en, zh, hintEn, hintZh }: (typeof SURFACES)[number]
               <span className="card-row-name" title={label}>{label}</span>
               <button
                 className={`toggle ${shownHere ? 'on' : ''}`} aria-pressed={shownHere}
-                aria-label={tr(`Show ${label}`, `显示“${label}”`)} onClick={() => toggle(id)}
+                aria-label={tr('Show {0}', '显示“{0}”', label)} onClick={() => toggle(id)}
               >
                 <span className="knob" />
               </button>

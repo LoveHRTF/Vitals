@@ -1,5 +1,5 @@
 /* Liquid Glass.
-   Clear glass over a vivid wallpaper. The panes are almost untinted, so the colour behind them shows
+   Clear glass over a muted wallpaper. The panes are almost untinted, so the colour behind them shows
    through sharply; that is what separates this theme from Frosted Glass. Each pane reads as a thick lens:
    one thin, soft edge that is brightest at the top left and fades around the shape, with a faint cool
    fringe on the left and a warm one on the right, a curved highlight at the top and a caustic pooled
@@ -64,13 +64,13 @@
   --sheet: rgba(34, 34, 40, 0.9);
   --knob: linear-gradient(180deg, #ffffff, #e4e4ea);
   /* Wallpaper: a few colored glows. The top bar's veil covers the top strip with the window color. */
-  --ambient: 
-    radial-gradient(46% 56% at 2% 30%, rgba(10, 132, 255, 0.95), transparent 70%),
-    radial-gradient(44% 54% at 100% 26%, rgba(191, 90, 242, 0.9), transparent 70%),
-    radial-gradient(50% 50% at 76% 104%, rgba(20, 200, 150, 0.75), transparent 70%),
-    radial-gradient(44% 50% at 14% 106%, rgba(255, 55, 95, 0.78), transparent 70%),
-    radial-gradient(30% 34% at 46% 52%, rgba(255, 159, 10, 0.4), transparent 72%),
-    radial-gradient(60% 60% at 50% 50%, rgba(70, 60, 220, 0.5), transparent 75%);
+  --ambient:
+    radial-gradient(46% 56% at 2% 30%, rgba(33, 130, 227, 0.79), transparent 70%),
+    radial-gradient(44% 54% at 100% 26%, rgba(171, 96, 211, 0.73), transparent 70%),
+    radial-gradient(50% 50% at 76% 104%, rgba(37, 181, 141, 0.63), transparent 70%),
+    radial-gradient(44% 50% at 14% 106%, rgba(226, 69, 102, 0.64), transparent 70%),
+    radial-gradient(30% 34% at 46% 52%, rgba(224, 150, 36, 0.34), transparent 72%),
+    radial-gradient(60% 60% at 50% 50%, rgba(79, 72, 195, 0.41), transparent 75%);
 }
 
 :root[data-theme="glass"]:where([data-scheme="light"]) {
@@ -115,13 +115,13 @@
   --veil: rgba(242, 242, 247, 0.72);
   --sheet: rgba(250, 250, 253, 0.9);
   --knob: linear-gradient(180deg, #ffffff, #f4f4f8);
-  --ambient: 
-    radial-gradient(46% 56% at 2% 30%, rgba(0, 122, 255, 0.78), transparent 70%),
-    radial-gradient(44% 54% at 100% 26%, rgba(175, 82, 222, 0.72), transparent 70%),
-    radial-gradient(50% 50% at 76% 104%, rgba(30, 200, 150, 0.68), transparent 70%),
-    radial-gradient(44% 50% at 14% 106%, rgba(255, 55, 95, 0.6), transparent 70%),
-    radial-gradient(30% 34% at 46% 52%, rgba(255, 190, 40, 0.5), transparent 72%),
-    radial-gradient(60% 60% at 50% 50%, rgba(110, 120, 255, 0.35), transparent 75%);
+  --ambient:
+    radial-gradient(46% 56% at 2% 30%, rgba(41, 136, 237, 0.67), transparent 70%),
+    radial-gradient(44% 54% at 100% 26%, rgba(169, 101, 208, 0.61), transparent 70%),
+    radial-gradient(50% 50% at 76% 104%, rgba(54, 191, 151, 0.58), transparent 70%),
+    radial-gradient(44% 50% at 14% 106%, rgba(235, 81, 114, 0.51), transparent 70%),
+    radial-gradient(30% 34% at 46% 52%, rgba(238, 184, 67, 0.41), transparent 72%),
+    radial-gradient(60% 60% at 50% 50%, rgba(123, 133, 240, 0.29), transparent 75%);
 }
 
 :root[data-theme="glass"] .app { position: relative; background: var(--ambient), var(--bg); }

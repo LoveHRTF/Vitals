@@ -1,5 +1,5 @@
 //! Network: getifaddrs deltas. The macOS if_data counters are 32-bit (ifi_ibytes@40 / ifi_obytes@44);
-//! a wrapping_sub delta at the 1 Hz tick is exact as long as an interface moves less than 4 GB per tick.
+//! a wrapping_sub delta is exact as long as an interface moves less than 4 GB between two samples.
 
 use std::collections::BTreeMap;
 

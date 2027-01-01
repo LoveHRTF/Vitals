@@ -256,7 +256,7 @@ async fn snapshot(
     names.extend(fan_names.iter().map(String::as_str));
     snap.history = Some(crate::types::HistoryBlock {
         window_s: 300,
-        step_s: 1,
+        step_s: state.config.read().unwrap().sample_interval_s,
         series: state.ring.series(300, &names),
     });
     Json(snap).into_response()
@@ -468,6 +468,7 @@ struct ConfigPatch {
     toolbar_time_controls: Option<bool>,
     tray_readout: Option<bool>,
     tray_popover: Option<bool>,
+    sample_interval_s: Option<u32>,
     log_retention_days: Option<u32>,
     cpu_display_mode: Option<String>,
     theme: Option<String>,
@@ -509,6 +510,7 @@ fn config_response(state: &Arc<AppState>) -> axum::response::Response {
         "tray_readout": cfg.tray_readout,
         "tray_popover": cfg.tray_popover,
         "rev": state.config_rev.load(std::sync::atomic::Ordering::Relaxed),
+        "sample_interval_s": cfg.sample_interval_s,
         "log_retention_days": cfg.log_retention_days,
         "cpu_display_mode": cfg.cpu_display_mode,
         "theme": cfg.theme,
@@ -571,6 +573,13 @@ async fn post_config(
         }
         if let Some(cs) = patch.card_sizes {
             cfg.card_sizes = cs;
+        }
+        if let Some(secs) = patch.sample_interval_s {
+            let secs = crate::config::snap_sample_interval(secs);
+            if secs != cfg.sample_interval_s {
+                cfg.sample_interval_s = secs;
+                state.sample_wake.notify_one();
+            }
         }
         if let Some(rd) = patch.log_retention_days {
             cfg.log_retention_days = rd.max(1);

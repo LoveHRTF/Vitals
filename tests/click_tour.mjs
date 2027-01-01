@@ -66,7 +66,7 @@ await withUi(async page => {
     await close()
     await preset('5m')
 
-    const about = page.getByTitle('About', { exact: true })
+    const about = page.getByTitle('Settings', { exact: true })
     await about.click()
     await page.locator('.about-grid').waitFor()
     // Stub the clipboard so the test does not overwrite what the developer's machine holds.

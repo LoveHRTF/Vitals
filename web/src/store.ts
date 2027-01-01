@@ -59,6 +59,11 @@ export const useStore = create<VitalsStore>((set) => ({
   setAuth: (auth, info, note = null) => set((state) => ({ auth, authInfo: info === undefined ? state.authInfo : info, authNote: note })),
 }))
 
+/** Seconds between two samples, as set on the Mac. */
+export function sampleInterval(): number {
+  return useStore.getState().config?.sample_interval_s || 1
+}
+
 // Unix seconds
 export function currentRange(mode: TimeMode): { from: number; to: number } {
   const now = Math.floor(Date.now() / 1000)

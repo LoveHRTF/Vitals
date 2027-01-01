@@ -5,6 +5,7 @@ import type { Frame } from './types'
 let streamWs: WebSocket | null = null
 let streamRetry = 0
 let closed = false
+let retryTimer: ReturnType<typeof setTimeout> | undefined
 
 function connectStream() {
   if (closed) return
@@ -33,7 +34,7 @@ function connectStream() {
 
 function scheduleStream() {
   const delay = Math.min(30000, 1000 * 2 ** streamRetry++)
-  setTimeout(connectStream, delay)
+  retryTimer = setTimeout(connectStream, delay)
 }
 
 export function startWs() {
@@ -43,6 +44,13 @@ export function startWs() {
 
 export function stopWs() {
   closed = true
-  streamWs?.close()
+  clearTimeout(retryTimer)
+  if (streamWs) {
+    // Detach first: the close handler would schedule a reconnect that outlives a quick stop and start
+    streamWs.onclose = null
+    streamWs.onerror = null
+    streamWs.close()
+    useStore.getState().setWsConnected(false)
+  }
   streamWs = null
 }

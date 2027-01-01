@@ -30,8 +30,12 @@
   <div id="line">Starting…</div>
   <div id="status" aria-live="polite"></div>
 <script>
-  var zh = /^zh/i.test(navigator.language || '')
-  if (zh) { document.documentElement.lang = 'zh-CN'; document.getElementById('line').textContent = '正在启动…' }
+  const lang = window.vitalsLanguage || navigator.language || 'en'
+  const code = /^zh-(Hant|HK|TW|MO)/i.test(lang) ? 'zh-Hant' : lang.split('-')[0]
+  const starting = { en: 'Starting…', es: 'Iniciando…', fr: 'Démarrage…', ja: '起動中…', ko: '시작 중…', zh: '正在启动…', 'zh-Hant': '正在啟動…' }
+  document.documentElement.lang = starting[code] ? code : 'en'
+  document.getElementById('line').textContent = starting[code] || starting.en
+  document.querySelector('.spinner').setAttribute('aria-label', document.getElementById('line').textContent)
   window.vitalsStatus = function (text) { document.getElementById('status').textContent = text }
 </script>
 </body>

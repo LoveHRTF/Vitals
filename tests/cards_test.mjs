@@ -49,7 +49,8 @@ await withUi(async page => {
     // In a browser without Document Picture-in-Picture, a small window opens
     await page.evaluate(() => { delete window.documentPictureInPicture; Object.defineProperty(window, 'documentPictureInPicture', { value: undefined, configurable: true }) })
     const [popup] = await Promise.all([page.waitForEvent('popup'), buttons.first().click()])
-    await popup.waitForURL(/[?&]gauge=1/)
+    assert.equal(new URL(popup.url()).search, '', 'the floating window address has no parameter')
+    await popup.waitForFunction(() => document.title.includes(' · ') && !document.title.startsWith('Vitals'))
     await popup.locator('.app.gauge [data-card="power"]').waitFor()
     await popup.close()
   }
@@ -232,10 +233,10 @@ await withUi(async page => {
         stacked: items.every((r, i) => i === 0 || r.top >= items[i - 1].bottom),
         heights: items.map(r => Math.round(r.height)),
         overflow: document.documentElement.scrollWidth - innerWidth,
-        // In a row: title on the left, reading on the right, no overlap; the chart is below
+        // The panel's layout: title row, reading row, then the chart
         rows: [...document.querySelectorAll('.grid-item .card')].map(card => {
           const [title, value, chart] = [box(card.querySelector('.card-head')), box(card.querySelector('.card-value')), box(card.querySelector('.spark, .card-charts'))]
-          return { id: card.dataset.card, apart: title.right <= value.left + 1, sameRow: Math.abs((title.top + title.bottom) / 2 - (value.top + value.bottom) / 2) < 18, chartBelow: chart.top >= value.bottom - 1, chartHeight: Math.round(chart.height), inside: value.right <= box(card).right }
+          return { id: card.dataset.card, titleAbove: title.bottom <= value.top + 1, chartBelow: chart.top >= value.bottom - 1, chartHeight: Math.round(chart.height), inside: value.right <= box(card).right }
         }),
         readOnly: [...document.querySelectorAll('.card-menu, .card-resize')].filter(el => getComputedStyle(el).display !== 'none').length,
         foot: document.querySelectorAll('.panel-foot').length,
@@ -243,11 +244,11 @@ await withUi(async page => {
     })
     assert.deepEqual(layout.classes, [true, 'app panel gauge'])
     assert.ok(layout.oneColumn && layout.stacked, `${theme}: cards are stacked in one column`)
-    assert.ok(layout.heights.every(h => h >= 100 && h <= 130), `${theme}: compact cards (${layout.heights})`)
+    assert.ok(layout.heights.every(h => h >= 120 && h <= 150), `${theme}: compact cards (${layout.heights})`)
     assert.ok(layout.overflow <= 0, `${theme}: no horizontal overflow`)
     for (const r of layout.rows) {
-      assert.ok(r.apart && r.sameRow && r.inside, `${theme}: ${r.id} title and reading share a row without overlapping`)
-      assert.ok(r.chartBelow && r.chartHeight >= 40, `${theme}: ${r.id} chart fills the rest of the card (${r.chartHeight}px)`)
+      assert.ok(r.titleAbove && r.inside, `${theme}: ${r.id} title sits above the reading, as in the menu bar panel`)
+      assert.ok(r.chartBelow && r.chartHeight >= 24, `${theme}: ${r.id} chart fills the rest of the card (${r.chartHeight}px)`)
     }
     assert.deepEqual([layout.readOnly, layout.foot], [0, 0])
     // Read-only: a click on a card does not expand it
@@ -258,8 +259,12 @@ await withUi(async page => {
     assert.equal(await page.locator('.gauge-head .gauge-full').getAttribute('aria-label'), 'Full window')
   }
   {
-    // In a browser, "Full window" goes back to the dashboard
-    await Promise.all([page.waitForURL(url => !url.search.includes('gauge')), page.locator('.gauge-full').click()])
+    // In a browser, "Full window" opens the dashboard in a new tab and closes the floating window
+    const [full] = await Promise.all([page.context().waitForEvent('page'), page.locator('.gauge-full').click()])
+    await full.locator('.topbar').waitFor()
+    assert.equal(await full.locator('.app.gauge').count(), 0)
+    await full.close()
+    await page.goto('/')
     await page.locator('.topbar').waitFor()
   }
 

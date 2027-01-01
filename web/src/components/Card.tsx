@@ -168,14 +168,14 @@ export function MemBreakdownBar({ app, wired, compressed, cache, total }: {
   app: number; wired: number; compressed: number; cache: number; total: number
 }) {
   const segs = [
-    { v: app, label: 'App', color: 'var(--green)' },
-    { v: wired, label: 'Wired', color: 'var(--blue)' },
+    { v: app, label: tr('App', '应用'), color: 'var(--green)' },
+    { v: wired, label: tr('Wired', '联动'), color: 'var(--blue)' },
     { v: compressed, label: tr('Compressed', '压缩'), color: 'var(--amber)' },
     { v: cache, label: tr('Cache', '缓存'), color: 'var(--text2)' },
   ].filter((s) => s.v > 0.05)
   const used = app + wired + compressed
   return (
-    <div className="mem-bar" title={`App ${app.toFixed(1)} · Wired ${wired.toFixed(1)} · ${tr('Compressed', '压缩')} ${compressed.toFixed(1)} · ${tr('Cache', '缓存')} ${cache.toFixed(1)} GB`}>
+    <div className="mem-bar" title={`${tr('App', '应用')} ${app.toFixed(1)} · ${tr('Wired', '联动')} ${wired.toFixed(1)} · ${tr('Compressed', '压缩')} ${compressed.toFixed(1)} · ${tr('Cache', '缓存')} ${cache.toFixed(1)} GB`}>
       {segs.map((s, i) => (
         <span key={i} style={{ width: `${Math.min(100, (s.v / Math.max(total, 0.1)) * 100)}%`, background: s.color }} />
       ))}

@@ -4,7 +4,7 @@
 // the menu bar panel (`panel_order` / `panel_hidden`) and the floating window (`gauge_order` /
 // `gauge_hidden`). The dashboard and the settings page both go through here, so the list in
 // settings and the cards on the dashboard are the same order read two ways.
-import { isZh, tr } from './i18n'
+import { tr } from './i18n'
 import { seriesAvailable, seriesInfo, seriesLabel } from './series'
 import type { ConfigResponse, Snapshot } from './types'
 
@@ -12,7 +12,9 @@ export type Surface = 'main' | 'panel' | 'gauge'
 
 const query = new URLSearchParams(window.location.search)
 /** The surface this page is: `?panel=1` is the menu bar panel, `?gauge=1` the floating window */
-export const SURFACE: Surface = query.has('panel') ? 'panel' : query.has('gauge') ? 'gauge' : 'main'
+// A browser opens the floating window by window name, so its address carries no parameter.
+export const GAUGE_WINDOW = 'vitals-gauge'
+export const SURFACE: Surface = query.has('panel') ? 'panel' : query.has('gauge') || window.name === GAUGE_WINDOW ? 'gauge' : 'main'
 
 // Built-in order. `disk` stands for the disks: one card per disk on the dashboard, one merged
 // card (`disks`) on the two narrow surfaces.
@@ -44,11 +46,10 @@ export function availableCards(surface: Surface, snapshot: Snapshot | null | und
     if (snapshot && id === 'freq' && snapshot.cpu.freq_p_mhz == null) return []
     return [{ id, label: tr(...NAMES[id]) }]
   })
-  const zh = isZh()
   const extra = (config?.custom_series ?? []).flatMap((name): CardEntry[] => {
     const info = seriesInfo(name)
     if (!info || !seriesAvailable(name, snapshot)) return []
-    return [{ id: `custom-${name}`, label: seriesLabel(info, snapshot?.device, zh) }]
+    return [{ id: `custom-${name}`, label: seriesLabel(info, snapshot?.device) }]
   })
   const all = [...fixed, ...extra]
   if (surface !== 'gauge') return all

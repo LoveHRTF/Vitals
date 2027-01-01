@@ -16,6 +16,10 @@ path = "src/main.rs"
 name = "vitals-helper"
 path = "src/bin/vitals-helper.rs"
 
+[features]
+# A bundled debug app must be able to serve its UI without opening the source directory.
+embed-web = ["rust-embed/debug-embed"]
+
 [dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util", "process", "signal"] }
 axum = { version = "0.8", features = ["ws"] }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
-import { tr } from '../i18n'
+import { tr, locale } from '../i18n'
 import type { SsdInfo } from '../types'
 
 interface Attribute {
@@ -99,7 +99,7 @@ export function SmartDetails({ bsd, disk }: { bsd: string; disk?: SsdInfo }) {
     [tr('Interface version', '接口版本'), report?.nvme_version?.string ?? report?.sata_version?.string],
     [tr('Device type', '设备类型'), report?.device?.type],
     [tr('Form factor', '规格'), report?.form_factor?.name],
-    [tr('Capacity (bytes)', '容量 (字节)'), bytes?.toLocaleString('en-US')],
+    [tr('Capacity (bytes)', '容量 (字节)'), bytes?.toLocaleString(locale())],
     [tr('Logical block (bytes)', '逻辑块 (字节)'), report?.logical_block_size],
     [tr('Physical block (bytes)', '物理块 (字节)'), report?.physical_block_size],
     [tr('Rotation rate (rpm)', '转速 (rpm)'), report?.rotation_rate],
@@ -122,7 +122,7 @@ export function SmartDetails({ bsd, disk }: { bsd: string; disk?: SsdInfo }) {
         <span style={{ color: disk.overall === 'FAILED' ? 'var(--red)' : disk.overall === 'PASSED' ? 'var(--green)' : undefined }}>
           {' '}{disk.overall || tr('Status unavailable', '状态未知')}
         </span>
-        {stamp != null && <time>{new Date(stamp * 1000).toLocaleString(tr('en-US', 'zh-CN'))}</time>}
+        {stamp != null && <time>{new Date(stamp * 1000).toLocaleString(locale())}</time>}
       </div>
       <Fields rows={fields} />
       {log && <>

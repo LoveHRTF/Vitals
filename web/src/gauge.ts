@@ -1,5 +1,6 @@
 // Floating window: a small always-on-top window with a few charts. It is the same front end
 // with ?gauge=1; Settings → Cards → Floating window sets which cards it shows and their order.
+import { GAUGE_WINDOW } from './cards'
 import { IN_APP, panelAction } from './panel'
 
 const WIDTH = 340
@@ -21,24 +22,30 @@ export async function openGauge() {
       win.document.title = 'Vitals'
       win.document.body.style.cssText = 'margin:0;overflow:hidden;background:#000'
       const frame = win.document.createElement('iframe')
-      frame.src = '/?gauge=1'
+      frame.name = GAUGE_WINDOW
+      frame.src = '/'
       frame.style.cssText = 'display:block;border:0;width:100vw;height:100vh'
       win.document.body.append(frame)
       return
     } catch { /* denied by the user or the browser: fall back to a popup */ }
   }
-  window.open('/?gauge=1', 'vitals-gauge', `popup,width=${WIDTH},height=${HEIGHT}`)
+  window.open('/', GAUGE_WINDOW, `popup,width=${WIDTH},height=${HEIGHT}`)
 }
 
-/** False inside Picture-in-Picture, where the page is in an iframe and closing the window is the way back. */
-export const GAUGE_CAN_RETURN = window.parent === window
-
+/**
+ * Back to the full view. In a browser a page cannot bring the tab that opened it to the front,
+ * so the dashboard opens in a new tab and the floating window closes.
+ */
 export function leaveGauge() {
   if (IN_APP) { panelAction('full'); return }
-  if (window.opener && !window.opener.closed) {
-    try { window.opener.focus() } catch { /* the opener page is gone */ }
-    window.close()
+  const full = window.open('/', '_blank')
+  if (!full) {
+    // Blocked: turn this window into the dashboard.
+    window.name = ''
+    window.location.href = '/'
     return
   }
-  window.location.href = '/'
+  // In Picture-in-Picture the page is a frame; the window to close is the parent.
+  const own = window.parent !== window ? window.parent : window
+  own.close()
 }

@@ -133,6 +133,7 @@
 }
 :root[data-theme="classic"] .card .card-title { font-size: 12.5px; font-weight: 600; letter-spacing: 0.01em; }
 :root[data-theme="classic"] .card .card-value { letter-spacing: -0.028em; }
+:root[data-theme="classic"] .app:not(.panel) .card { --unit-size: 14px; }
 :root[data-theme="classic"] .card .card-unit { font-size: 14px; letter-spacing: 0; }
 :root[data-theme="classic"] .card .card-sub { opacity: 0.92; }
 :root[data-theme="classic"] .card-resize { --grip-inset: 6px; }

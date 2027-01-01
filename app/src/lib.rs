@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
+use vitalsd::config::Language;
 
 const TRAY_ICON_PNG: &[u8] = include_bytes!("../icons/tray-icon.png");
 
@@ -100,34 +101,35 @@ fn show_main(app: &AppHandle) {
     }
 }
 
-/// (config value, English name, Chinese name). The config values match vitalsd::config::THEMES.
-const THEMES: [(&str, &str, &str); 6] = [
-    ("classic", "Default", "默认"),
-    ("glass", "Liquid Glass", "液态玻璃"),
-    ("frosted", "Frosted Glass", "毛玻璃"),
-    ("skeuo", "Skeuomorphic", "拟物"),
-    ("metal", "Classic Metal", "经典金属"),
-    ("pink", "Sakura Pink", "樱花粉"),
+// Same order as the language picker in Settings.
+const LANGUAGES: [(Language, &str); 7] = [
+    (Language::En, "English"), (Language::Es, "Español"), (Language::Fr, "Français"),
+    (Language::Ja, "日本語"), (Language::Ko, "한국어"),
+    (Language::Zh, "简体中文"), (Language::ZhHant, "繁體中文"),
+];
+
+type Labels = [&'static str; LANGUAGES.len()];
+
+fn localized(lang: Language, labels: Labels) -> &'static str {
+    labels[LANGUAGES.iter().position(|(l, _)| *l == lang).unwrap_or(0)]
+}
+
+const LANGUAGE: Labels = ["Language", "Idioma", "Langue", "言語", "언어", "语言", "語言"];
+const APPEARANCE: Labels = ["Appearance", "Aspecto", "Apparence", "外観", "모양", "外观", "外觀"];
+const OPEN: Labels = ["Open Vitals", "Abrir Vitals", "Ouvrir Vitals", "Vitals を開く", "Vitals 열기", "打开 Vitals", "打開 Vitals"];
+const QUIT: Labels = ["Quit Vitals", "Salir de Vitals", "Quitter Vitals", "Vitals を終了", "Vitals 종료", "退出", "結束 Vitals"];
+
+const THEMES: [(&str, Labels); 6] = [
+    ("classic", ["Default", "Predeterminado", "Par défaut", "デフォルト", "기본", "默认", "預設"]),
+    ("glass", ["Liquid Glass", "Cristal líquido", "Verre liquide", "リキッドガラス", "리퀴드 글라스", "液态玻璃", "液態玻璃"]),
+    ("frosted", ["Frosted Glass", "Vidrio esmerilado", "Verre dépoli", "すりガラス", "반투명 유리", "毛玻璃", "霧面玻璃"]),
+    ("skeuo", ["Skeuomorphic", "Esqueumorfismo", "Skeuomorphisme", "スキューモーフィズム", "스큐어모피즘", "拟物", "擬物"]),
+    ("metal", ["Classic Metal", "Metal clásico", "Métal classique", "クラシックメタル", "클래식 메탈", "经典金属", "經典金屬"]),
+    ("pink", ["Sakura Pink", "Rosa cerezo", "Rose sakura", "桜色", "벚꽃 분홍", "樱花粉", "櫻花粉"]),
 ];
 
 /// Themes with a light palette only: the window is pinned to light.
 const LIGHT_ONLY: [&str; 1] = ["pink"];
-
-fn language_label(zh: bool) -> &'static str {
-    if zh { "语言" } else { "Language" }
-}
-
-fn appearance_label(zh: bool) -> &'static str {
-    if zh { "外观" } else { "Appearance" }
-}
-
-fn open_label(zh: bool) -> &'static str {
-    if zh { "打开 Vitals" } else { "Open Vitals" }
-}
-
-fn quit_label(zh: bool) -> &'static str {
-    if zh { "退出" } else { "Quit Vitals" }
-}
 
 /// Current theme and colour scheme. A system appearance change repaints the title bar and swaps the Dock icon from these.
 static WINDOW_THEME: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
@@ -176,6 +178,7 @@ fn apply_theme_everywhere(app: &AppHandle, theme: &str, scheme: &str) {
     }
     if let Some(panel) = app.get_webview_window(PANEL) {
         let _ = panel.set_theme(forced);
+        apply_panel_material(&panel, theme);
         let _ = panel.eval("window.dispatchEvent(new Event('vitals-config'))");
     }
     if let Some(gauge) = app.get_webview_window(GAUGE) {
@@ -247,11 +250,10 @@ type Item = MenuItem<tauri::Wry>;
 type Check = CheckMenuItem<tauri::Wry>;
 
 struct MenuSet {
-    english: Check,
-    chinese: Check,
+    languages: Vec<(Language, Check)>,
     language: Submenu<tauri::Wry>,
     appearance: Submenu<tauri::Wry>,
-    themes: Vec<(&'static str, &'static str, &'static str, Check)>,
+    themes: Vec<(&'static str, Labels, Check)>,
 }
 
 struct Menus {
@@ -261,41 +263,48 @@ struct Menus {
 }
 
 /// `prefix` keeps the item ids of the two copies (app menu bar, tray icon menu) distinct.
-fn menu_set(app: &AppHandle, prefix: &str, zh: bool, theme: &str) -> tauri::Result<MenuSet> {
-    let english = CheckMenuItem::with_id(app, format!("{prefix}lang-en"), "English", true, !zh, None::<&str>)?;
-    let chinese = CheckMenuItem::with_id(app, format!("{prefix}lang-zh"), "简体中文", true, zh, None::<&str>)?;
-    let language = Submenu::with_items(app, language_label(zh), true, &[&english, &chinese])?;
-    let appearance = Submenu::new(app, appearance_label(zh), true)?;
-    let mut themes = Vec::new();
-    for (id, en, cn) in THEMES {
-        let item = CheckMenuItem::with_id(app, format!("{prefix}theme-{id}"), if zh { cn } else { en }, true, theme == id, None::<&str>)?;
-        appearance.append(&item)?;
-        themes.push((id, en, cn, item));
+fn menu_set(app: &AppHandle, prefix: &str, lang: Language, theme: &str) -> tauri::Result<MenuSet> {
+    let language = Submenu::new(app, localized(lang, LANGUAGE), true)?;
+    let mut languages = Vec::new();
+    for (code, name) in LANGUAGES {
+        let key = serde_json::json!(code);
+        let id = format!("{prefix}lang-{}", key.as_str().unwrap());
+        let item = CheckMenuItem::with_id(app, id, name, true, lang == code, None::<&str>)?;
+        language.append(&item)?;
+        languages.push((code, item));
     }
-    Ok(MenuSet { english, chinese, language, appearance, themes })
+    let appearance = Submenu::new(app, localized(lang, APPEARANCE), true)?;
+    let mut themes = Vec::new();
+    for (id, labels) in THEMES {
+        let item = CheckMenuItem::with_id(app, format!("{prefix}theme-{id}"), localized(lang, labels), true, theme == id, None::<&str>)?;
+        appearance.append(&item)?;
+        themes.push((id, labels, item));
+    }
+    Ok(MenuSet { languages, language, appearance, themes })
 }
 
 impl Menus {
-    fn sync(&self, zh: bool, theme: &str) {
+    fn sync(&self, lang: Language, theme: &str) {
         for set in &self.sets {
-            let _ = set.english.set_checked(!zh);
-            let _ = set.chinese.set_checked(zh);
-            let _ = set.language.set_text(language_label(zh));
-            let _ = set.appearance.set_text(appearance_label(zh));
-            for (id, en, cn, item) in &set.themes {
+            for (code, item) in &set.languages {
+                let _ = item.set_checked(lang == *code);
+            }
+            let _ = set.language.set_text(localized(lang, LANGUAGE));
+            let _ = set.appearance.set_text(localized(lang, APPEARANCE));
+            for (id, labels, item) in &set.themes {
                 let _ = item.set_checked(theme == *id);
-                let _ = item.set_text(if zh { *cn } else { *en });
+                let _ = item.set_text(localized(lang, *labels));
             }
         }
-        let _ = self.open_item.set_text(open_label(zh));
-        let _ = self.quit_item.set_text(quit_label(zh));
+        let _ = self.open_item.set_text(localized(lang, OPEN));
+        let _ = self.quit_item.set_text(localized(lang, QUIT));
     }
 }
 
 /// The config values that the native side follows.
 #[derive(Clone, PartialEq, Debug)]
 struct Settings {
-    zh: bool,
+    lang: Language,
     theme: String,
     scheme: String,
     dock: bool,
@@ -303,12 +312,12 @@ struct Settings {
 
 impl Settings {
     fn from_config(cfg: &vitalsd::Config) -> Self {
-        Self { zh: cfg.language == vitalsd::config::Language::Zh, theme: cfg.theme.clone(), scheme: cfg.color_scheme.clone(), dock: cfg.dock_icon }
+        Self { lang: cfg.language, theme: cfg.theme.clone(), scheme: cfg.color_scheme.clone(), dock: cfg.dock_icon }
     }
 
     fn from_json(cfg: &serde_json::Value) -> Option<Self> {
         Some(Self {
-            zh: cfg["language"] == "zh",
+            lang: serde_json::from_value(cfg["language"].clone()).unwrap_or_default(),
             theme: cfg["theme"].as_str()?.to_string(),
             scheme: cfg["color_scheme"].as_str().unwrap_or("auto").to_string(),
             dock: cfg["dock_icon"].as_bool().unwrap_or(true),
@@ -319,7 +328,7 @@ impl Settings {
 /// Must run on the main thread.
 fn apply_settings(app: &AppHandle, settings: &Settings) {
     if let Some(menus) = app.try_state::<Menus>() {
-        menus.sync(settings.zh, &settings.theme);
+        menus.sync(settings.lang, &settings.theme);
     }
     apply_theme_everywhere(app, &settings.theme, &settings.scheme);
     set_dock_icon_visible(app, settings.dock);
@@ -327,13 +336,12 @@ fn apply_settings(app: &AppHandle, settings: &Settings) {
 
 fn on_setting_menu(app: &AppHandle, id: &str) {
     let id = id.strip_prefix("tray:").unwrap_or(id);
-    let patch = match id {
-        "lang-en" => serde_json::json!({ "language": "en" }),
-        "lang-zh" => serde_json::json!({ "language": "zh" }),
-        _ => match id.strip_prefix("theme-") {
-            Some(theme) => serde_json::json!({ "theme": theme }),
-            None => return,
-        },
+    let patch = if let Some(code) = id.strip_prefix("lang-") {
+        serde_json::json!({ "language": code })
+    } else if let Some(theme) = id.strip_prefix("theme-") {
+        serde_json::json!({ "theme": theme })
+    } else {
+        return;
     };
     // Use what the server saved. If the save failed, the menus go back to the state on disk.
     let settings = match set_config(patch) {
@@ -395,7 +403,9 @@ fn ensure_panel(app: &AppHandle) -> Option<tauri::WebviewWindow> {
         .map_err(|err| eprintln!("Could not create the status panel: {err}"))
         .ok()?;
     let cfg = vitalsd::Config::load();
-    let _ = window.set_theme(forced_appearance(&cfg.theme, &cfg.color_scheme));
+    let forced = forced_appearance(&cfg.theme, &cfg.color_scheme);
+    let _ = window.set_theme(forced);
+    apply_panel_material(&window, &cfg.theme);
     let panel = window.clone();
     window.on_window_event(move |event| {
         if let tauri::WindowEvent::Focused(false) = event {
@@ -473,6 +483,33 @@ fn gauge_height(wanted: f64, work_height: f64) -> f64 {
     wanted.clamp(GAUGE_MIN.1, most)
 }
 
+/// A loaded page is most of what a window costs (60 MB and more for this one), so a floating window that has been
+/// put away for this long is destroyed. `ensure_gauge` makes it again, in the same place, when it is next opened.
+const GAUGE_IDLE: std::time::Duration = std::time::Duration::from_secs(60);
+/// When "back to the full window" hid the floating window. None while it is open, or after it is destroyed.
+static GAUGE_PUT_AWAY: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+/// Position and size of the destroyed floating window, for the next one.
+static GAUGE_FRAME: std::sync::Mutex<Option<(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>)>> = std::sync::Mutex::new(None);
+
+/// The tray thread calls this every 2 s.
+fn release_idle_gauge(app: &AppHandle) {
+    if !GAUGE_PUT_AWAY.lock().unwrap().is_some_and(|at| at.elapsed() >= GAUGE_IDLE) {
+        return;
+    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        // Windows are shown on this thread, so the check and the destroy cannot be split by `show_gauge`.
+        if GAUGE_PUT_AWAY.lock().unwrap().take().is_none() {
+            return;
+        }
+        let Some(window) = handle.get_webview_window(GAUGE) else { return };
+        if let (Ok(position), Ok(size)) = (window.outer_position(), window.inner_size()) {
+            *GAUGE_FRAME.lock().unwrap() = Some((position, size));
+        }
+        let _ = window.destroy();
+    });
+}
+
 fn ensure_gauge(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     if let Some(window) = app.get_webview_window(GAUGE) {
         return Some(window);
@@ -512,6 +549,10 @@ fn ensure_gauge(app: &AppHandle) -> Option<tauri::WebviewWindow> {
         let (x, y) = gauge_origin(work, (size.width as f64, size.height as f64), m.scale_factor());
         let _ = window.set_position(tauri::PhysicalPosition::new(x as i32, y as i32));
     }
+    if let Some((position, size)) = GAUGE_FRAME.lock().unwrap().take() {
+        let _ = window.set_size(size);
+        let _ = window.set_position(position);
+    }
     let handle = window.clone();
     window.on_window_event(move |event| {
         if let tauri::WindowEvent::ThemeChanged(appearance) = event {
@@ -524,6 +565,7 @@ fn ensure_gauge(app: &AppHandle) -> Option<tauri::WebviewWindow> {
 
 fn show_gauge(app: &AppHandle) {
     let Some(window) = ensure_gauge(app) else { return };
+    *GAUGE_PUT_AWAY.lock().unwrap() = None;
     if let Some(main) = app.get_webview_window("main") {
         let _ = main.hide();
     }
@@ -571,6 +613,7 @@ fn run_page_action(app: &AppHandle, from: &str, action: &str) {
         "full" => {
             if let Some(gauge) = app.get_webview_window(GAUGE) {
                 let _ = gauge.hide();
+                *GAUGE_PUT_AWAY.lock().unwrap() = Some(std::time::Instant::now());
             }
             show_main(app);
         }
@@ -604,12 +647,34 @@ fn paint_title_bar(window: &tauri::WebviewWindow, theme: &str, appearance: Optio
     let _ = window.set_background_color(color);
 }
 
+fn panel_material(theme: &str) -> Option<tauri::utils::config::WindowEffectsConfig> {
+    use tauri::window::{Effect, EffectState, EffectsBuilder};
+
+    // Match the panel's CSS corners. Liquid Glass falls back to vibrancy on older macOS.
+    let effects = EffectsBuilder::new().state(EffectState::Active);
+    match theme {
+        "glass" => Some(effects.effects([Effect::LiquidGlassRegular, Effect::Sidebar]).radius(18.0).build()),
+        // Sidebar and the window-background materials read as a solid sheet here; the HUD material keeps the
+        // blurred desktop visible.
+        "frosted" => Some(effects.effect(Effect::HudWindow).radius(8.0).build()),
+        _ => None,
+    }
+}
+
+fn apply_panel_material(panel: &tauri::WebviewWindow, theme: &str) {
+    if let Err(err) = panel.set_effects(panel_material(theme)) {
+        eprintln!("Could not update panel material: {err}");
+    }
+}
+
 pub fn run() {
+    let startup_language = serde_json::json!(vitalsd::Config::load().language);
     tauri::Builder::default()
         // Page → native actions (see run_page_action). The main window comes from tauri.conf.json and cannot take
         // its own navigation callback, so a plugin intercepts /__panel/<action> on every window.
         .plugin(
             tauri::plugin::Builder::<tauri::Wry, ()>::new("vitals-actions")
+                .js_init_script(format!("if (location.pathname === '/splash.html') window.vitalsLanguage = {startup_language}"))
                 .on_navigation(|webview, url| match url.path().strip_prefix("/__panel/") {
                     Some(action) => {
                         run_page_action_later(webview.app_handle(), webview.label(), action);
@@ -639,11 +704,11 @@ pub fn run() {
             // The window shows the bundled splash page (splash.html in tauri.conf.json) and
             // open_when_server_is_ready navigates once the server answers.
             let cfg = vitalsd::Config::load();
-            let zh = cfg.language == vitalsd::config::Language::Zh;
+            let lang = cfg.language;
             let handle = app.handle().clone();
-            let open_item = MenuItem::with_id(app, "open", open_label(zh), true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", quit_label(zh), true, None::<&str>)?;
-            let tray_set = menu_set(&handle, "tray:", zh, &cfg.theme)?;
+            let open_item = MenuItem::with_id(app, "open", localized(lang, OPEN), true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", localized(lang, QUIT), true, None::<&str>)?;
+            let tray_set = menu_set(&handle, "tray:", lang, &cfg.theme)?;
             let menu = Menu::with_items(app, &[
                 &open_item,
                 &PredefinedMenuItem::separator(app)?,
@@ -654,7 +719,7 @@ pub fn run() {
             ])?;
 
             // App menu bar: keep the system Edit / Window / Help menus and their shortcuts; Language and Appearance go last.
-            let app_set = menu_set(&handle, "", zh, &cfg.theme)?;
+            let app_set = menu_set(&handle, "", lang, &cfg.theme)?;
             let main_menu = Menu::default(app.handle())?;
             main_menu.append(&app_set.language)?;
             main_menu.append(&app_set.appearance)?;
@@ -728,6 +793,7 @@ pub fn run() {
                     let mut applied = startup.clone();
                     loop {
                         std::thread::sleep(std::time::Duration::from_secs(2));
+                        release_idle_gauge(&handle);
                         let config = http("GET", "/api/v1/config", None)
                             .ok()
                             .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok());
@@ -789,7 +855,7 @@ pub fn run() {
             if !std::env::args().any(|arg| arg == "--serve") {
                 show_main(app.handle());
             }
-            open_when_server_is_ready(app.handle().clone(), port, zh);
+            open_when_server_is_ready(app.handle().clone(), port, lang);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -825,21 +891,39 @@ enum Startup {
 
 /// Text for the splash page. `waited` is the seconds waited so far; `error` is why the server last failed to start.
 /// Empty for the first few seconds.
-fn startup_status(state: Startup, waited: u64, error: Option<&str>, port: u16, zh: bool) -> String {
-    match (error, state) {
-        (Some(err), _) if zh => format!("本机服务启动失败：{err}。每 2 秒重试一次。"),
-        (Some(err), _) => format!("The local service could not start: {err}. Retrying every 2 seconds."),
-        (None, _) if waited < 4 => String::new(),
-        (None, Startup::PortBusy) if zh => format!("端口 {port} 正被另一个程序占用，Vitals 在等它空出来。退出那个程序后这里会自动继续。"),
-        (None, Startup::PortBusy) => format!("Port {port} is in use by another program. Vitals continues as soon as it is free."),
-        (None, Startup::Starting) if zh => format!("本机服务还在启动，已等待 {waited} 秒。"),
-        (None, Startup::Starting) => format!("The local service is still starting ({waited} s)."),
+fn startup_status(state: Startup, waited: u64, error: Option<&str>, port: u16, lang: Language) -> String {
+    if let Some(err) = error {
+        return localized(lang, [
+            "The local service could not start: {}. Retrying every 2 seconds.",
+            "El servicio local no pudo iniciarse: {}. Se reintentará cada 2 segundos.",
+            "Échec du démarrage du service local : {}. Nouvel essai toutes les 2 secondes.",
+            "ローカルサービスを起動できませんでした：{}。2 秒ごとに再試行します。",
+            "로컬 서비스 시작 실패: {}. 2초마다 다시 시도합니다.",
+            "本机服务启动失败：{}。每 2 秒重试一次。", "本機服務啟動失敗：{}。每 2 秒重試一次。",
+        ]).replace("{}", err);
+    }
+    if waited < 4 { return String::new(); }
+    match state {
+        Startup::PortBusy => localized(lang, [
+            "Port {} is in use by another program. Vitals continues as soon as it is free.",
+            "El puerto {} está ocupado. Vitals continuará cuando quede libre.",
+            "Le port {} est occupé. Vitals reprendra dès qu’il sera libre.",
+            "ポート {} が使用中です。空き次第、起動を続けます。",
+            "포트 {} 사용 중입니다. 포트가 비면 자동으로 계속합니다.",
+            "端口 {} 正被另一个程序占用，Vitals 在等它空出来。退出那个程序后这里会自动继续。",
+            "連接埠 {} 正由其他程式使用。釋出後 Vitals 會自動繼續。",
+        ]).replace("{}", &port.to_string()),
+        Startup::Starting => localized(lang, [
+            "The local service is still starting ({} s).", "Iniciando el servicio local ({} s).",
+            "Démarrage du service local ({} s).", "ローカルサービスを起動中（{} 秒）。",
+            "로컬 서비스 시작 중 ({}초).", "本机服务还在启动，已等待 {} 秒。", "本機服務啟動中，已等候 {} 秒。",
+        ]).replace("{}", &waited.to_string()),
     }
 }
 
 /// Waits in the background until the in-process server answers, then navigates the main window from the splash page
 /// to the real UI. There is no time limit, so a slow start never leaves a dead page.
-fn open_when_server_is_ready(app: AppHandle, port: u16, zh: bool) {
+fn open_when_server_is_ready(app: AppHandle, port: u16, lang: Language) {
     std::thread::spawn(move || {
         let started = std::time::Instant::now();
         let mut shown = String::new();
@@ -856,7 +940,7 @@ fn open_when_server_is_ready(app: AppHandle, port: u16, zh: bool) {
             }
             let state = if answer.is_ok() { Startup::PortBusy } else { Startup::Starting };
             let error = SERVER_ERROR.lock().unwrap().clone();
-            let status = startup_status(state, started.elapsed().as_secs(), error.as_deref(), port, zh);
+            let status = startup_status(state, started.elapsed().as_secs(), error.as_deref(), port, lang);
             if status != shown {
                 if let (Some(window), Ok(text)) = (app.get_webview_window("main"), serde_json::to_string(&status)) {
                     let _ = window.eval(format!("window.vitalsStatus && window.vitalsStatus({text})"));
@@ -914,8 +998,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn menu_languages_match_saved_settings_and_have_labels() {
+        let codes = ["en", "es", "fr", "ja", "ko", "zh", "zh-Hant"];
+        for ((lang, name), code) in LANGUAGES.into_iter().zip(codes) {
+            assert_eq!(serde_json::json!(lang), code);
+            let cfg = serde_json::json!({ "language": code, "theme": "classic" });
+            assert_eq!(Settings::from_json(&cfg).unwrap().lang, lang);
+            assert!(!name.is_empty());
+            for labels in [LANGUAGE, APPEARANCE, OPEN, QUIT].into_iter().chain(THEMES.map(|(_, labels)| labels)) {
+                assert!(!localized(lang, labels).is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn appearance_menu_lists_the_themes_in_the_agreed_order() {
-        let order: Vec<&str> = THEMES.iter().map(|(id, _, _)| *id).collect();
+        let order: Vec<&str> = THEMES.iter().map(|(id, _)| *id).collect();
         assert_eq!(order, ["classic", "glass", "frosted", "skeuo", "metal", "pink"]);
         // Every theme the server accepts is in the menu, and nothing else
         let mut ours = order.clone();
@@ -956,10 +1054,22 @@ mod tests {
     }
 
     #[test]
+    fn panel_uses_native_materials_only_for_glass_themes() {
+        use tauri::window::Effect;
+        let glass = panel_material("glass").unwrap();
+        assert_eq!(glass.effects, [Effect::LiquidGlassRegular, Effect::Sidebar]);
+        assert_eq!(glass.radius, Some(18.0));
+        let frosted = panel_material("frosted").unwrap();
+        assert_eq!(frosted.effects, [Effect::HudWindow]);
+        assert_eq!(frosted.radius, Some(8.0));
+        assert!(panel_material("classic").is_none());
+    }
+
+    #[test]
     fn every_theme_has_its_own_dock_icon() {
         let png = [0x89, b'P', b'N', b'G'];
         let mut seen = std::collections::HashSet::new();
-        for (id, _, _) in THEMES {
+        for (id, _) in THEMES {
             assert!(DOCK_ICONS.iter().any(|(name, _, _)| *name == id), "{id} has no Dock icon");
             for dark in [true, false] {
                 let icon = dock_icon_png(id, dark);
@@ -977,13 +1087,13 @@ mod tests {
         let cfg = serde_json::json!({ "language": "zh", "theme": "skeuo", "color_scheme": "dark", "dock_icon": false });
         assert_eq!(
             Settings::from_json(&cfg),
-            Some(Settings { zh: true, theme: "skeuo".into(), scheme: "dark".into(), dock: false })
+            Some(Settings { lang: Language::Zh, theme: "skeuo".into(), scheme: "dark".into(), dock: false })
         );
         // A reply from an older server lacks the new fields: follow the system, show the Dock icon
         let old = serde_json::json!({ "language": "en", "theme": "glass" });
         assert_eq!(
             Settings::from_json(&old),
-            Some(Settings { zh: false, theme: "glass".into(), scheme: "auto".into(), dock: true })
+            Some(Settings { lang: Language::En, theme: "glass".into(), scheme: "auto".into(), dock: true })
         );
         assert_eq!(Settings::from_json(&serde_json::json!({ "error": "busy" })), None);
     }
@@ -993,15 +1103,15 @@ mod tests {
 
     #[test]
     fn startup_page_stays_quiet_at_first_then_says_why_it_is_waiting() {
-        assert_eq!(startup_status(Startup::Starting, 2, None, 8787, false), "");
-        assert_eq!(startup_status(Startup::PortBusy, 2, None, 8787, true), "");
-        assert!(startup_status(Startup::Starting, 12, None, 8787, false).contains("12 s"));
-        assert!(startup_status(Startup::Starting, 12, None, 8787, true).contains("12 秒"));
-        assert!(startup_status(Startup::PortBusy, 12, None, 8787, false).contains("Port 8787 is in use"));
-        assert!(startup_status(Startup::PortBusy, 12, None, 8787, true).contains("端口 8787"));
+        assert_eq!(startup_status(Startup::Starting, 2, None, 8787, Language::En), "");
+        assert_eq!(startup_status(Startup::PortBusy, 2, None, 8787, Language::Zh), "");
+        assert!(startup_status(Startup::Starting, 12, None, 8787, Language::En).contains("12 s"));
+        assert!(startup_status(Startup::Starting, 12, None, 8787, Language::Zh).contains("12 秒"));
+        assert!(startup_status(Startup::PortBusy, 12, None, 8787, Language::En).contains("Port 8787 is in use"));
+        assert!(startup_status(Startup::PortBusy, 12, None, 8787, Language::Zh).contains("端口 8787"));
         // A server error is shown at once
-        assert!(startup_status(Startup::Starting, 0, Some("disk full"), 8787, false).contains("disk full"));
-        assert!(startup_status(Startup::PortBusy, 0, Some("磁盘已满"), 8787, true).contains("磁盘已满"));
+        assert!(startup_status(Startup::Starting, 0, Some("disk full"), 8787, Language::En).contains("disk full"));
+        assert!(startup_status(Startup::PortBusy, 0, Some("磁盘已满"), 8787, Language::Zh).contains("磁盘已满"));
     }
 
     #[test]

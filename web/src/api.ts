@@ -75,7 +75,7 @@ export interface AuthInfo {
   lan: boolean
   theme: string
   color_scheme: string
-  language: 'en' | 'zh'
+  language: ConfigResponse['language']
 }
 
 /** An access token as listed in Settings. Only this Mac can read them. */

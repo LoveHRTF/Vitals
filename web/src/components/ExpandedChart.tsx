@@ -1,4 +1,4 @@
-import { tr } from '../i18n'
+import { locale, tr } from '../i18n'
 // Expanded card view (uPlot). Quantities with different units get stacked charts on a shared
 // x axis, not a dual axis.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -80,7 +80,7 @@ const chartDefinitions = (): Record<string, ChartBlock[]> => {
       { name: 'mem.swap_gb', label: tr('Swap', '交换'), color: BLUE, unit: 'GB', fmt: fmtGb },
     ], height: 180, zeroBase: true },
     { title: tr('Memory breakdown', '内存分解'), series: [
-      { name: 'mem.app_gb', label: 'App', color: GREEN, unit: 'GB', fmt: fmtGb },
+      { name: 'mem.app_gb', label: tr('App', '应用'), color: GREEN, unit: 'GB', fmt: fmtGb },
       { name: 'mem.wired_gb', label: tr('Wired', '联动'), color: BLUE, unit: 'GB', fmt: fmtGb },
       { name: 'mem.compressed_gb', label: tr('Compressed', '压缩'), color: AMBER, unit: 'GB', fmt: fmtGb },
       { name: 'mem.cache_gb', label: tr('Cache', '缓存'), color: VIOLET, unit: 'GB', fmt: fmtGb },
@@ -308,7 +308,7 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
               if (multiDay) return `${d.getMonth() + 1}/${d.getDate()} ${p2(d.getHours())}:00`
               // "10:01:00 PM" does not fit a phone width: use 24-hour time and drop the seconds on whole minutes
               if (narrow) return `${p2(d.getHours())}:${p2(d.getMinutes())}${d.getSeconds() ? `:${p2(d.getSeconds())}` : ''}`
-              return d.toLocaleTimeString(tr('en-US', 'zh-CN'))
+              return d.toLocaleTimeString(locale())
             }),
           },
           {
@@ -416,7 +416,7 @@ function ChartBlockView({ block, from, to, annotations, onZoom, onAddPoint, onAd
         {legends.map(({ s, min, max, avg }) => (
           <span key={s.name}>
             <b style={{ color: s.color }}>{s.label}</b>{' '}
-            {min != null ? <>min <b>{s.fmt(min)}</b> · max <b>{s.fmt(max)}</b> · avg <b>{s.fmt(avg)}</b></> : '—'}
+            {min != null ? <>{tr('min', '最小')} <b>{s.fmt(min)}</b> · {tr('max', '最大')} <b>{s.fmt(max)}</b> · {tr('avg', '平均')} <b>{s.fmt(avg)}</b></> : '—'}
           </span>
         ))}
       </div>
@@ -527,7 +527,7 @@ export function ExpandedView() {
         </div>
         <h2>{diskTitle ?? cardTitles()[expanded] ?? expanded}</h2>
         <div className="modal-sub">
-          {new Date(from * 1000).toLocaleString(tr('en-US', 'zh-CN'))} → {new Date(to * 1000).toLocaleString(tr('en-US', 'zh-CN'))}
+          {new Date(from * 1000).toLocaleString(locale())} → {new Date(to * 1000).toLocaleString(locale())}
           <span className="modal-actions">
             {exportNames.length > 0 && (<>
               <a className="chip" href={api.exportUrl(exportNames, from, to, 'csv', `vitals-${expanded}.csv`)}>{tr('Export CSV', '导出 CSV')}</a>
@@ -578,11 +578,11 @@ export function ExpandedView() {
             <div className="section-title">{tr('Annotations', '注释')} ({inRange.length})</div>
             {inRange.map((a) => (
               <div className="annot" key={a.id}>
-                <span className="ts">{new Date(a.ts * 1000).toLocaleString(tr('en-US', 'zh-CN'))}</span>
+                <span className="ts">{new Date(a.ts * 1000).toLocaleString(locale())}</span>
                 <span>{a.text}</span>
                 {a.region_from != null && a.region_to != null && (
                   <span style={{ color: 'var(--text2)' }}>
-                    [{new Date(a.region_from * 1000).toLocaleTimeString(tr('en-US', 'zh-CN'))}–{new Date(a.region_to * 1000).toLocaleTimeString(tr('en-US', 'zh-CN'))}]
+                    [{new Date(a.region_from * 1000).toLocaleTimeString(locale())}–{new Date(a.region_to * 1000).toLocaleTimeString(locale())}]
                   </span>
                 )}
               </div>
@@ -602,7 +602,7 @@ function ProcessTable() {
   if (!procs.length) return <div className="hint" style={{ marginTop: 12 }}>{tr('No data yet', '暂无数据')}</div>
   return (
     <div className="proc-table-wrap" style={{ marginTop: 12 }}>
-      <div className="section-title">{tr(`Top ${procs.length} processes`, `占用最高的 ${procs.length} 个进程`)}</div>
+      <div className="section-title">{tr('Top {0} processes', '占用最高的 {0} 个进程', procs.length)}</div>
       <table className="proc-table">
         <thead>
           <tr><th>PID</th><th>{tr('Name', '名称')}</th><th>CPU %</th><th>{tr('Memory MB', '内存 MB')}</th><th>{tr('Read MB/s', '读 MB/s')}</th><th>{tr('Write MB/s', '写 MB/s')}</th></tr>
@@ -657,7 +657,7 @@ function DiskCapacityInfo({ dev }: { dev: { name: string; size_gb?: number; free
   const cap = (gb: number) => (gb >= 1000 ? `${(gb / 1000).toFixed(2)} TB` : `${gb.toFixed(0)} GB`)
   return (
     <div style={{ marginTop: 12 }}>
-      <div className="section-title">{tr(`Capacity (${dev.name})`, `容量（${dev.name}）`)}</div>
+      <div className="section-title">{tr('Capacity ({0})', '容量（{0}）', dev.name)}</div>
       {size > 0 ? (
         <>
           <div className="kv"><span className="k">{tr('Drive capacity', '整盘容量')}</span><span className="v">{cap(size)}{dev.external ? tr(' (external)', '（外置）') : ''}</span></div>

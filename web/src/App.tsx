@@ -1,4 +1,4 @@
-import { tr } from './i18n'
+import { tr, locale } from './i18n'
 import React, { useEffect, useLayoutEffect, useState } from 'react'
 import { api, setToken, setUnauthorizedHandler, token } from './api'
 import { About } from './components/About'
@@ -7,10 +7,12 @@ import { Login } from './components/Login'
 import { Monitor } from './components/Monitor'
 import { TopBar } from './components/TopBar'
 import { IN_APP, IS_COMPACT, IS_GAUGE, IS_PANEL, panelAction } from './panel'
-import { GAUGE_CAN_RETURN, leaveGauge } from './gauge'
+import { leaveGauge } from './gauge'
+import { HelperPrompt } from './components/HelperPrompt'
 import { ExpandIcon } from './components/icons'
-import { useStore } from './store'
-import { applyScheme, applyTheme, storedScheme, storedTheme } from './theme'
+import { sampleInterval, useStore } from './store'
+import { applyScheme, loadTheme, storedScheme, storedTheme } from './theme'
+import { usePageShown } from './visible'
 import { startWs, stopWs } from './ws'
 
 class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { error: Error | null }> {
@@ -99,11 +101,9 @@ function Gauge() {
         {cpu != null && `CPU ${(cpu * 100).toFixed(0)}%`}
         {mem?.used_gb != null && ` · ${tr('MEM', '内存')} ${mem.used_gb.toFixed(1)} GB`}
       </span>
-      {GAUGE_CAN_RETURN && (
-        <button className="icon-btn gauge-full" title={tr('Full window', '完整界面')} aria-label={tr('Full window', '完整界面')} onClick={leaveGauge}>
-          <ExpandIcon />
-        </button>
-      )}
+      <button className="icon-btn gauge-full" title={tr('Full window', '完整界面')} aria-label={tr('Full window', '完整界面')} onClick={leaveGauge}>
+        <ExpandIcon />
+      </button>
     </div>
     <div className="main" onClickCapture={stop} onMouseDownCapture={(e) => e.stopPropagation()}>
       <Monitor />
@@ -112,7 +112,21 @@ function Gauge() {
 }
 
 export default function App() {
-  const { view, setSnapshot, setConfig, config, auth, authInfo, setAuth } = useStore()
+  const { view, snapshot, setSnapshot, setConfig, config, auth, authInfo, setAuth } = useStore()
+
+  const device = auth === 'ok' ? snapshot?.device : undefined
+  const name = device?.computer_name?.trim()
+  const model = device?.product_name?.trim() || (device?.model !== 'Unknown' ? device?.model : '')
+  useEffect(() => {
+    if (IN_APP) return
+    // The floating window is titled by the Mac it shows: device name and model.
+    const title = [IS_GAUGE ? '' : 'Vitals', name, model !== name ? model : ''].filter(Boolean).join(' · ') || 'Vitals'
+    document.title = title
+    // In Picture-in-Picture the page is a frame; the window title belongs to the parent document.
+    if (IS_GAUGE && window.parent !== window) {
+      try { window.parent.document.title = title } catch { /* not our parent */ }
+    }
+  }, [name, model])
 
   // Ask the server whether we are signed in. Loopback always is; other devices need a token.
   // Until then, fetch no data and open no stream: the login page is shown instead.
@@ -134,7 +148,7 @@ export default function App() {
   }, [setAuth])
 
   const language = config?.language ?? authInfo?.language ?? 'en'
-  useEffect(() => { document.documentElement.lang = language === 'zh' ? 'zh-CN' : 'en' }, [language])
+  useEffect(() => { document.documentElement.lang = language === 'en' ? 'en' : locale(language) }, [language])
 
   // Until the config arrives, use the theme and scheme stored last time.
   // Charts (canvas / uPlot) read their colors when they draw, so a theme or scheme change
@@ -145,7 +159,10 @@ export default function App() {
   const [scheme, setScheme] = useState(() => applyScheme(storedScheme()))
   const themeSetting = config?.theme ?? authInfo?.theme
   useLayoutEffect(() => {
-    if (themeSetting) setTheme(applyTheme(themeSetting))
+    if (!themeSetting) return
+    let current = true
+    loadTheme(themeSetting).then((applied) => { if (current) setTheme(applied) })
+    return () => { current = false }
   }, [themeSetting])
   useLayoutEffect(() => { setScheme(applyScheme(schemeSetting)) }, [schemeSetting])
   useEffect(() => {
@@ -172,7 +189,7 @@ export default function App() {
     let discSince: number | null = null
     const wd = setInterval(async () => {
       const st = useStore.getState()
-      if (st.wsConnected || st.auth !== 'ok') { discSince = null; return }
+      if (st.wsConnected || st.auth !== 'ok' || document.hidden) { discSince = null; return }
       if (discSince == null) { discSince = Date.now(); return }
       if (Date.now() - discSince < 15000) return
       try {
@@ -194,9 +211,20 @@ export default function App() {
     return () => { clearInterval(wd); window.removeEventListener('error', onErr); window.removeEventListener('unhandledrejection', onRej); }
   }, [])
 
+  // A hidden page opens no stream and draws nothing; it starts again from a fresh snapshot when shown.
+  // It still follows the settings (the native menu's event, and a slow poll), so that it is shown with the
+  // right theme, language and cards.
+  const shown = usePageShown()
   useEffect(() => {
-    if (auth !== 'ok') return
-    // The config is fetched once, then again whenever the rev in the 1 Hz snapshot differs from ours.
+    if (auth !== 'ok' || shown) return
+    const refresh = () => { api.config().then(setConfig).catch(() => {}) }
+    window.addEventListener('vitals-config', refresh)
+    const timer = setInterval(refresh, 5000)
+    return () => { clearInterval(timer); window.removeEventListener('vitals-config', refresh) }
+  }, [auth, shown, setConfig])
+  useEffect(() => {
+    if (auth !== 'ok' || !shown) return
+    // The config is fetched once, then again whenever the rev in the polled snapshot differs from ours.
     // The native menu's vitals-config event only makes this faster: the rev check also covers a lost
     // event, a failed request, and pages open on other devices.
     let fetching = false
@@ -214,11 +242,21 @@ export default function App() {
     refreshConfig()
     window.addEventListener('vitals-config', refreshConfig)
     startWs()
-    const iv = setInterval(() => {
+    // The snapshot changes once per sample, so poll at the sampling interval.
+    let timer: ReturnType<typeof setTimeout>
+    const poll = () => {
       api.snapshot().then(onSnapshot).catch(() => {})
-    }, 1000)
-    return () => { clearInterval(iv); stopWs(); window.removeEventListener('vitals-config', refreshConfig) }
-  }, [setSnapshot, setConfig, auth])
+      timer = setTimeout(poll, sampleInterval() * 1000)
+    }
+    timer = setTimeout(poll, sampleInterval() * 1000)
+    // A shorter interval must not wait out the rest of a long one.
+    const unsubscribe = useStore.subscribe((s, prev) => {
+      if (s.config?.sample_interval_s === prev.config?.sample_interval_s) return
+      clearTimeout(timer)
+      timer = setTimeout(poll, sampleInterval() * 1000)
+    })
+    return () => { clearTimeout(timer); unsubscribe(); stopWs(); window.removeEventListener('vitals-config', refreshConfig) }
+  }, [setSnapshot, setConfig, auth, shown])
 
   // The monitor and settings views share one scroll container: start each view at the top
   useEffect(() => { document.querySelector('.app > .main')?.scrollTo(0, 0) }, [view])
@@ -228,6 +266,7 @@ export default function App() {
     <div className={`app${IS_COMPACT ? ' panel' : ''}${IS_GAUGE ? ' gauge' : ''}`} key={`${theme}-${scheme}`}>
       {auth !== 'ok' ? <Login /> : IS_PANEL ? <Panel /> : IS_GAUGE ? <Gauge /> : (<>
         <TopBar />
+        <HelperPrompt />
         <div className="main">
           {view === 'monitor' && <Monitor />}
           {view === 'about' && <About />}

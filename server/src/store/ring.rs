@@ -1,11 +1,11 @@
-//! In-memory ring buffer, 5 min at 1 Hz: feeds the sparklines and `snapshot.history`.
+//! In-memory ring buffer, the last 5 minutes (300 frames at most): feeds the sparklines and `snapshot.history`.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
 
 use crate::types::Frame;
 
-pub const RING_CAP: usize = 300; // 5min @ 1Hz
+pub const RING_CAP: usize = 300; // 5 min at the shortest interval
 
 pub struct Ring {
     frames: Mutex<VecDeque<Frame>>,
@@ -197,7 +197,25 @@ pub fn disk_series(name: &str) -> Option<(&str, &str)> {
 
 #[cfg(test)]
 mod tests {
-    use super::disk_series;
+    use super::{disk_series, Ring};
+    use crate::types::Frame;
+
+    #[test]
+    fn window_is_measured_in_time_at_any_sampling_interval() {
+        for interval in [1, 2, 5, 10] {
+            let ring = Ring::new();
+            for i in 0..400i64 {
+                let mut f = Frame::default();
+                f.ts_ms = i * interval * 1000;
+                f.cpu.util = i as f64;
+                ring.push(f);
+            }
+            let util = &ring.series(300, &["cpu.util"])["cpu.util"];
+            // The window holds the newest frame and every frame up to 300 s before it.
+            assert_eq!(util.len() as i64, (300 / interval + 1).min(300), "{interval} s");
+            assert_eq!(util.last(), Some(&399.0));
+        }
+    }
 
     #[test]
     fn per_disk_series_names() {

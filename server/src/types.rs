@@ -61,6 +61,9 @@ pub struct DeviceInfo {
     /// e.g. "LPDDR5"
     #[serde(default)]
     pub memory_type: String,
+    /// Speed with the unit supplied by System Information, when available.
+    #[serde(default)]
+    pub memory_speed: String,
     #[serde(default)]
     pub memory_vendor: String,
     /// Bonjour host name, e.g. "studio.local".
@@ -350,9 +353,9 @@ pub struct Snapshot {
     /// From netstat, refreshed every 10 s.
     #[serde(default)]
     pub tcp_established: u32,
-    /// 5 min of 1 Hz ring-buffer series, for the sparklines.
+    /// The last 5 min of ring-buffer series, one value per sample (`step_s` apart).
     pub history: Option<HistoryBlock>,
-    /// Config version, +1 on every save. Pages poll the snapshot each second and refetch the config when
+    /// Config version, +1 on every save. Pages poll the snapshot and refetch the config when
     /// this changes, so a theme or language change made in the native menu reaches open pages without a reload.
     #[serde(default)]
     pub config_rev: u64,

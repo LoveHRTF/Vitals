@@ -1,4 +1,4 @@
-import { isZh, tr } from '../i18n'
+import { coreCount, tr } from '../i18n'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { fanSeries } from '../fans'
 import { api } from '../api'
@@ -8,6 +8,7 @@ import { IS_COMPACT, IS_GAUGE } from '../panel'
 import { CAN_EDIT } from '../appKey'
 import { arrange, availableCards, listPatch, SURFACE, withShownOrder } from '../cards'
 import { currentRange, useStore } from '../store'
+import { everyWhileVisible } from '../visible'
 import type { DiskDevIo, Frame } from '../types'
 import { byLevel, coreColor as coreColorOf, coreGroups, coreLabel, coreStyle, pick, type CoreGroup } from '../cores'
 import { Card, MemBreakdownBar, UsageBar } from './Card'
@@ -164,12 +165,19 @@ function peak(values: (number | null | undefined)[]) {
   return valid.length ? Math.max(...valid) : null
 }
 
+function hardwareTitle(label: string, ...parts: (string | undefined)[]) {
+  return IS_GAUGE ? label : [label, ...parts].filter(Boolean).join(' · ')
+}
+
 export function Monitor() {
   const { frame, snapshot, timeMode, config, setExpanded, setConfig } = useStore()
   const range = currentRange(timeMode)
+  const sampleS = config?.sample_interval_s || 1
 
   const cpuMode = config?.cpu_display_mode ?? 'total'
-  const livePerCore = frame && Date.now() - frame.ts_ms <= 3000 ? frame.cpu.per_core ?? [] : []
+  // A frame is live until the next one is overdue by 2 s.
+  const liveMs = sampleS * 1000 + 2000
+  const livePerCore = frame && Date.now() - frame.ts_ms <= liveMs ? frame.cpu.per_core ?? [] : []
   const curPerCore = snapshot?.cpu.per_core ?? []
   const coreN = Math.max(livePerCore.length, curPerCore.length)
   const groupKey = JSON.stringify(snapshot?.device.core_types ?? snapshot?.device.cores ?? null)
@@ -195,9 +203,10 @@ export function Monitor() {
         .catch(() => { /* retried on the next round */ })
     }
     load()
-    const iv = timeMode.kind === 'preset' ? setInterval(load, 3000) : undefined
-    return () => { cancelled = true; clearInterval(iv) }
-  }, [timeMode, cpuMode, coreN, diskKey, series])
+    // No new points arrive between two samples, so a longer interval needs fewer reloads.
+    const stop = timeMode.kind === 'preset' ? everyWhileVisible(load, Math.max(3, sampleS) * 1000) : undefined
+    return () => { cancelled = true; stop?.() }
+  }, [timeMode, cpuMode, coreN, diskKey, series, sampleS])
 
   const points = useMemo(() => {
     const out: Record<string, SparkPoint[]> = {}
@@ -269,7 +278,7 @@ export function Monitor() {
 
   const cur = snapshot
   const latest = (name: string): number | null => {
-    if (!frame || Date.now() - frame.ts_ms > 3000) return null
+    if (!frame || Date.now() - frame.ts_ms > liveMs) return null
     if (FRAME_SERIES[name]) return FRAME_SERIES[name](frame)
     const fan = fanIndexOf(name)
     if (fan != null) return frame.fans.find((f) => f.name === `Fan ${fan}`)?.rpm ?? null
@@ -333,8 +342,8 @@ export function Monitor() {
   const airSummary = airGroups.flatMap(({ label, left, right }) => {
     const l = airflow.find(t => t.name === left)?.temp_c
     const r = airflow.find(t => t.name === right)?.temp_c
-    if (l != null) airDetails.push(`${tr(label + ' left', '左' + label[0])} ${l.toFixed(1)}°C`)
-    if (r != null) airDetails.push(`${tr(label + ' right', '右' + label[0])} ${r.toFixed(1)}°C`)
+    if (l != null) airDetails.push(`${tr('{0} left', '左{1}', label, label[0])} ${l.toFixed(1)}°C`)
+    if (r != null) airDetails.push(`${tr('{0} right', '右{1}', label, label[0])} ${r.toFixed(1)}°C`)
     if (l == null && r == null) return []
     const value = l != null && r != null ? (l + r) / 2 : l ?? r!
     return [{ label, value }]
@@ -349,7 +358,6 @@ export function Monitor() {
   }
   const batteryTemp = batt?.temperature_c ?? peak((cur?.temps ?? []).filter(t => t.group === 'battery').map(t => t.temp_c))
   const cpuDetails = [
-    load1 != null && `load ${load1.toFixed(1)}`,
     freqP != null && [`${lvlLabel(0) ?? 'P'} ${fmtMhz(freqP)}`,
       freqE != null && lvlLabel(1) && `${lvlLabel(1)} ${fmtMhz(freqE)}`,
       freqL2 != null && lvlLabel(2) && `${lvlLabel(2)} ${fmtMhz(freqL2)}`].filter(Boolean).join(' / '),
@@ -844,15 +852,22 @@ export function Monitor() {
     },
   })
 
+  const device = cur?.device
+  const chip = device?.chip === 'Unknown chip' ? '' : device?.chip
+  const cpuCores = device && groupsByLevel.map(g => `${g.count}${g.label}`).join(' + ')
+  const memory = device?.memory_type && device.memory_speed
+    ? `${device.memory_type} (${device.memory_speed})` : device?.memory_type || device?.memory_speed
+  const gpuCores = device?.gpu_cores
+  const gpuCount = gpuCores ? coreCount(gpuCores) : ''
   const CARDS: Record<string, ReactNode> = {
     cpu: (
       <Card
-        key="cpu" id="cpu" big={sizeOf('cpu') >= 1} title="CPU" icon={<IconCpu />}
+        key="cpu" id="cpu" big={sizeOf('cpu') >= 1} title={hardwareTitle('CPU', chip, cpuCores)} icon={<IconCpu />}
         value={(cpuUtil * 100).toFixed(0)} unit="%"
         valueMeta={<>
           <span className="cluster-values">
             {typeUtil.map(t => (
-              <span key={t.label}><span>{t.label}<span className="cluster-word"> {tr('cluster', '集群')}</span></span> {t.pct.toFixed(0)}<span className="cluster-unit">%</span></span>
+              <span key={t.label}><span>{t.label}</span> {t.pct.toFixed(0)}<span className="cluster-unit">%</span></span>
             ))}
           </span>
           <PowerTemp watts={pkgW} temp={cpuTemp} />
@@ -865,14 +880,15 @@ export function Monitor() {
     ),
     mem: (
       <Card
-        key="mem" id="mem" big={sizeOf('mem') >= 1} title={tr('Unified memory', '统一内存')} icon={<IconMem />}
+        key="mem" id="mem" big={sizeOf('mem') >= 1} icon={<IconMem />}
+        title={hardwareTitle(tr('Unified memory', '统一内存'), memory)}
         value={memUsed.toFixed(1)} unit={`/ ${memTotal.toFixed(0)} GB`}
         sub={
           <>
-            {tr('Pressure', '压力')} <span className={pressure === 'critical' ? 'crit' : pressure === 'warn' ? 'warn' : ''}>{pressure}</span>
-            {' · '}swap {swap.toFixed(1)} GB
+            {tr('Pressure', '压力')} <span className={pressure === 'critical' ? 'crit' : pressure === 'warn' ? 'warn' : ''}>{pressure === 'critical' ? tr('Critical', '严重') : pressure === 'warn' ? tr('Warning', '警告') : tr('Normal', '正常')}</span>
+            {' · '}{tr('Swap', '交换')} {swap.toFixed(1)} GB
             {cur?.mem.compressed_gb != null && <> · {tr('Compressed', '压缩')} {cur.mem.compressed_gb.toFixed(1)} GB</>}
-            {(cur?.mem.pagein_ps ?? 0) > 0 && <> · page-in {cur!.mem.pagein_ps!.toFixed(0)}/s</>}
+            {(cur?.mem.pagein_ps ?? 0) > 0 && <> · {tr('Page-ins', '换入')} {cur!.mem.pagein_ps!.toFixed(0)}/s</>}
           </>
         }
         extra={cur ? (
@@ -890,7 +906,7 @@ export function Monitor() {
     ),
     gpu: (
       <Card
-        key="gpu" id="gpu" big={sizeOf('gpu') >= 1} title="GPU" icon={<IconGpu />}
+        key="gpu" id="gpu" big={sizeOf('gpu') >= 1} title={hardwareTitle('GPU', chip, gpuCount)} icon={<IconGpu />}
         value={gpuUtil != null ? gpuUtil.toFixed(0) : null} unit="%"
         valueMeta={<PowerTemp watts={gpuPower} temp={gpuTemp} />}
         // Chart: utilization first; without it fall back to power, then to temperature, so the chart is never empty
@@ -985,7 +1001,7 @@ export function Monitor() {
               if (active.length < 2) return null
               return (
                 <> · {active.slice(0, 3).map(([k, i]) => `${k} ↓${fmtRate(i.rx_mbs)} ↑${fmtRate(i.tx_mbs)}`).join(' · ')}
-                  {active.length > 3 && tr(` of ${active.length}`, ` 等 ${active.length} 个`)}</>
+                  {active.length > 3 && tr(' of {0}', ' 等 {0} 个', active.length)}</>
               )
             })()}
             {wifi && <span> · Wi-Fi{wifi.ssid ? ` ${wifi.ssid}` : ''}{wifi.rssi != null && ` ${wifi.rssi} dBm`}{wifi.channel != null && ` ch${wifi.channel}`}{wifi.tx_rate_mbps != null && ` ${wifi.tx_rate_mbps.toFixed(0)} Mbps`}</span>}
@@ -1031,7 +1047,7 @@ export function Monitor() {
       <Card
         key="proc" id="proc" title={tr('Processes', '进程')} icon={<IconCpu />}
         value={procCount > 0 ? String(procCount) : null} unit={tr('', '个')}
-        sub={topProc ? <span>Top: {topProc.name} {topProc.cpu_pct.toFixed(1)}% · {topProc.mem_mb.toFixed(0)} MB</span> : <span>—</span>}
+        sub={topProc ? <span>{tr('Top', '最高')} · {topProc.name} {topProc.cpu_pct.toFixed(1)}% · {topProc.mem_mb.toFixed(0)} MB</span> : <span>—</span>}
         points={points['cpu.proc_count']} color={GREEN} formatValue={(v) => v.toFixed(0)} yFloor={0}
         xDomain={xDomain} onClick={() => open('proc')} onMenu={menuFor('proc')} onResizeStart={resizeFor('proc')}
       />
@@ -1137,22 +1153,21 @@ export function Monitor() {
   )
   // Extra metric cards: one per metric chosen in Settings → Cards. Name, unit and icon come from
   // series.ts. A metric without its hardware gets no card, the same rule as the fan and battery cards.
-  const zh = isZh()
   const customCards: Record<string, ReactNode> = {}
   for (const name of config?.custom_series ?? []) {
     const info = seriesInfo(name)
     if (!info || !seriesAvailable(name, cur)) continue
     const scale = info.scale ?? 1
     const pts = points[name] ?? []
-    const shown = seriesValue(info, latest(name) ?? hist?.[name]?.at(-1)?.[1], zh)
+    const shown = seriesValue(info, latest(name) ?? hist?.[name]?.at(-1)?.[1])
     const Icon = GROUP_ICONS[info.group]
     customCards[`custom-${name}`] = (
       <Card
-        key={`custom-${name}`} id={`custom-${name}`} title={seriesLabel(info, cur?.device, zh)} icon={<Icon />}
+        key={`custom-${name}`} id={`custom-${name}`} title={seriesLabel(info, cur?.device)} icon={<Icon />}
         value={shown.value} unit={shown.unit}
         points={scale === 1 ? pts : pts.map((p) => ({ t: p.t, v: p.v * scale }))} color={GROUP_COLORS[info.group]}
         formatValue={(v) => {
-          const f = seriesValue({ ...info, scale: 1 }, v, zh)
+          const f = seriesValue({ ...info, scale: 1 }, v)
           return f.value == null ? '—' : f.unit ? `${f.value}${f.unit === '%' || f.unit === '°C' ? '' : ' '}${f.unit}` : f.value
         }}
         yDomain={info.domain ?? (info.states ? [0, info.states.length - 1] : undefined)}

@@ -1,9 +1,10 @@
 import { CardLists } from './CardLists'
-import { isZh, tr } from '../i18n'
+import { coreCount, locale, tr } from '../i18n'
 // Settings page. Toggle labels are nouns ("Local network access", "Menu bar panel"), not sentences.
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { api, setToken, token, type AccessToken } from '../api'
 import { CAN_EDIT } from '../appKey'
+import { everyWhileVisible } from '../visible'
 import { IN_APP, panelAction } from '../panel'
 
 const PROJECT_URL = 'https://github.com/LoveHRTF/Vitals'
@@ -50,8 +51,7 @@ function Tokens({ lanUrl, lanOn }: { lanUrl: string; lanOn: boolean }) {
   useEffect(() => {
     const load = () => api.tokens().then(setList).catch(() => {})
     load()
-    const iv = setInterval(load, 5000)
-    return () => clearInterval(iv)
+    return everyWhileVisible(load, 5000)
   }, [])
   useEffect(() => {
     if (!armed) return
@@ -89,9 +89,9 @@ function Tokens({ lanUrl, lanOn }: { lanUrl: string; lanOn: boolean }) {
     if (!ts) return tr('not used since Vitals started', '本次启动后还没用过')
     const s = Math.max(0, Math.floor(Date.now() / 1000) - ts)
     if (s < 60) return tr('used just now', '刚刚用过')
-    if (s < 3600) return tr(`used ${Math.floor(s / 60)} min ago`, `${Math.floor(s / 60)} 分钟前用过`)
-    if (s < 86400) return tr(`used ${Math.floor(s / 3600)} h ago`, `${Math.floor(s / 3600)} 小时前用过`)
-    return tr(`used ${Math.floor(s / 86400)} d ago`, `${Math.floor(s / 86400)} 天前用过`)
+    if (s < 3600) return tr('used {0} min ago', '{0} 分钟前用过', Math.floor(s / 60))
+    if (s < 86400) return tr('used {0} h ago', '{0} 小时前用过', Math.floor(s / 3600))
+    return tr('used {0} d ago', '{0} 天前用过', Math.floor(s / 86400))
   }
   const mask = (t: string) => `${t.slice(0, 4)}${'•'.repeat(18)}`
 
@@ -105,7 +105,7 @@ function Tokens({ lanUrl, lanOn }: { lanUrl: string; lanOn: boolean }) {
         <div className={`token-row${fresh === t.id ? ' fresh' : ''}`} key={t.id} data-token-id={t.id}>
           <div className="token-head">
             <span className="token-name" title={t.name}>{t.name}</span>
-            <span className="token-meta">{tr('created', '生成于')} {new Date(t.created * 1000).toLocaleDateString(isZh() ? 'zh-CN' : 'en-US')} · {ago(t.last_used)}</span>
+            <span className="token-meta">{tr('created', '生成于')} {new Date(t.created * 1000).toLocaleDateString(locale())} · {ago(t.last_used)}</span>
           </div>
           <div className="copy-row">
             <input readOnly value={shown[t.id] ? t.token : mask(t.token)} data-token-value={shown[t.id] ? '' : undefined} onFocus={(e) => e.target.select()} />
@@ -142,6 +142,8 @@ function Toggle({ on, onChange, disabled }: { on: boolean; onChange: (v: boolean
 // True when the page is open on the Mac itself; otherwise it is another device on the LAN
 const IS_LOCAL = ['127.0.0.1', 'localhost', '[::1]', '::1'].includes(window.location.hostname)
 
+const SAMPLE_INTERVALS = [1, 2, 5, 10]
+
 const inputStyle: CSSProperties = {
   width: 90, background: 'var(--bg)', border: '1px solid var(--border)',
   color: 'var(--text)', borderRadius: 6, padding: '3px 6px',
@@ -151,6 +153,19 @@ const inputStyle: CSSProperties = {
 const SINGLE_SCHEME = ['pink']
 
 const onOff = (v: string | undefined) => (v === 'On' ? tr('On', '已开启') : v === 'Off' ? tr('Off', '已关闭') : '')
+
+/** The serial number shows its first three characters until "Show" is clicked. */
+function Serial({ value }: { value: string }) {
+  const [shown, setShown] = useState(false)
+  return (
+    <span className="v" data-serial>
+      <button className="link-btn" style={{ marginRight: 8 }} aria-pressed={shown} onClick={() => setShown(!shown)}>
+        {shown ? tr('Hide', '隐藏') : tr('Show', '显示')}
+      </button>
+      {shown ? value : value.slice(0, 3) + '•'.repeat(Math.max(0, value.length - 3))}
+    </span>
+  )
+}
 
 /** Rows of "This Mac". A value that cannot be read gets no row; laptop-only rows (battery) and values fetched in the background appear when they arrive. */
 function macRows(d: Snapshot['device'] | undefined, snapshot: Snapshot | null, uptime: string): [string, string][] {
@@ -163,7 +178,7 @@ function macRows(d: Snapshot['device'] | undefined, snapshot: Snapshot | null, u
     [tr('Serial number', '序列号'), d.serial || '—'],
     [tr('Chip', '芯片'), d.chip],
     [tr('CPU cores', 'CPU 核心'), coresSummary(d)],
-    [tr('GPU', '图形处理器'), [d.gpu_cores ? tr(`${d.gpu_cores} cores`, `${d.gpu_cores} 核`) : '', d.metal ?? ''].filter(Boolean).join(' · ')],
+    [tr('GPU', '图形处理器'), [d.gpu_cores ? coreCount(d.gpu_cores) : '', d.metal ?? ''].filter(Boolean).join(' · ')],
     [tr('Unified memory', '统一内存'), [`${d.ram_gb.toFixed(0)} GB`, d.memory_type ?? '', d.memory_vendor ?? ''].filter(Boolean).join(' · ')],
     [tr('Storage', '存储'), d.storage_total_gb ? `${d.storage_total_gb.toFixed(0)} GB (${(d.storage_free_gb ?? 0).toFixed(0)} GB ${tr('free', '可用')})` : '—'],
     [tr('Internal disk', '内置硬盘'), internalDisk(snapshot)],
@@ -172,7 +187,7 @@ function macRows(d: Snapshot['device'] | undefined, snapshot: Snapshot | null, u
     [tr('Kernel', '内核'), d.kernel],
     [tr('Firmware', '固件'), d.firmware],
     [tr('Network name', '网络名称'), d.local_hostname],
-    [tr('Started', '开机时间'), d.boot_ts ? new Date(d.boot_ts * 1000).toLocaleString(isZh() ? 'zh-CN' : 'en-US', { dateStyle: 'medium', timeStyle: 'short' }) : ''],
+    [tr('Started', '开机时间'), d.boot_ts ? new Date(d.boot_ts * 1000).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short' }) : ''],
     [tr('Uptime', '运行时间'), uptime],
     ['FileVault', onOff(d.filevault) || '—'],
     [tr('System Integrity Protection', '系统完整性保护'), onOff(d.sip)],
@@ -219,8 +234,7 @@ export function About() {
   useEffect(() => {
     const load = () => api.helperStatus().then(setHelper).catch(() => {})
     load()
-    const iv = setInterval(load, 10000)
-    return () => clearInterval(iv)
+    return everyWhileVisible(load, 10000)
   }, [])
   useEffect(() => {
     if (config) setRetDays(config.log_retention_days ?? 7)
@@ -228,8 +242,7 @@ export function About() {
   useEffect(() => {
     const load = () => api.config().then(setConfig).catch(() => {})
     load()
-    const iv = setInterval(load, 5000)
-    return () => clearInterval(iv)
+    return everyWhileVisible(load, 5000)
   }, [setConfig])
 
   const d = snapshot?.device
@@ -263,7 +276,7 @@ export function About() {
     const days = Math.floor(s / 86400)
     const h = Math.floor((s % 86400) / 3600)
     const m = Math.floor((s % 3600) / 60)
-    return days > 0 ? tr(`${days}d ${h}h`, `${days} 天 ${h} 小时`) : tr(`${h}h ${m}m`, `${h} 小时 ${m} 分`)
+    return days > 0 ? tr('{0}d {1}h', '{0} 天 {1} 小时', days, h) : tr('{0}h {1}m', '{0} 小时 {1} 分', h, m)
   })() : '—'
 
   return (
@@ -271,7 +284,10 @@ export function About() {
       <div className="about-card" data-section="mac">
         <h3>{tr('This Mac', '本机配置')}</h3>
         {macRows(d, snapshot, uptime).map(([k, v]) => (
-          <div className="kv" key={k}><span className="k">{k}</span><span className="v">{v}</span></div>
+          <div className="kv" key={k}>
+            <span className="k">{k}</span>
+            {d?.serial && v === d.serial ? <Serial value={v} /> : <span className="v">{v}</span>}
+          </div>
         ))}
       </div>
 
@@ -317,7 +333,18 @@ export function About() {
           <span className="k">{tr('Status', '状态')}</span>
           <span className="v"><span className="status-dot ok" />{tr('Running', '运行中')}{busy && ' …'}</span>
         </div>
-        <div className="kv">
+        <div className="kv" data-setting="sample-interval" style={{ alignItems: 'center' }}>
+          <span className="k">{tr('Sampling interval', '采样间隔')}</span>
+          <span className="v">
+            <span className="seg" role="group">
+              {SAMPLE_INTERVALS.map((s) => {
+                const on = (cfg?.sample_interval_s ?? 1) === s
+                return <button key={s} className={on ? 'active' : ''} aria-pressed={on} disabled={!cfg} onClick={() => patch({ sample_interval_s: s })}>{s}</button>
+              })}
+            </span> {tr('seconds', '秒')}
+          </span>
+        </div>
+        <div className="kv" data-setting="retention">
           <span className="k">{tr('Data retention', '日志保留时长')}</span>
           <span className="v">
             <input
@@ -364,7 +391,7 @@ export function About() {
             <button className="chip" data-action="sign-out" onClick={() => { setToken(null); useStore.getState().setAuth('login') }}>{tr('Sign out', '退出登录')}</button>
           </div>
         )}
-        <div className="hint">{tr('Other devices open the address above and sign in with a token. Scripts can send it as an Authorization: Bearer header or ?token=….', '别的设备打开上面的地址，用 token 登录。脚本可以用 Authorization: Bearer 请求头或 ?token=… 带上它。')}</div>
+        <div className="hint">{tr('Remote clients authenticate with an access token. API requests pass it in the Authorization: Bearer header or the token query parameter.', '远程客户端通过访问 token 进行身份验证。API 请求可通过 Authorization: Bearer 请求头或 token 查询参数传递。')}</div>
       </div>
       </div>
 
@@ -391,7 +418,7 @@ export function About() {
                           patch({ custom_series: on ? cur.filter((x) => x !== o.id) : [...cur, o.id] })
                         }}
                       >
-                        {seriesLabel(o, d, isZh())}
+                        {seriesLabel(o, d)}
                       </button>
                     )
                   })}
@@ -438,7 +465,7 @@ export function About() {
         </div>
         <div className="kv">
           <span className="k">{tr('Version', '版本')}</span>
-          <span className="v">Vitals 1.0.0 · build {config?.build ?? 'dev'} · vitalsd</span>
+          <span className="v">Vitals 1.0.1 · build {config?.build ?? 'dev'} · vitalsd</span>
         </div>
         <div className="kv">
           <span className="k">GitHub</span>

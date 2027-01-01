@@ -15,6 +15,7 @@ function toLocalInput(ts: number): string {
 export function TopBar() {
   const { view, setView, timeMode, setTimeMode } = useStore()
   const showTime = view === 'monitor'
+  const settingsLabel = CAN_EDIT ? tr('Settings', '设置') : tr('Info', '信息')
 
   // Themes whose top bar floats over the content (frosted, glass) offset the content by the bar's real height
   const barRef = useRef<HTMLDivElement>(null)
@@ -87,12 +88,13 @@ export function TopBar() {
 
       <span className="spacer" />
 
-      <button className="icon-btn gauge-btn" title={tr('Floating window (always on top)', '悬浮窗（始终在最前面）')} aria-label={tr('Floating window', '悬浮窗')} onClick={() => { void openGauge() }}>
+      <button className="icon-btn gauge-btn" title={tr('Floating window', '悬浮窗')} aria-label={tr('Floating window', '悬浮窗')} onClick={() => { void openGauge() }}>
         <GaugeIcon />
       </button>
       <button
         className={`icon-btn ${CAN_EDIT ? 'settings-btn' : 'info-btn'} ${view === 'about' ? 'active' : ''}`}
-        title={CAN_EDIT ? tr('About', '关于') : tr('Info', '信息')}
+        title={settingsLabel}
+        aria-label={settingsLabel}
         onClick={() => setView(view === 'about' ? 'monitor' : 'about')}
       >
         {CAN_EDIT ? <SettingsIcon /> : <InfoIcon />}

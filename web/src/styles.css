@@ -213,11 +213,10 @@ body {
 .card .card-icon { width: 18px; height: 18px; flex: none; }
 .card .card-title { font-size: 13px; color: var(--text2); font-weight: 500; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card .card-value {
-  font-size: 40px; font-weight: 700; line-height: 1.05;
+  font-size: 30px; font-weight: 700; line-height: 1.05;
   font-variant-numeric: tabular-nums; letter-spacing: -0.5px;
   display: flex; align-items: baseline; gap: 6px;
 }
-.card.small .card-value { font-size: 30px; }
 /* The unit never wraps; when space is tight the trailing meta (health, temperature) shrinks first. */
 .card .card-unit { font-size: 15px; color: var(--text2); font-weight: 500; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
 .card .card-value-meta { flex: 0 100 auto; }
@@ -283,19 +282,11 @@ body {
   .card[data-card="power"] .card-value { align-items: end; }
   .power-values > span > span:first-child { font-size: 11px; }
 }
-@container (max-width: 640px) {
-  .cluster-values:has(> :nth-child(3)) .cluster-word { display: none; }
-}
-@container (max-width: 450px) {
-  .cluster-word { display: none; }
-}
-/* Small cards stack units and cluster names above their numbers so the reading keeps its font size. */
+/* Keep power and temperature together, including on one-column CPU and GPU cards. */
+.app:not(.panel) .card-value:has(.inline-stats) { flex-wrap: wrap; row-gap: 3px; }
 @container (max-width: 385px) {
-  .card-value:has(.inline-stats) { align-items: end; gap: 3px; }
-  .card-value:has(.inline-stats) .cluster-values > span { display: flex; flex-direction: column; }
-  .inline-stats { display: flex; gap: 6px; }
-  .inline-stats > span:not(.stats-dot) { display: flex; flex-direction: column-reverse; }
-  .inline-stats .stats-dot { display: none; }
+  .app:not(.panel) .card-value:has(.inline-stats) { column-gap: 4px; }
+  .app:not(.panel) .inline-stats { margin-left: 0; }
 }
 @container (max-width: 255px) {
   .card.small[data-card="cpu"] .card-value:has(.cluster-values) { font-size: 11cqi; gap: 2px; }
@@ -313,6 +304,37 @@ body {
 }
 @container (max-width: 200px) {
   .card-value:has(.inline-stats) { margin-inline: -10px; }
+}
+/* Dashboard typography follows the disk card. The panel and gauge have their own scale. */
+.app:not(.panel) .card {
+  --value-size: 30px;
+  --unit-size: 15px;
+  --meta-size: 13px;
+}
+.app:not(.panel) .card .card-value { font-size: var(--value-size); }
+.app:not(.panel) .card :is(.card-unit, .reading-unit) { font-size: var(--unit-size); }
+.app:not(.panel) .card :is(.card-value-meta, .cluster-values, .inline-stats, .airflow-values, .reading-label) {
+  font-size: var(--meta-size);
+}
+.app:not(.panel) .card .readings { font-size: var(--value-size); }
+.app:not(.panel) .card .power-values > span > span:first-child { font-size: inherit; }
+.app:not(.panel) .card .readings.compact { font-size: min(var(--value-size), 7cqi); }
+/* Stack secondary values before reducing type in multi-sensor rows. */
+@container (max-width: 320px) {
+  .app:not(.panel) .power-values > span { display: inline-flex; flex-direction: column; gap: 3px; }
+  .app:not(.panel) .card[data-card="power"] .card-value { align-items: end; }
+  .app:not(.panel) .card .readings { --separator: 0.4em; }
+  .app:not(.panel) .card .readings.compact:has(> :nth-child(4)) .reading-label { font-size: clamp(10px, 5cqi, var(--meta-size)); gap: 2px; }
+}
+@container (max-width: 295px) {
+  .app:not(.panel) .card-value:has(.airflow-values) { flex-wrap: wrap; row-gap: 3px; margin-inline: 0; }
+  .app:not(.panel) .airflow-values { flex-basis: 100%; margin-bottom: 0; }
+}
+@container (max-width: 225px) {
+  .app:not(.panel) .card .readings:not(.compact) { font-size: min(var(--value-size), 11cqi); }
+  .app:not(.panel) .card .card-value:has(.inline-stats, .power-values) { margin-inline: -10px; }
+  .app:not(.panel) .card .cluster-values { gap: 3px; margin-left: 0; }
+  .app:not(.panel) .card .power-values { margin-left: 5px; }
 }
 /* Trailing meta on the value row (disk cards: health and temperature). */
 .card .card-value-meta { font-size: 13px; color: var(--text2); font-weight: 500; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -478,6 +500,7 @@ button { font-family: var(--font); }
   color: var(--text); padding: 8px 10px; font-size: 13px; outline: none;
 }
 .prompt-box input:focus { border-color: var(--blue); }
+.prompt-text { font-size: 13px; line-height: 1.5; color: var(--text2); }
 .prompt-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .icon-btn.primary { background: var(--accent); color: var(--accent-ink); border: none; font-weight: 600; }
 /* These buttons hold text, so they cannot keep the icon button's fixed width. */
@@ -741,6 +764,8 @@ button { font-family: var(--font); }
 
 /* Menu bar panel: the popover under the menu bar icon; all cards in one column. */
 html.panel, html.panel body { background: transparent; }
+/* Only the native menu bar panel has an AppKit material. The gauge also uses .app.panel. */
+:root.native.panel:is([data-theme="glass"], [data-theme="frosted"]) .app { background: transparent; }
 .app.panel { border-radius: 12px; overflow: hidden; border: 1px solid var(--border); background-color: var(--bg); }
 .panel-head, .panel-foot {
   display: flex; align-items: center; gap: 8px; flex: none;
@@ -760,10 +785,6 @@ html.panel, html.panel body { background: transparent; }
 .app.panel .card { cursor: default; }
 /* Vertical space is scarce here: readings that fit on one line stay on one line, undoing the narrow-card
    layout that stacks labels above numbers. */
-.app.panel .card-value:has(.inline-stats) { align-items: baseline; gap: 6px; }
-.app.panel .card-value:has(.inline-stats) .cluster-values > span { display: inline; }
-.app.panel .inline-stats { display: inline; }
-.app.panel .inline-stats > span:not(.stats-dot), .app.panel .inline-stats .stats-dot { display: inline; }
 .app.panel .cluster-values { gap: 8px; font-size: 12px; }
 .app.panel .readings, .app.panel .readings.compact { font-size: 20px; }
 .app.panel .reading, .app.panel .readings.compact .reading { flex-direction: row; align-items: baseline; gap: 4px; }
@@ -786,51 +807,42 @@ html.panel, html.panel body { background: transparent; }
 .disk-row .mem-bar { margin-top: 0; }
 .app.panel .card-menu, .app.panel .card-resize, .app.panel .hint { display: none !important; }
 
-/* Floating window (?gauge=1): an always-on-top window of stacked charts. It reuses the panel's single-column,
-   read-only, one-line-reading layout, but the window has its own title bar (so no rounded frame) and each card
-   is squeezed to one line of title and reading above one chart. */
+/* Menu bar panel and floating window share one compact layout: one type step below the dashboard,
+   tight spacing, so more cards fit. */
+.app.panel { --card-h-sm: 136px; }
+.app.panel:not(.gauge) .panel-head { padding: 6px 12px; }
+.app.panel .panel-foot { padding: 6px 10px; }
+.app.panel .panel-head .brand { font-size: 13px; }
+.app.panel .panel-head .panel-summary { font-size: 11px; }
+.app.panel .panel-foot .chip { font-size: 12px; padding: 3px 10px; }
+.app.panel .main { padding: 8px 8px 10px !important; }
+.app.panel .grid { gap: 8px; }
+.app.panel .card { padding: 9px 12px 8px; gap: 3px; }
+.app.panel .card .card-head { gap: 6px; }
+.app.panel .card .card-icon, .app.panel .card .card-icon svg { width: 15px; height: 15px; }
+.app.panel .card .card-title { font-size: 12px; }
+.app.panel .card .card-value { font-size: 22px; gap: 5px; }
+.app.panel .card .card-unit, .app.panel .reading-unit { font-size: 12px; }
+.app.panel .readings, .app.panel .readings.compact { font-size: 16px; gap: 10px; }
+.app.panel :is(.cluster-values, .card-value-meta, .inline-stats, .airflow-values, .reading-label), .app.panel .card .power-values { font-size: 11px; gap: 7px; }
+.app.panel .card .card-sub { font-size: 11px; line-height: 15px; height: 15px; }
+.app.panel .spark-yaxis { font-size: 10px; white-space: nowrap; width: 48px; }
+.app.panel .disk-rows { gap: 7px; }
+.app.panel .disk-line { font-size: 11px; }
+.app.panel .disk-meta { font-size: 10px; }
+
+/* Floating window: an always-on-top window with the panel's layout. The window has its own title bar,
+   so there is no rounded frame. */
 html.gauge, html.gauge body { overflow: hidden; }
 .app.panel.gauge { border: 0 !important; border-radius: 0 !important; }
 .gauge-head { padding: 5px 8px 5px 12px; }
 .gauge-head .brand { font-size: 13px; }
 .gauge-head .icon-btn { width: 26px; height: 26px; flex: none; }
-.app.gauge .main { padding: 8px 8px 10px !important; }
-.app.gauge .grid { gap: 8px; }
-.app.gauge { --card-h-sm: 116px; }
-.app.gauge .card:not([data-card="proc"]):not(.disks-card) {
-  display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
-  column-gap: 10px; row-gap: 5px; padding: 9px 12px 8px;
-}
-.app.gauge .card:not([data-card="proc"]):not(.disks-card) > .card-head { grid-area: 1 / 1; gap: 6px; }
-.app.gauge .card:not([data-card="proc"]):not(.disks-card) > .card-value {
-  /* Right-aligned; on overflow, clip from the right: the main number is leftmost and must survive. */
-  grid-area: 1 / 2; justify-self: end; max-width: 100%; justify-content: flex-start; align-items: baseline; gap: 6px; min-width: 0;
-  font-size: 15px; letter-spacing: 0; line-height: 1.25; white-space: nowrap; overflow: hidden;
-}
-.app.gauge .card-value > * { flex: none; }
-.app.gauge .card:not([data-card="proc"]):not(.disks-card) > .card-head { min-width: 0; }
-/* Airflow temperatures are secondary and do not fit this one-line header. */
-.app.gauge .airflow-values { display: none; }
-.app.gauge .spark-yaxis { white-space: nowrap; width: 44px; }
-.app.gauge .card:not([data-card="proc"]):not(.disks-card) > .card-sub,
-.app.gauge .card:not([data-card="proc"]):not(.disks-card) > .card-extra { display: none; }
-.app.gauge .card:not([data-card="proc"]):not(.disks-card) > .spark,
-.app.gauge .card:not([data-card="proc"]):not(.disks-card) > .card-charts { grid-area: 2 / 1 / 3 / -1; height: auto !important; min-height: 0; margin-top: 0; }
-.app.gauge .card .card-icon { width: 15px; height: 15px; }
-.app.gauge .card .card-icon svg { width: 15px; height: 15px; }
-.app.gauge .card .card-title { flex: none; font-size: 12px; font-weight: 600; color: var(--text); max-width: 150px; }
-.app.gauge .card .card-unit { font-size: 11px; }
-.app.gauge .readings, .app.gauge .readings.compact { font-size: 15px; gap: 10px; }
-.app.gauge .reading-unit { font-size: 11px; }
-.app.gauge .cluster-values, .app.gauge .card .power-values { font-size: 11px; gap: 7px; }
-.app.gauge .card[data-card="proc"] { height: 176px; }
 
 /* Settings → Cards: one drag-to-reorder list per surface */
 .card-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px 20px; margin-bottom: 16px; }
 .card-list { min-width: 0; }
-.card-list-title { font-size: 13px; font-weight: 600; }
-.card-list-hint { margin: 2px 0 8px; }
-@media (min-width: 760px) { .card-list-hint { min-height: 2.9em; } }
+.card-list-title { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
 .card-list ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .card-row {
   display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 8px 4px 3px;

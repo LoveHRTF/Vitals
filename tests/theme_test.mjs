@@ -142,6 +142,29 @@ await withUi(async page => {
     }
   }
 
+  // Intercept the gauge's resize notification as the native app does.
+  await page.route('**/__panel/size/*', route => route.fulfill({ status: 204 }))
+  // Only the native menu panel reveals AppKit. The gauge shares panel styles but keeps its wallpaper.
+  for (const theme of ['glass', 'frosted']) {
+    await setTheme(page, theme)
+    for (const url of ['/', '/?app=1', '/?app=1&panel=1', '/?app=1&gauge=1']) {
+      await page.goto(url)
+      await page.locator('html[data-theme="' + theme + '"] .app .card').first().waitFor()
+      const layers = await page.evaluate(() => [document.body, document.querySelector('.app')].map(el => {
+        const style = getComputedStyle(el)
+        return [style.backgroundImage, style.backgroundColor === 'rgba(0, 0, 0, 0)']
+      }))
+      if (url.includes('panel=1')) {
+        assert.deepEqual(layers, [['none', true], ['none', true]], theme + ' ' + url)
+      } else {
+        assert.match(layers[1][0], /radial-gradient/, theme + ' ' + url)
+        assert.equal(layers[1][1], false, theme + ' ' + url)
+      }
+    }
+  }
+
+  await page.unroute('**/__panel/size/*')
+
   // The menus of the six themes all differ (compared within one scheme)
   for (const scheme of ['dark', 'light']) {
     const looks = Object.entries(menus).filter(([k]) => k.endsWith(scheme)).map(([, v]) => v)

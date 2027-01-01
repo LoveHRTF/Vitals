@@ -1,10 +1,10 @@
-// The local network switch (About page) and the phone / tablet layouts.
+// The local network switch (Settings page) and the phone / tablet layouts.
 // The test instance binds only the loopback address: the switch's request is intercepted in the browser, so it never binds 0.0.0.0.
 import assert from 'node:assert/strict'
 import { settle, withUi } from './ui_fixture.mjs'
 
 await withUi(async (page, { appKey }) => {
-  console.log('LAN toggle in About')
+  console.log('LAN toggle in Settings')
   // null = pass the real config through; otherwise override the response as if the server were in that state
   let lan = null
   const posted = []
@@ -21,7 +21,7 @@ await withUi(async (page, { appKey }) => {
     if (lan?.lan_enabled) Object.assign(cfg, lan, { lan_url: 'http://192.0.2.10:' + cfg.port, mdns_name: 'vitals.local' })
     await route.fulfill({ json: cfg })
   })
-  await page.getByTitle('About', { exact: true }).click()
+  await page.getByTitle('Settings', { exact: true }).click()
   const row = page.locator('[data-section="service"] .switch-row').filter({ hasText: 'Local network access' })
   const toggle = row.locator('.toggle')
   const pressed = value => page.waitForFunction(
@@ -59,7 +59,7 @@ await withUi(async (page, { appKey }) => {
   // --lan flag: in effect but not persisted, so the switch cannot turn it off
   lan = { lan_enabled: true, lan_persisted: false }
   await page.reload()
-  await page.getByTitle('About', { exact: true }).click()
+  await page.getByTitle('Settings', { exact: true }).click()
   await pressed('true')
   assert.ok(await toggle.isDisabled())
   assert.match(await page.locator('.switch-hint').textContent(), /--lan flag/)

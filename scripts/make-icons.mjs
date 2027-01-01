@@ -96,40 +96,44 @@ function classic(dark) {
   })
 }
 
-// Classic Metal: Activity Monitor in Lion. A grained metal case holds a black glass screen with a green waveform
+// Classic Metal: a machined aluminium dial, as on the volume knobs of iOS 6. A plate brushed in straight lines
+// holds a disc brushed in concentric circles; the line is engraved in the disc and lit green.
 function metal(dark) {
   const m = dark
-    ? { top: '#74747a', mid: '#4d4d52', bottom: '#2c2c30', edge: '#0c0c0d', hi: 0.34, lo: 0.5 }
-    : { top: '#f4f4f4', mid: '#cfcfcf', bottom: '#9d9d9d', edge: '#5c5c5c', hi: 0.95, lo: 0.3 }
-  const screen = 'M 232 232 H 792 A 44 44 0 0 1 836 276 V 748 A 44 44 0 0 1 792 792 H 232 A 44 44 0 0 1 188 748 V 276 A 44 44 0 0 1 232 232 Z'
-  const grid = [372, 512, 652].map((v) => `<line x1="188" x2="836" y1="${v}" y2="${v}" stroke="#1f3a2b" stroke-width="4"/><line y1="232" y2="792" x1="${v}" x2="${v}" stroke="#1f3a2b" stroke-width="4"/>`).join('')
+    ? { top: '#74747a', mid: '#4d4d52', bottom: '#2c2c30', edge: '#0c0c0d', hi: 0.34, lo: 0.5,
+        cone: '#c9ccd0, #6a6d72 9%, #2f3135 18%, #6a6d72 27%, #c9ccd0 36%, #6a6d72 45%, #2f3135 52%, #6a6d72 60%, #c9ccd0 70%, #6a6d72 79%, #2f3135 87%, #6a6d72 94%, #c9ccd0',
+        well: '#050506', wellHi: 0.22, discEdge: '#0a0a0b', discHi: 0.5, groove: '#060707', grooveHi: 0.3 }
+    : { top: '#f4f4f4', mid: '#cfcfcf', bottom: '#9d9d9d', edge: '#5c5c5c', hi: 0.95, lo: 0.3,
+        cone: '#fdfdfd, #c2c5c9 9%, #8e9297 18%, #c2c5c9 27%, #fdfdfd 36%, #c2c5c9 45%, #8e9297 52%, #c2c5c9 60%, #fdfdfd 70%, #c2c5c9 79%, #8e9297 87%, #c2c5c9 94%, #fdfdfd',
+        well: '#3c3d40', wellHi: 0.9, discEdge: '#55575b', discHi: 0.95, groove: '#1b1d20', grooveHi: 0.85 }
+  const R = 322
+  // SVG has no conic gradient, so the disc is an HTML box. The rings are 6 units apart: fine at Dock size, no moiré.
+  const disc = `<foreignObject x="${512 - R}" y="${512 - R}" width="${R * 2}" height="${R * 2}"><div xmlns="http://www.w3.org/1999/xhtml" style="width:${R * 2}px;height:${R * 2}px;border-radius:50%;background:repeating-radial-gradient(circle, rgba(255,255,255,0.2) 0 2px, rgba(0,0,0,0.13) 2px 4px, rgba(255,255,255,0) 4px 6px), conic-gradient(from 20deg, ${m.cone})"></div></foreignObject>`
   return icon({
     defs: `
       <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${m.top}"/><stop offset="0.5" stop-color="${m.mid}"/><stop offset="1" stop-color="${m.bottom}"/></linearGradient>
-      <linearGradient id="scr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0b1410"/><stop offset="1" stop-color="#16241c"/></linearGradient>
-      <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.2"/><stop offset="1" stop-color="#fff" stop-opacity="0.02"/></linearGradient>
-      <clipPath id="scrclip"><path d="${screen}"/></clipPath>
+      <radialGradient id="dome" cx="0.5" cy="0.3" r="0.8"><stop offset="0" stop-color="#fff" stop-opacity="${dark ? 0.1 : 0.28}"/><stop offset="0.6" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="${dark ? 0.3 : 0.14}"/></radialGradient>
       <filter id="grain" x="0" y="0" width="100%" height="100%">
         <feTurbulence type="fractalNoise" baseFrequency="0.012 0.9" numOctaves="2" seed="7" result="n"/>
         <feColorMatrix in="n" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.55 -0.12"/>
       </filter>
-      <filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="14"/></filter>`,
+      <filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="9"/></filter>`,
     body: 'url(#bg)',
     inside: `
       <rect x="100" y="100" width="824" height="824" filter="url(#grain)" opacity="${dark ? 0.5 : 0.34}"/>
       ${rim(m.edge, 4, `stroke-opacity="0.7"`)}
       <path d="${BODY}" fill="none" stroke="#fff" stroke-opacity="${m.hi}" stroke-width="8" transform="translate(0 8)"/>
       <path d="${BODY}" fill="none" stroke="#000" stroke-opacity="${m.lo}" stroke-width="8" transform="translate(0 -7)"/>
-      <path d="${screen}" fill="none" stroke="#fff" stroke-opacity="${dark ? 0.22 : 0.75}" stroke-width="10" transform="translate(0 5)"/>
-      <path d="${screen}" fill="none" stroke="#000" stroke-opacity="0.55" stroke-width="10" transform="translate(0 -4)"/>
-      <path d="${screen}" fill="url(#scr)" stroke="#050706" stroke-width="6"/>
-      <g clip-path="url(#scrclip)">
-        ${grid}
-        ${pulse('stroke="#3dff7a" stroke-width="50" opacity="0.45" filter="url(#glow)"', 0.86)}
-        <line x1="188" x2="836" y1="517" y2="517" stroke="#52e07a" stroke-width="8" opacity="0.5"/>
-        ${pulse('stroke="#5cf088" stroke-width="32"', 0.86)}
-        <path d="M 188 232 H 836 V 400 C 640 470 400 430 188 520 Z" fill="url(#gloss)"/>
-      </g>`,
+      <circle cx="512" cy="518" r="${R + 16}" fill="#fff" fill-opacity="${m.wellHi}"/>
+      <circle cx="512" cy="512" r="${R + 14}" fill="${m.well}"/>
+      ${disc}
+      <circle cx="512" cy="512" r="${R}" fill="url(#dome)"/>
+      <circle cx="512" cy="512" r="${R - 3}" fill="none" stroke="${m.discEdge}" stroke-width="6" stroke-opacity="0.75"/>
+      <circle cx="512" cy="515" r="${R - 9}" fill="none" stroke="#fff" stroke-width="5" stroke-opacity="${m.discHi}"/>
+      ${pulse(`stroke="#fff" stroke-width="54" stroke-opacity="${m.grooveHi}"`, 0.82, 512, 518)}
+      ${pulse(`stroke="${m.groove}" stroke-width="52"`, 0.82)}
+      ${pulse('stroke="#3dff7a" stroke-width="32" opacity="0.55" filter="url(#glow)"', 0.82)}
+      ${pulse('stroke="#62f08c" stroke-width="22"', 0.82)}`,
   })
 }
 

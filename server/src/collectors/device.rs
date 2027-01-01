@@ -68,6 +68,7 @@ pub struct DeviceDetails {
     pub gpu_cores: Option<u32>,
     pub metal: String,
     pub memory_type: String,
+    pub memory_speed: String,
     pub memory_vendor: String,
     pub local_hostname: String,
     pub displays: Vec<crate::types::DisplayInfo>,
@@ -79,7 +80,7 @@ pub fn device_details() -> DeviceDetails {
     let hardware = profiler("SPHardwareDataType");
     let hw = hardware.as_ref().map(parse_hardware).unwrap_or_default();
     let gpu = profiler("SPDisplaysDataType").as_ref().map(parse_displays).unwrap_or_default();
-    let (memory_type, memory_vendor) = profiler("SPMemoryDataType").as_ref().map(parse_memory).unwrap_or_default();
+    let (memory_type, memory_vendor, memory_speed) = profiler("SPMemoryDataType").as_ref().map(parse_memory).unwrap_or_default();
     DeviceDetails {
         serial: hw.serial.clone().or_else(platform_serial),
         computer_name: computer_name(),
@@ -92,6 +93,7 @@ pub fn device_details() -> DeviceDetails {
         gpu_cores: gpu.cores,
         metal: gpu.metal,
         memory_type,
+        memory_speed,
         memory_vendor,
         local_hostname: local_hostname(),
         displays: gpu.displays,
@@ -112,6 +114,7 @@ impl DeviceDetails {
         device.gpu_cores = self.gpu_cores;
         device.metal = self.metal;
         device.memory_type = self.memory_type;
+        device.memory_speed = self.memory_speed;
         device.memory_vendor = self.memory_vendor;
         device.local_hostname = self.local_hostname;
         device.displays = self.displays;
@@ -198,10 +201,12 @@ fn parse_displays(items: &Vec<serde_json::Value>) -> Graphics {
     out
 }
 
-/// Memory type and vendor. Apple silicon has one entry: {"dimm_type": "LPDDR5", "dimm_manufacturer": "Samsung"}.
-fn parse_memory(items: &Vec<serde_json::Value>) -> (String, String) {
+/// Apple silicon has one entry. System Information often omits the speed.
+fn parse_memory(items: &Vec<serde_json::Value>) -> (String, String, String) {
     let Some(m) = items.first() else { return Default::default() };
-    (text(m, "dimm_type"), text(m, "dimm_manufacturer"))
+    let speed = text(m, "dimm_speed");
+    let speed = if speed.starts_with(|c: char| c.is_ascii_digit()) { speed } else { String::new() };
+    (text(m, "dimm_type"), text(m, "dimm_manufacturer"), speed)
 }
 
 /// System Integrity Protection, from `csrutil status` ("System Integrity Protection status: enabled.").
@@ -400,9 +405,11 @@ mod tests {
     }
 
     #[test]
-    fn memory_type_and_vendor_are_read() {
-        assert_eq!(parse_memory(&items(r#"[{"dimm_manufacturer":"Samsung","dimm_type":"LPDDR5","SPMemoryDataType":"48 GB"}]"#)), ("LPDDR5".into(), "Samsung".into()));
-        assert_eq!(parse_memory(&items("[]")), (String::new(), String::new()));
+    fn memory_type_vendor_and_optional_speed_are_read() {
+        assert_eq!(parse_memory(&items(r#"[{"dimm_manufacturer":"Samsung","dimm_type":"LPDDR5","SPMemoryDataType":"48 GB"}]"#)), ("LPDDR5".into(), "Samsung".into(), String::new()));
+        assert_eq!(parse_memory(&items(r#"[{"dimm_speed":" 3200 MHz "}]"#)).2, "3200 MHz");
+        assert_eq!(parse_memory(&items(r#"[{"dimm_speed":"Unknown"}]"#)).2, "");
+        assert_eq!(parse_memory(&items("[]")), Default::default());
     }
 
     #[test]

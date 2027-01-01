@@ -66,6 +66,26 @@ await withServer([], async ({ baseURL, browser, env, daemon, appKey }) => {
 
   console.log('Web page: Info in place of Settings')
   const web = await open('/')
+  const device = {
+    computer_name: 'Desk', product_name: 'MacBook Pro', chip: 'Apple M3 Max', gpu_cores: 40,
+    core_types: [{ label: 'E', level: 1, count: 4 }, { label: 'P', level: 0, count: 12 }],
+    memory_type: 'LPDDR5', memory_speed: '3200 MHz',
+  }
+  await web.page.route('**/api/v1/snapshot', async route => {
+    const snapshot = await (await route.fetch()).json()
+    Object.assign(snapshot.device, device)
+    await route.fulfill({ json: snapshot })
+  })
+  await web.page.waitForFunction(() => document.title === 'Vitals · Desk · MacBook Pro')
+  const title = id => web.page.locator(`[data-card="${id}"] .card-title`).textContent()
+  assert.equal(await title('cpu'), 'CPU · Apple M3 Max · 12P + 4E')
+  assert.equal(await title('gpu'), 'GPU · Apple M3 Max · 40 cores')
+  assert.equal(await title('mem'), 'Unified memory · LPDDR5 (3200 MHz)')
+  Object.assign(device, { computer_name: 'MacBook Pro', gpu_cores: null, memory_speed: '' })
+  await web.page.waitForFunction(() => document.title === 'Vitals · MacBook Pro')
+  assert.equal(await title('gpu'), 'GPU · Apple M3 Max')
+  assert.equal(await title('mem'), 'Unified memory · LPDDR5')
+  await web.page.unroute('**/api/v1/snapshot')
   assert.equal(await web.page.locator('.card-resize').count(), 0)
   assert.equal(await web.page.locator('.card-menu-btn').count(), 0)
   assert.equal(await web.page.locator('.topbar .settings-btn').count(), 0)
@@ -75,7 +95,10 @@ await withServer([], async ({ baseURL, browser, env, daemon, appKey }) => {
   assert.deepEqual(await order(web.page), shown, 'dragging a card does not reorder')
   assert.deepEqual((await (await call('/api/v1/config')).json()).card_order, before.card_order)
 
-  await web.page.locator('.topbar .info-btn').click()
+  const infoButton = web.page.locator('.topbar .info-btn')
+  assert.equal(await infoButton.getAttribute('title'), 'Info')
+  assert.equal(await infoButton.getAttribute('aria-label'), 'Info')
+  await infoButton.click()
   await web.page.locator('.about-grid .diag-row').first().waitFor()
   assert.deepEqual(await web.page.locator('.about-grid [data-section]').evaluateAll(els => els.map(el => el.dataset.section)), ['mac', 'diagnostics'])
   assert.deepEqual(await web.page.locator('.about-grid h3').allTextContents(), ['This Mac', 'Collector diagnostics'])
@@ -83,7 +106,14 @@ await withServer([], async ({ baseURL, browser, env, daemon, appKey }) => {
   assert.equal(await link.getAttribute('href'), 'https://github.com/LoveHRTF/Vitals')
   assert.equal(await link.getAttribute('target'), '_blank')
   assert.match(await web.page.locator('.kv').last().textContent(), /GitHub/, 'the link is the last row')
-  assert.equal(await web.page.locator('.about-grid button, .about-grid input, .about-grid select, .about-grid a:not(.about-link)').count(), 0, 'nothing on the Info page changes anything')
+  assert.equal(await web.page.locator('.about-grid button:not([data-serial] button), .about-grid input, .about-grid select, .about-grid a:not(.about-link)').count(), 0, 'nothing on the Info page changes anything')
+  // The serial number is masked after its third character until Show is clicked
+  const serial = web.page.locator('[data-serial]')
+  const masked = (await serial.textContent()).replace('Show', '')
+  assert.match(masked, /^.{3}•+$/)
+  await serial.getByRole('button').click()
+  const revealed = (await serial.textContent()).replace('Hide', '')
+  assert.ok(!revealed.includes('•') && revealed.startsWith(masked.slice(0, 3)) && revealed.length === masked.length)
   await web.page.waitForTimeout(5500) // one refresh of the page's polling
   assert.deepEqual(requests, [], 'the web page sends no request that changes anything')
   assert.deepEqual(web.errors, [])
@@ -115,6 +145,37 @@ await withServer([], async ({ baseURL, browser, env, daemon, appKey }) => {
   await settle(app.page)
   const moved = await drag(app.page)
   assert.notDeepEqual(await order(app.page), moved, 'the same drag reorders in the app')
+
+  console.log('Sampling interval')
+  await app.page.locator('.topbar .settings-btn').click()
+  const service = app.page.locator('[data-section="service"]')
+  const rows = await service.locator('.kv').evaluateAll(els => els.map(el => el.dataset.setting ?? ''))
+  assert.equal(rows[rows.indexOf('sample-interval') + 1], 'retention', 'the sampling interval is the row above data retention')
+  const choices = service.locator('[data-setting="sample-interval"] .seg button')
+  assert.deepEqual(await choices.allTextContents(), ['1', '2', '5', '10'])
+  assert.equal(await service.locator('[data-setting="sample-interval"] .seg button.active').textContent(), '1')
+  const sampleTimes = async n => {
+    const seen = []
+    while (seen.length < n) {
+      const { ts_ms } = await (await call('/api/v1/snapshot')).json()
+      if (ts_ms !== seen.at(-1)) seen.push(ts_ms)
+      await new Promise(done => setTimeout(done, 100))
+    }
+    return seen.slice(1).map((t, i) => t - seen[i])
+  }
+  await choices.nth(1).click()
+  await service.locator('[data-setting="sample-interval"] .seg button.active').getByText('2', { exact: true }).waitFor()
+  assert.equal((await (await call('/api/v1/config')).json()).sample_interval_s, 2)
+  // The first step can be the shortened one at the change.
+  for (const step of (await sampleTimes(4)).slice(1)) assert.ok(Math.abs(step - 2000) < 500, `samples are 2 s apart (${step} ms)`)
+  const snapped = await call('/api/v1/config', { method: 'POST', headers: json, body: JSON.stringify({ sample_interval_s: 7 }) }, appKey)
+  assert.equal((await snapped.json()).sample_interval_s, 5, 'only 1, 2, 5 and 10 are kept')
+  assert.equal((await call('/api/v1/config', { method: 'POST', headers: json, body: JSON.stringify({ sample_interval_s: 1 }) })).status, 403)
+  await call('/api/v1/config', { method: 'POST', headers: json, body: JSON.stringify({ sample_interval_s: 1 }) }, appKey)
+  for (const step of (await sampleTimes(4)).slice(1)) assert.ok(Math.abs(step - 1000) < 500, `samples are 1 s apart again (${step} ms)`)
+  await app.page.locator('.topbar .settings-btn').click()
+  await app.page.locator('[data-card="cpu"]').waitFor()
+
   assert.equal((await call('/api/v1/config', { method: 'POST', headers: json, body: JSON.stringify({ theme: 'glass' }) }, appKey)).status, 200)
   assert.equal((await (await call('/api/v1/config')).json()).theme, 'glass')
   assert.deepEqual(app.errors, [])
@@ -125,6 +186,35 @@ await withServer([], async ({ baseURL, browser, env, daemon, appKey }) => {
   assert.equal(await later.page.evaluate(() => document.documentElement.dataset.theme), 'glass')
   assert.equal(await later.page.locator('.card-resize, .card-menu-btn').count(), 0)
   await later.context.close()
+
+  // At launch the app asks to install the helper while it is missing; a browser never asks
+  {
+    const context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 900 } })
+    let installs = 0
+    await context.route('**/api/v1/helper/status', route => route.fulfill({ json: { installed: false, socket: false } }))
+    await context.route('**/api/v1/helper/install', route => { installs++; return route.fulfill({ json: { ok: true, detail: '' } }) })
+    const inApp = await context.newPage()
+    inApp.setDefaultTimeout(10000)
+    await inApp.goto('/?app=1&k=' + appKey)
+    const prompt = inApp.locator('[data-prompt="helper"]')
+    await prompt.waitFor()
+    await prompt.getByRole('button', { name: 'Not now' }).click()
+    assert.equal(await prompt.count(), 0)
+    await inApp.reload()
+    await inApp.locator('[data-card="cpu"]').waitFor()
+    assert.equal(await prompt.count(), 0, 'one prompt per launch')
+    // A new window of the context stands for the next launch
+    await inApp.evaluate(() => sessionStorage.removeItem('vitals.helperPrompt'))
+    await inApp.reload()
+    await prompt.getByRole('button', { name: 'Install' }).click()
+    await prompt.waitFor({ state: 'detached' })
+    assert.equal(installs, 1)
+    const inBrowser = await context.newPage()
+    await inBrowser.goto('/')
+    await inBrowser.locator('[data-card="cpu"]').waitFor()
+    assert.equal(await inBrowser.locator('[data-prompt="helper"]').count(), 0)
+    await context.close()
+  }
 })
 
 console.log('Read-only web version passed')

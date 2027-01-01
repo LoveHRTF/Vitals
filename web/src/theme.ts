@@ -4,6 +4,8 @@
 export const THEMES = ['classic', 'metal', 'frosted', 'glass', 'skeuo', 'pink'] as const
 export type Theme = (typeof THEMES)[number]
 
+import { THEME_CSS } from './themeCss'
+
 const STORAGE_KEY = 'vitals.theme'
 const cache = new Map<string, string>()
 
@@ -27,6 +29,43 @@ export function applyTheme(value: string | undefined): Theme {
   try { localStorage.setItem(STORAGE_KEY, theme) } catch { /* storage can fail in private mode */ }
   resetThemeCache()
   return theme
+}
+
+let themeLoads = 0
+
+/**
+ * Switches the theme: loads its stylesheet, then applies it and removes the previous theme's stylesheet.
+ * Every theme rule is scoped to its data-theme value, so the new sheet changes nothing until the switch.
+ * Resolves with the theme that is active afterwards (the old one when the sheet cannot be loaded).
+ */
+export function loadTheme(value: string | undefined): Promise<Theme> {
+  const name = RENAMED[value ?? ''] ?? value
+  const theme = isTheme(name) ? name : 'classic'
+  const old = [...document.querySelectorAll<HTMLLinkElement>('link[data-theme-css]')]
+  const turn = ++themeLoads
+  if (old.length && old.every((link) => link.dataset.themeCss === theme)) return Promise.resolve(applyTheme(theme))
+  const links = THEME_CSS[theme].map((href) => {
+    const link = document.createElement('link')
+    link.rel = 'stylesheet'
+    link.dataset.themeCss = theme
+    link.href = href
+    return link
+  })
+  const loaded = Promise.all(links.map((link) => new Promise<boolean>((done) => {
+    link.onload = () => done(true)
+    link.onerror = () => done(false)
+  })))
+  document.head.append(...links)
+  return loaded.then((results) => {
+    // A later switch has started, or the sheet did not arrive: keep what is there
+    if (turn !== themeLoads || results.includes(false)) {
+      links.forEach((link) => link.remove())
+      return storedTheme()
+    }
+    applyTheme(theme)
+    old.forEach((link) => link.remove())
+    return theme
+  })
 }
 
 // Color scheme. The resolved value of color_scheme goes on <html data-scheme> and the theme CSS
