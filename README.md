@@ -1,7 +1,7 @@
 <h1 align="center">Vitals</h1>
 
 <p align="center">
-  Ann open-source hardware monitor for Apple silicon.<br>
+  An open-source hardware monitor for Apple silicon.<br>
   No accounts, cloud services, or subscriptions.
 </p>
 
