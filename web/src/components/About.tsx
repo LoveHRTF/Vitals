@@ -3,6 +3,7 @@ import { isZh, tr } from '../i18n'
 // Settings page. Toggle labels are nouns ("Local network access", "Menu bar panel"), not sentences.
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { api, setToken, token, type AccessToken } from '../api'
+import { CAN_EDIT } from '../appKey'
 import { coresSummary } from '../cores'
 import { SERIES_GROUPS, seriesLabel, seriesOptions } from '../series'
 import { useStore } from '../store'
@@ -39,7 +40,7 @@ function Tokens({ lanUrl, lanOn }: { lanUrl: string; lanOn: boolean }) {
   const [list, setList] = useState<AccessToken[] | null>(null)
   const [name, setName] = useState('')
   const [shown, setShown] = useState<Record<string, boolean>>({})
-  // Rotate and delete take two clicks: the first arms a confirmation, which resets after a few seconds
+  // Delete takes two clicks: the first arms a confirmation, which resets after a few seconds
   const [armed, setArmed] = useState<string | null>(null)
   const [copied, setCopied] = useState<string | null>(null)
   const [fresh, setFresh] = useState<string | null>(null)
@@ -113,9 +114,6 @@ function Tokens({ lanUrl, lanOn }: { lanUrl: string; lanOn: boolean }) {
               onClick={() => copy(`l:${t.id}`, `${lanUrl}/?token=${encodeURIComponent(t.token)}`)}>
               {copied === `l:${t.id}` ? tr('Copied ✓', '已复制 ✓') : tr('Copy sign-in link', '复制登录链接')}
             </button>
-            <button className={`link-btn${armed === `r:${t.id}` ? ' armed' : ''}`} data-action="rotate" onClick={confirmThen(`r:${t.id}`, () => api.rotateToken(t.id))}>
-              {armed === `r:${t.id}` ? tr('Rotate now? The old one stops working', '确认轮换？旧的立即失效') : tr('Rotate', '轮换')}
-            </button>
             <button className={`link-btn danger${armed === `d:${t.id}` ? ' armed' : ''}`} data-action="delete" onClick={confirmThen(`d:${t.id}`, () => api.deleteToken(t.id))}>
               {armed === `d:${t.id}` ? tr('Delete now? Devices using it are signed out', '确认删除？用它的设备会被登出') : tr('Delete', '删除')}
             </button>
@@ -123,7 +121,7 @@ function Tokens({ lanUrl, lanOn }: { lanUrl: string; lanOn: boolean }) {
         </div>
       ))}
       <form className="copy-row token-new" onSubmit={create}>
-        <input value={name} maxLength={40} placeholder={tr('Name, e.g. iPhone', '名字，比如 iPhone')} onChange={(e) => setName(e.target.value)} />
+        <input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} />
         <button type="submit">{tr('Generate token', '生成 token')}</button>
       </form>
     </div>
@@ -274,6 +272,7 @@ export function About() {
         ))}
       </div>
 
+      {CAN_EDIT && <>
       <div className="about-col">
       {/* Editable only on this Mac: a page opened over the LAN follows the Mac's settings */}
       {IS_LOCAL && (
@@ -399,6 +398,7 @@ export function About() {
           })}
         </div>
       </div>
+      </>}
       <div className="about-card" data-section="diagnostics" style={{ gridColumn: '1 / -1' }}>
         <h3>{tr('Collector diagnostics', '采集器诊断')}</h3>
         <div className="diag-grid">
@@ -407,7 +407,7 @@ export function About() {
               <span className={`status-dot ${c.status === 'ok' ? 'ok' : c.status === 'degraded' ? 'warn' : 'missing'}`} />
               <span className="dname">{c.name}</span>
               <span className="ddetail">{c.detail}</span>
-              {c.name.startsWith('power') && c.status !== 'ok' && (
+              {CAN_EDIT && c.name.startsWith('power') && c.status !== 'ok' && (
                 <button className="link-btn" onClick={() => { api.powerSudo(true).catch(() => {}) }}>{tr('Grant access', '授予权限')}</button>
               )}
             </div>
@@ -423,7 +423,7 @@ export function About() {
             {/* The helper reads power, frequency, GPU, ANE and SMC fan metrics without password prompts */}
             {helper == null ? '—' : helper.installed ? (helper.socket ? tr('Running · no prompts', '运行中 · 零弹窗') : tr('Installed · socket unavailable', '已安装 · socket 未起')) : tr('Not installed', '未安装')}
             {/* The button stays when the helper is installed: after a Vitals upgrade a reinstall puts the new binary in place */}
-            {helper != null && (
+            {CAN_EDIT && helper != null && (
               <button className="link-btn" style={{ marginLeft: 8 }} disabled={busy} onClick={async () => {
                 setBusy(true)
                 try { await api.helperInstall() } catch { /* the password prompt was cancelled */ }

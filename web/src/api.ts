@@ -1,3 +1,4 @@
+import { APP_KEY } from './appKey'
 import type {
   Annotation, ConfigResponse, Frame, HistoryResponse, Snapshot,
 } from './types'
@@ -45,9 +46,12 @@ function authUrl(path: string): string {
   return `${path}${sep}token=${encodeURIComponent(t)}`
 }
 
-const authHeaders = (): Record<string, string> => (token() ? { Authorization: `Bearer ${token()}` } : {})
+const authHeaders = (): Record<string, string> => ({
+  ...(token() ? { Authorization: `Bearer ${token()}` } : {}),
+  ...(APP_KEY ? { 'X-Vitals-App': APP_KEY } : {}),
+})
 
-// A 401 on any request means the token was deleted or rotated: the UI goes back to the login page
+// A 401 on any request means the token was deleted: the UI goes back to the login page
 let onUnauthorized: (() => void) | null = null
 export function setUnauthorizedHandler(fn: (() => void) | null) { onUnauthorized = fn }
 
@@ -93,7 +97,6 @@ export const api = {
   },
   tokens: () => jget<AccessToken[]>('/api/v1/tokens'),
   createToken: (name: string) => jpost<AccessToken[]>('/api/v1/tokens', { name }),
-  rotateToken: (id: string) => jpost<AccessToken[]>(`/api/v1/tokens/${encodeURIComponent(id)}/rotate`, {}),
   deleteToken: (id: string) => request<AccessToken[]>(`/api/v1/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   snapshot: () => jget<Snapshot>('/api/v1/snapshot'),
   device: () => jget<Snapshot['device']>('/api/v1/device'),

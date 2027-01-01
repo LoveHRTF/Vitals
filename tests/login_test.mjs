@@ -1,19 +1,19 @@
 // Sign-in flow and access tokens. A device that is not signed in sees only the login page (no cards, no data stream)
-// and gets in with a token. Several tokens can exist, and each is rotated or deleted on its own. A deleted or rotated
+// and gets in with a token. Several tokens can exist, and each is deleted on its own. A deleted
 // token stops working at once, and a page that uses it goes back to the login page.
 // The server runs with --require-token, so local requests need a token too and the full "remote device" flow can run
 // on the loopback address.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { settle, withServer } from './ui_fixture.mjs'
 
-await withServer(['--require-token'], async ({ baseURL, browser, env, daemon }) => {
-  const first = execFileSync(daemon, ['--token'], { env }).toString().trim().split('\n')
-  assert.equal(first.length, 1, 'a fresh install has one token')
-  const token = first[0]
-  assert.match(token, /^[A-Za-z0-9_-]{43}$/, 'tokens are 32 random bytes, base64url-encoded')
+// A fresh install has no token, and under --require-token the API needs one to make one: the first comes from the command line.
+const token = randomBytes(32).toString('base64url')
+await withServer(['--require-token', '--token-value', token], async ({ baseURL, browser, env, daemon, appKey }) => {
+  assert.deepEqual(execFileSync(daemon, ['--token'], { env }).toString().trim().split('\n'), [token])
 
-  const api = (path, init = {}, t = token) => fetch(baseURL + path, { ...init, headers: { ...init.headers, ...(t ? { Authorization: 'Bearer ' + t } : {}) } })
+  const api = (path, init = {}, t = token) => fetch(baseURL + path, { ...init, headers: { 'X-Vitals-App': appKey, ...init.headers, ...(t ? { Authorization: 'Bearer ' + t } : {}) } })
   const json = async (path, init, t) => { const r = await api(path, init, t); assert.ok(r.ok, `${path}: ${r.status}`); return r.json() }
 
   console.log('API without and with a token')
@@ -42,7 +42,7 @@ await withServer(['--require-token'], async ({ baseURL, browser, env, daemon }) 
   page.on('request', r => { const u = new URL(r.url()); if (u.pathname.startsWith('/api/')) requests.push(u.pathname) })
   let sockets = 0
   page.on('websocket', () => sockets++)
-  await page.goto('/')
+  await page.goto('/?k=' + appKey)
   const login = page.locator('.login[data-state="login"]')
   await login.waitFor()
   await page.waitForTimeout(1500)
@@ -77,13 +77,15 @@ await withServer(['--require-token'], async ({ baseURL, browser, env, daemon }) 
   await page.locator('[data-card="cpu"] .spark-plot path').first().waitFor()
   assert.equal(new URL(page.url()).search, '')
 
-  console.log('Tokens in settings: generate, show, rotate, delete')
+  console.log('Tokens in settings: generate, show, delete')
   await page.getByTitle('About', { exact: true }).click()
   const tokens = page.locator('[data-section="tokens"]')
   const rows = tokens.locator('.token-row')
   await rows.first().waitFor()
   assert.equal(await rows.count(), 1)
-  assert.equal(await rows.first().locator('.token-name').textContent(), 'Default')
+  assert.equal(await rows.first().locator('.token-name').textContent(), 'Command line')
+  assert.equal(await tokens.locator('[data-action="rotate"]').count(), 0)
+  assert.equal(await tokens.locator('.token-new input').getAttribute('placeholder'), null)
   const shownValue = row => row.locator('.copy-row input').inputValue()
   assert.notEqual(await shownValue(rows.first()), token, 'tokens are masked until shown')
   assert.match(await shownValue(rows.first()), /•/)
@@ -98,7 +100,7 @@ await withServer(['--require-token'], async ({ baseURL, browser, env, daemon }) 
   assert.match(phone, /^[A-Za-z0-9_-]{43}$/, 'a new token is shown in full once generated')
   assert.notEqual(phone, token)
   const listed = await json('/api/v1/tokens')
-  assert.deepEqual(listed.map(t => t.name), ['Default', 'iPhone'])
+  assert.deepEqual(listed.map(t => t.name), ['Command line', 'iPhone'])
   assert.equal(listed[1].token, phone)
   assert.ok(listed[0].last_used > 0 && listed[1].last_used == null, 'last use is tracked per token')
   // Both tokens work at the same time
@@ -114,19 +116,15 @@ await withServer(['--require-token'], async ({ baseURL, browser, env, daemon }) 
   assert.equal(new URL(phonePage.url()).search, '', 'the token is removed from the address bar')
   assert.equal(await phonePage.locator('.login').count(), 0)
 
-  // Rotation takes two clicks. After it the old secret fails, that device is back on the login page, and other tokens still work
-  const rotate = rows.nth(1).locator('[data-action="rotate"]')
-  await rotate.click()
-  assert.match(await rotate.textContent(), /Rotate now\?/)
-  assert.equal((await api('/api/v1/snapshot', {}, phone)).status, 200, 'one click does not rotate')
-  await rotate.click()
-  await page.waitForFunction(old => document.querySelectorAll('.token-row')[1]?.querySelector('input')?.value !== old, phone)
-  const rotated = (await json('/api/v1/tokens'))[1]
-  assert.equal(rotated.id, listed[1].id, 'the token keeps its identity')
-  assert.match(rotated.token, /^[A-Za-z0-9_-]{43}$/)
-  assert.notEqual(rotated.token, phone)
-  assert.equal((await api('/api/v1/snapshot', {}, phone)).status, 401, 'the old secret stops working at once')
-  assert.equal((await api('/api/v1/snapshot', {}, rotated.token)).status, 200)
+  // Deletion takes two clicks. After it the secret fails, that device is back on the login page, and other tokens still work
+  const del = rows.nth(1).locator('[data-action="delete"]')
+  await del.click()
+  assert.match(await del.textContent(), /Delete now\?/)
+  assert.equal((await api('/api/v1/snapshot', {}, phone)).status, 200, 'one click does not delete')
+  await del.click()
+  await rows.nth(1).waitFor({ state: 'detached' })
+  assert.deepEqual((await json('/api/v1/tokens')).map(t => t.name), ['Command line'])
+  assert.equal((await api('/api/v1/snapshot', {}, phone)).status, 401, 'the secret stops working at once')
   assert.equal((await api('/api/v1/snapshot', {}, token)).status, 200, 'other tokens are untouched')
   await phonePage.locator('.login[data-state="login"]').waitFor()
   assert.match(await phonePage.locator('.login-error').textContent(), /no longer works/)
@@ -134,20 +132,23 @@ await withServer(['--require-token'], async ({ baseURL, browser, env, daemon }) 
   assert.equal(await phonePage.evaluate(() => localStorage.getItem('vitals.token')), null)
   // The login page does not overflow at phone width
   assert.equal(await phonePage.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true)
-  await phonePage.locator('#login-token').fill(rotated.token)
+  // A token generated without a name
+  await tokens.getByText('Generate token', { exact: true }).click()
+  await rows.nth(1).waitFor()
+  const again = await shownValue(rows.nth(1))
+  assert.match(again, /^[A-Za-z0-9_-]{43}$/)
+  assert.notEqual(again, phone)
+  await phonePage.locator('#login-token').fill(again)
   await phonePage.locator('.login-remember input').uncheck()
   await phonePage.locator('.login-submit').click()
   await phonePage.locator('[data-card="cpu"] .spark-plot path').first().waitFor()
   assert.deepEqual(await phonePage.evaluate(() => [localStorage.getItem('vitals.token'), sessionStorage.getItem('vitals.token') != null]), [null, true],
     'without "stay signed in" the token lives only in this tab')
 
-  // Deletion also takes two clicks; the device that used the token is signed out
-  const del = rows.nth(1).locator('[data-action="delete"]')
   await del.click()
   await del.click()
   await rows.nth(1).waitFor({ state: 'detached' })
-  assert.deepEqual((await json('/api/v1/tokens')).map(t => t.name), ['Default'])
-  assert.equal((await api('/api/v1/snapshot', {}, rotated.token)).status, 401)
+  assert.equal((await api('/api/v1/snapshot', {}, again)).status, 401)
   await phonePage.locator('.login[data-state="login"]').waitFor()
   await other.close()
 

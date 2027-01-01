@@ -1,6 +1,7 @@
 import { tr } from '../i18n'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { CAN_EDIT } from '../appKey'
 import { Sparkline, type SparkPoint, type SparkSeries } from './Sparkline'
 
 export interface CardProps {
@@ -119,7 +120,7 @@ export function Card({ id, title, icon, value, unit, valueMeta, sub, extra, poin
       <div className="card-head">
         <span className="card-icon" style={{ color: danger ? 'var(--red)' : color }}>{icon}</span>
         <span className="card-title" title={title}>{title}</span>
-        {onMenu && <CardMenu id={id} menu={onMenu} />}
+        {onMenu && CAN_EDIT && <CardMenu id={id} menu={onMenu} />}
       </div>
       <div className="card-value">
         {value == null ? <span className="value-dash">—</span> : value}
@@ -140,7 +141,7 @@ export function Card({ id, title, icon, value, unit, valueMeta, sub, extra, poin
       ) : (
         <Sparkline points={points} color={danger ? 'var(--red)' : color} height={big ? 64 : 44} formatValue={formatValue} xDomain={xDomain} multi={multi} yDomain={yDomain} yFloor={yFloor} />
       )}
-      {onResizeStart && (
+      {onResizeStart && CAN_EDIT && (
         <span
           className="card-resize"
           title={tr('Drag to resize (small / large / extra large)', '拖拽调整大小（小 / 大 / 特大）')}

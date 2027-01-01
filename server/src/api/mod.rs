@@ -36,6 +36,10 @@ pub struct AppState {
     /// Started with `--require-token`: loopback requests need a token too. For use behind a reverse
     /// proxy or an SSH tunnel, where every request looks local.
     pub require_token: bool,
+    /// The native app makes a random key at launch and gives it to its own windows. Routes that
+    /// change settings or show secrets need it, so a browser page cannot reach them. `None`: those
+    /// routes are closed.
+    pub app_key: Option<String>,
     /// Started with `--bind`: the user chose the listen address, so the LAN switch does not decide whether
     /// remote requests are served.
     pub bind_override: bool,
@@ -52,6 +56,11 @@ impl AppState {
         self.bind_override || self.lan_effective()
     }
 
+    /// Whether the request carries the app key (header `X-Vitals-App`).
+    pub fn app_key_ok(&self, presented: Option<&str>) -> bool {
+        key_matches(self.app_key.as_deref(), presented)
+    }
+
     /// True when the connection needs no token.
     pub fn trusted(&self, addr: &std::net::SocketAddr) -> bool {
         addr.ip().is_loopback() && !self.require_token
@@ -64,7 +73,7 @@ impl AppState {
         Some(id)
     }
 
-    /// Whether the token still exists with the same secret (not removed, not rotated). An open WebSocket
+    /// Whether the token still exists with the same secret. An open WebSocket
     /// asks on every frame.
     pub fn token_alive(&self, id: &str, secret: &str) -> bool {
         self.config.read().unwrap().tokens.iter().any(|t| t.id == id && t.token == secret)
@@ -72,6 +81,14 @@ impl AppState {
 
     pub fn snapshot(&self) -> Snapshot {
         self.last_snapshot.lock().unwrap().clone()
+    }
+}
+
+/// No key on either side never matches: a server without an app has no open settings routes.
+fn key_matches(key: Option<&str>, given: Option<&str>) -> bool {
+    match (key, given) {
+        (Some(key), Some(given)) if !key.is_empty() => crate::config::same_secret(key, given),
+        _ => false,
     }
 }
 
@@ -112,6 +129,7 @@ pub async fn serve(opts: crate::ServeOpts) -> anyhow::Result<()> {
         lan_override: opts.lan,
         bind_override: opts.bind.is_some(),
         require_token: opts.require_token,
+        app_key: opts.app_key.clone(),
     });
 
     // Mark a recent reboot (uptime under 1 h) on the timeline.
@@ -334,3 +352,20 @@ pub fn build_spa_response(path: &str) -> axum::response::Response {
 pub struct Assets;
 
 pub use Assets as assets;
+
+#[cfg(test)]
+mod tests {
+    use super::key_matches;
+
+    #[test]
+    fn settings_routes_open_only_for_the_exact_app_key() {
+        assert!(key_matches(Some("k3y"), Some("k3y")));
+        assert!(!key_matches(Some("k3y"), Some("k3")));
+        assert!(!key_matches(Some("k3y"), Some("k3yy")));
+        assert!(!key_matches(Some("k3y"), Some("")));
+        assert!(!key_matches(Some("k3y"), None));
+        assert!(!key_matches(None, Some("k3y")), "a server without an app has no key to match");
+        assert!(!key_matches(None, None));
+        assert!(!key_matches(Some(""), Some("")));
+    }
+}

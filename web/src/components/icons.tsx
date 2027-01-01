@@ -98,6 +98,16 @@ export function SettingsIcon({ size = 18 }: { size?: number }) {
   return <svg {...svg} {...line} strokeWidth={1.7}><path d={GEAR_OUTLINE} /><circle cx="12" cy="12" r="3" /></svg>
 }
 
+export function InfoIcon({ size = 18 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" className="info-icon">
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 11v5.5" />
+      <circle cx="12" cy="7.8" r="0.6" fill="currentColor" />
+    </svg>
+  )
+}
+
 export function GaugeIcon({ size = 18 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" className="gauge-icon">

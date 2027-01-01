@@ -287,7 +287,12 @@ impl CollectorSet {
                 None => format!("util/power: needs powermetrics (privileged helper or sudo); {}", gpu_temp_src),
             },
         });
-        diags.push(CollectorDiag { name: "ane".into(), status: "degraded".into(), detail: "util: no path; power via powermetrics".into() });
+        // macOS reports power for the Neural Engine and no utilization, so power alone decides the status.
+        diags.push(if ane_power.is_some() {
+            CollectorDiag { name: "ane".into(), status: "ok".into(), detail: "power via powermetrics".into() }
+        } else {
+            CollectorDiag { name: "ane".into(), status: "degraded".into(), detail: "power: needs powermetrics (privileged helper or sudo)".into() }
+        });
 
         if trace { eprintln!("[trace] thermal"); }
         let thermal = thermal_state();

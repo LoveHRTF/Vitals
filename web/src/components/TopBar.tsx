@@ -2,7 +2,8 @@ import { tr } from '../i18n'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { currentRange, useStore } from '../store'
 import { PRESETS } from '../types'
-import { GaugeIcon, SettingsIcon } from './icons'
+import { GaugeIcon, InfoIcon, SettingsIcon } from './icons'
+import { CAN_EDIT } from '../appKey'
 import { openGauge } from '../gauge'
 
 function toLocalInput(ts: number): string {
@@ -89,8 +90,12 @@ export function TopBar() {
       <button className="icon-btn gauge-btn" title={tr('Floating window (always on top)', '悬浮窗（始终在最前面）')} aria-label={tr('Floating window', '悬浮窗')} onClick={() => { void openGauge() }}>
         <GaugeIcon />
       </button>
-      <button className={`icon-btn ${view === 'about' ? 'active' : ''}`} title={tr('About', '关于')} onClick={() => setView(view === 'about' ? 'monitor' : 'about')}>
-        <SettingsIcon />
+      <button
+        className={`icon-btn ${CAN_EDIT ? 'settings-btn' : 'info-btn'} ${view === 'about' ? 'active' : ''}`}
+        title={CAN_EDIT ? tr('About', '关于') : tr('Info', '信息')}
+        onClick={() => setView(view === 'about' ? 'monitor' : 'about')}
+      >
+        {CAN_EDIT ? <SettingsIcon /> : <InfoIcon />}
       </button>
     </div>
   )

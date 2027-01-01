@@ -69,6 +69,8 @@ fn main() -> anyhow::Result<()> {
                 bind,
                 token,
                 require_token,
+                // The server alone has no settings page; tests set this to act as the app.
+                app_key: std::env::var("VITALS_APP_KEY").ok().filter(|k| !k.is_empty()),
             };
             vitalsd::run_serve(opts)
         }
@@ -87,6 +89,9 @@ fn main() -> anyhow::Result<()> {
             // The first line is the oldest token.
             for t in &c.tokens {
                 println!("{}", t.token);
+            }
+            if c.tokens.is_empty() {
+                eprintln!("No access tokens. Generate one in Vitals, in Settings.");
             }
             Ok(())
         }

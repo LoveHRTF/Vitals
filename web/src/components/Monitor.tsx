@@ -5,6 +5,7 @@ import { api } from '../api'
 import { fanIndexOf, seriesAvailable, seriesInfo, seriesLabel, seriesValue, type SeriesGroup } from '../series'
 import { reducedMotion, reorderSpring, settleFrames } from '../motion'
 import { IS_COMPACT, IS_GAUGE } from '../panel'
+import { CAN_EDIT } from '../appKey'
 import { arrange, availableCards, listPatch, SURFACE, withShownOrder } from '../cards'
 import { currentRange, useStore } from '../store'
 import type { DiskDevIo, Frame } from '../types'
@@ -832,7 +833,7 @@ export function Monitor() {
     }
   }, [])
 
-  const dragProps = (id: string) => IS_COMPACT ? {} : ({
+  const dragProps = (id: string) => IS_COMPACT || !CAN_EDIT ? {} : ({
     onMouseDown: (e: React.MouseEvent) => {
       if (e.button !== 0) return
       dragPending.current = { id, x: e.clientX, y: e.clientY }

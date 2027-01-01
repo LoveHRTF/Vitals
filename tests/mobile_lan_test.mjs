@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { settle, withUi } from './ui_fixture.mjs'
 
-await withUi(async page => {
+await withUi(async (page, { appKey }) => {
   console.log('LAN toggle in About')
   // null = pass the real config through; otherwise override the response as if the server were in that state
   let lan = null
@@ -32,7 +32,10 @@ await withUi(async page => {
   assert.equal(await page.locator('.switch-hint').count(), 0)
   assert.match((await fields())[0], /^http:\/\/127\.0\.0\.1:\d+$/)
   assert.equal((await fields()).length, 1, 'mDNS name is only shown while LAN access is on')
-  // Tokens are a list with one entry by default, and the value is masked
+  // No token exists until one is generated; in the list the value is masked
+  assert.equal(await page.locator('[data-section="tokens"] .token-row').count(), 0)
+  await page.locator('[data-section="tokens"]').getByText('Generate token', { exact: true }).click()
+  await page.locator('[data-section="tokens"] .token-row').getByText('Hide', { exact: true }).click()
   assert.equal(await page.locator('[data-section="tokens"] .token-row').count(), 1)
   assert.doesNotMatch(await page.locator('[data-section="tokens"] .token-row input').first().inputValue(), /^[A-Za-z0-9_-]{20,}$/)
   // The switch comes first; the page has no "launch at login"
@@ -66,12 +69,13 @@ await withUi(async page => {
   console.log('Phone layout')
   const browser = page.context().browser()
   const baseURL = new URL(page.url()).origin
+  // A narrow window of the app (with the key), so the card menu and the settings page are there.
   const device = async (width, height) => {
     const ctx = await browser.newContext({ baseURL, viewport: { width, height }, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
     const p = await ctx.newPage()
     const errors = []
     p.on('pageerror', e => errors.push(e.message))
-    await p.goto('/')
+    await p.goto('/?k=' + appKey)
     await p.locator('[data-card="cpu"] .spark-plot path').first().waitFor()
     return { p, ctx, errors }
   }

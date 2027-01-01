@@ -22,7 +22,7 @@ pub struct Config {
     /// older versions can still read the file. Not used for auth.
     #[serde(default)]
     pub token: String,
-    /// Access tokens: a remote device signs in with any one of them. Each can be rotated or removed
+    /// Access tokens: a remote device signs in with any one of them. Each can be removed
     /// on its own. With none, no remote device can sign in.
     #[serde(default)]
     pub tokens: Vec<AccessToken>,
@@ -85,12 +85,12 @@ pub struct Config {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct AccessToken {
-    /// Stable across rotation; the API addresses a token by it.
+    /// The API addresses a token by it.
     pub id: String,
     pub name: String,
     /// The secret: 32 random bytes (256 bits), base64url, 43 characters.
     pub token: String,
-    /// Unix seconds; reset on rotation.
+    /// Unix seconds.
     pub created: i64,
 }
 
@@ -150,7 +150,7 @@ pub fn base64url(bytes: &[u8]) -> String {
 }
 
 /// Constant-time comparison: the time does not depend on how many leading characters match.
-fn same_secret(a: &str, b: &str) -> bool {
+pub(crate) fn same_secret(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     let mut diff = a.len() ^ b.len();
     for i in 0..a.len().max(b.len()) {
@@ -201,7 +201,8 @@ impl Default for Config {
             port: 8787,
             lan_enabled: false,
             token: String::new(),
-            tokens: vec![AccessToken::new("Default")],
+            // An access token exists only after the user generates one.
+            tokens: Vec::new(),
             powermetrics_enabled: true,
             autostart: false,
             hidden_cards: Vec::new(),
@@ -297,14 +298,6 @@ impl Config {
         token
     }
 
-    /// Gives the token a new secret; the old one stops working at once.
-    pub fn rotate_token(&mut self, id: &str) -> Option<AccessToken> {
-        let token = self.tokens.iter_mut().find(|t| t.id == id)?;
-        token.token = generate_token();
-        token.created = now_s();
-        Some(token.clone())
-    }
-
     pub fn remove_token(&mut self, id: &str) -> bool {
         let before = self.tokens.len();
         self.tokens.retain(|t| t.id != id);
@@ -383,10 +376,10 @@ mod tests {
     }
 
     #[test]
-    fn several_tokens_work_side_by_side_and_rotate_independently() {
+    fn several_tokens_work_side_by_side() {
         let mut cfg = Config::default();
-        assert_eq!(cfg.tokens.len(), 1, "a fresh config has one token");
-        let first = cfg.tokens[0].clone();
+        assert!(cfg.tokens.is_empty(), "a fresh config has no token until the user generates one");
+        let first = cfg.add_token("Mac mini");
         let phone = cfg.add_token("  iPhone\n ");
         assert_eq!(phone.name, "iPhone");
         assert_eq!(cfg.token_matching(&first.token).map(|t| t.id.as_str()), Some(first.id.as_str()));
@@ -394,17 +387,9 @@ mod tests {
         assert!(cfg.token_matching("").is_none());
         assert!(cfg.token_matching(&phone.token[..42]).is_none());
 
-        let rotated = cfg.rotate_token(&phone.id).unwrap();
-        assert_eq!(rotated.id, phone.id);
-        assert_ne!(rotated.token, phone.token);
-        assert!(cfg.token_matching(&phone.token).is_none(), "the old secret stops working");
-        assert!(cfg.token_matching(&rotated.token).is_some());
-        assert!(cfg.token_matching(&first.token).is_some(), "other tokens are untouched");
-
         assert!(cfg.remove_token(&first.id));
         assert!(!cfg.remove_token(&first.id));
         assert!(cfg.token_matching(&first.token).is_none());
-        assert!(cfg.rotate_token("nope").is_none());
     }
 
     #[test]

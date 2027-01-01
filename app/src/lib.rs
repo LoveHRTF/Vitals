@@ -20,6 +20,13 @@ fn server_port() -> u16 {
     vitalsd::Config::load().port
 }
 
+/// One random key per launch. The server opens its settings routes only to requests that carry it;
+/// the app's own windows get it in their URL, so a browser page never has it.
+fn app_key() -> &'static str {
+    static KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    KEY.get_or_init(vitalsd::config::generate_token)
+}
+
 /// Minimal HTTP client for the in-process server. Loopback requests need no token.
 fn http(method: &str, path: &str, body: Option<&str>) -> Result<String, String> {
     let port = server_port();
@@ -27,7 +34,7 @@ fn http(method: &str, path: &str, body: Option<&str>) -> Result<String, String> 
     let timeout = Some(std::time::Duration::from_secs(3));
     stream.set_read_timeout(timeout).map_err(|e| e.to_string())?;
     stream.set_write_timeout(timeout).map_err(|e| e.to_string())?;
-    let mut req = format!("{} {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n", method, path, port);
+    let mut req = format!("{} {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nX-Vitals-App: {}\r\n", method, path, port, app_key());
     match body {
         Some(b) => {
             req.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", b.len()));
@@ -362,7 +369,7 @@ fn ensure_panel(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     if !SERVER_READY.load(Ordering::Relaxed) {
         return None;
     }
-    let url: tauri::Url = format!("http://127.0.0.1:{}/?panel=1&app=1&v={}", server_port(), vitalsd::BUILD_ID).parse().ok()?;
+    let url: tauri::Url = format!("http://127.0.0.1:{}/?panel=1&app=1&k={}&v={}", server_port(), app_key(), vitalsd::BUILD_ID).parse().ok()?;
     let handle = app.clone();
     let window = tauri::WebviewWindowBuilder::new(app, PANEL, tauri::WebviewUrl::External(url))
         .title("Vitals")
@@ -473,7 +480,7 @@ fn ensure_gauge(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     if !SERVER_READY.load(Ordering::Relaxed) {
         return None;
     }
-    let url: tauri::Url = format!("http://127.0.0.1:{}/?gauge=1&app=1&v={}", server_port(), vitalsd::BUILD_ID).parse().ok()?;
+    let url: tauri::Url = format!("http://127.0.0.1:{}/?gauge=1&app=1&k={}&v={}", server_port(), app_key(), vitalsd::BUILD_ID).parse().ok()?;
     let window = tauri::WebviewWindowBuilder::new(app, GAUGE, tauri::WebviewUrl::External(url))
         .title("Vitals")
         .inner_size(GAUGE_W, GAUGE_H)
@@ -611,7 +618,7 @@ pub fn run() {
             let port = server_port();
             std::thread::spawn(move || {
                 loop {
-                    let opts = vitalsd::ServeOpts { port, lan: false, bind: None, token: None, require_token: false };
+                    let opts = vitalsd::ServeOpts { port, lan: false, bind: None, token: None, require_token: false, app_key: Some(app_key().to_string()) };
                     match vitalsd::run_serve(opts) {
                         Ok(()) => break, // clean shutdown (ctrl-c): the app exits too
                         Err(e) => {
@@ -858,7 +865,7 @@ fn open_when_server_is_ready(app: AppHandle, port: u16, zh: bool) {
             // Cache-busting query string. WKWebView keeps a persistent data store and would serve a cached old
             // index.html after a restart. BUILD_ID changes with every build, so the URL misses the cache.
             if let Some(window) = handle.get_webview_window("main") {
-                let url: tauri::Url = format!("http://127.0.0.1:{}/?app=1&v={}", port, vitalsd::BUILD_ID).parse().expect("valid url");
+                let url: tauri::Url = format!("http://127.0.0.1:{}/?app=1&k={}&v={}", port, app_key(), vitalsd::BUILD_ID).parse().expect("valid url");
                 // Startup log line for "the window is blank" reports: how long the wait was and which page was left.
                 let from = window.url().map(|u| u.to_string()).unwrap_or_default();
                 eprintln!("Vitals: service ready after {:.1}s, main window {from} -> {url}", started.elapsed().as_secs_f64());

@@ -27,11 +27,13 @@ pub struct ServeOpts {
     pub token: Option<String>,
     /// Loopback requests need a token too (see `AppState::require_token`).
     pub require_token: bool,
+    /// See `AppState::app_key`.
+    pub app_key: Option<String>,
 }
 
 impl Default for ServeOpts {
     fn default() -> Self {
-        Self { port: 8787, lan: false, bind: None, token: None, require_token: false }
+        Self { port: 8787, lan: false, bind: None, token: None, require_token: false, app_key: None }
     }
 }
 

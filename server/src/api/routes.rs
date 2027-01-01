@@ -2,6 +2,7 @@
 //! Auth: loopback is exempt; a remote request must present an access token (`?token=`,
 //! `Authorization: Bearer` or `X-Vitals-Token`). `/api/v1/auth` needs no auth (the sign-in page asks it
 //! whether it is signed in); `/api/v1/tokens*` is loopback only.
+//! Routes that change settings or show secrets also need the app key (see `AppState::app_key`).
 
 use std::sync::Arc;
 
@@ -17,24 +18,28 @@ use crate::api::{build_spa_response, AppState};
 use crate::types::Annotation;
 
 pub fn router(state: Arc<AppState>) -> Router {
+    // Settings: only the native app's own windows have the key.
+    let settings = Router::new()
+        .route("/api/v1/config", post(post_config))
+        .route("/api/v1/power/sudo", post(power_sudo))
+        .route("/api/v1/helper/install", post(helper_install))
+        .route("/api/v1/tokens", get(list_tokens).post(create_token))
+        .route("/api/v1/tokens/{id}", axum::routing::delete(delete_token))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), require_app));
     let api = Router::new()
         .route("/api/v1/snapshot", get(snapshot))
         .route("/api/v1/device", get(device))
         .route("/api/v1/history", get(history))
         .route("/api/v1/export", get(export))
         .route("/api/v1/annotations", get(list_annotations).post(add_annotation))
-        .route("/api/v1/config", get(get_config).post(post_config))
+        .route("/api/v1/config", get(get_config))
         .route("/api/v1/collectors", get(collectors))
         .route("/api/v1/stream", get(ws_stream))
         .route("/api/v1/smart/{bsd}", get(smart_report))
-        .route("/api/v1/power/sudo", post(power_sudo))
-        .route("/api/v1/helper/install", post(helper_install))
         .route("/api/v1/helper/status", get(helper_status))
         .route("/api/v1/client-log", post(client_log))
-        .route("/api/v1/tokens", get(list_tokens).post(create_token))
-        .route("/api/v1/tokens/{id}", axum::routing::delete(delete_token))
-        .route("/api/v1/tokens/{id}/rotate", post(rotate_token))
         .route("/metrics", get(metrics))
+        .merge(settings)
         .layer(axum::middleware::from_fn_with_state(state.clone(), require_auth))
         .with_state(state.clone());
 
@@ -43,6 +48,14 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v1/auth", get(auth_check))
         .fallback(spa)
         .with_state(state)
+}
+
+async fn require_app(State(state): State<Arc<AppState>>, req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let given = req.headers().get("x-vitals-app").and_then(|v| v.to_str().ok());
+    if !state.app_key_ok(given) {
+        return (StatusCode::FORBIDDEN, "settings are changed in the Vitals app").into_response();
+    }
+    next.run(req).await
 }
 
 /// Auth for all of `/api/v1/*` and `/metrics` (not the SPA's static files). Handlers that check again do
@@ -145,8 +158,8 @@ async fn auth_check(
     .into_response()
 }
 
-/// Tokens are managed on this Mac only: a signed-in remote device cannot see the other tokens, or create,
-/// rotate or delete any.
+/// Tokens are managed on this Mac only: a signed-in remote device cannot see the other tokens, or create
+/// or delete any.
 fn tokens_local_only(addr: &std::net::SocketAddr) -> Option<Response> {
     (!addr.ip().is_loopback()).then(|| (StatusCode::FORBIDDEN, "tokens are managed on the Mac itself").into_response())
 }
@@ -198,21 +211,6 @@ async fn create_token(
         }
         cfg.add_token(&name);
     }
-    save_tokens(&state).unwrap_or_else(|| tokens_response(&state))
-}
-
-async fn rotate_token(
-    State(state): State<Arc<AppState>>,
-    axum::extract::connect_info::ConnectInfo(addr): axum::extract::connect_info::ConnectInfo<std::net::SocketAddr>,
-    axum::extract::Path(id): axum::extract::Path<String>,
-) -> Response {
-    if let Some(no) = tokens_local_only(&addr) {
-        return no;
-    }
-    if state.config.write().unwrap().rotate_token(&id).is_none() {
-        return (StatusCode::NOT_FOUND, "no such token").into_response();
-    }
-    state.token_used.lock().unwrap().remove(&id);
     save_tokens(&state).unwrap_or_else(|| tokens_response(&state))
 }
 
@@ -627,7 +625,7 @@ async fn ws_stream(
     headers: HeaderMap,
     Query(q): Query<TokenQuery>,
 ) -> Response {
-    // Remember which token a remote connection came in with: when that token is removed or rotated, the stream ends too.
+    // Remember which token a remote connection came in with: when that token is removed, the stream ends too.
     let remote = !addr.ip().is_loopback();
     let session = presented_token(&headers, q.token.as_deref()).and_then(|t| state.check_token(&t).map(|id| (id, t)));
     if !state.trusted(&addr) && session.is_none() {
