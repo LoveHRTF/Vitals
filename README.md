@@ -31,7 +31,7 @@ Track **40+ metrics** across CPU, GPU, memory, power, temperature, fans, and dis
 
 Export as **CSV or JSON** for analysis, or use the **HTTP API** or **Prometheus** to integrate Vitals with your monitoring tools.
 
-You can also [set up token-based access](#optional-setup) to check readings from another device on your local network.
+You can also set up token-based access to check readings from device in network.
 
 <p align="center">
   <img width="1080" alt="Accessing Vitals hardware metrics over a local network" src="https://github.com/user-attachments/assets/7415c803-1921-46d2-97b3-52e5b3557115">
