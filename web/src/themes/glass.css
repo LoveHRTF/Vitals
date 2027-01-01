@@ -1,8 +1,10 @@
 /* Liquid Glass.
-   Transparent glass over a colored wallpaper: every pane picks up the color behind it, and the wallpaper stays
-   put while the cards scroll. Panes have thickness: a rim highlight that varies with angle, plus inner
-   highlight and shadow. There is no solid top bar: the controls are floating glass capsules, and content blurs
-   and fades as it scrolls under them. Motion is liquid: things condense out of blur and settle with a bounce.
+   Clear glass over a vivid wallpaper. The panes are almost untinted, so the colour behind them shows
+   through sharply; that is what separates this theme from Frosted Glass. Each pane reads as a thick lens:
+   a bright rim that varies with angle, a 6px bevel band, a dark refraction ring inside the edge, a cool
+   fringe on the left edge and a warm one on the right, a curved highlight at the top and a caustic pooled
+   at the bottom. There is no solid top bar: the controls are floating glass beads, and content blurs and
+   fades as it scrolls under them. Motion is liquid: things condense out of blur and settle with a bounce.
    No backdrop-filter on cards: the wallpaper behind them is static, so blurring it changes nothing. Only the
    top bar capsules, menus and popovers use a real backdrop-filter, because moving content passes under them. */
 
@@ -34,21 +36,25 @@
   --spark-fill-top: 0.34;
   --spark-fill-bottom: 0.02;
 
-  /* Glass material: a diagonal sheen (lit top-left, clear middle, reflected bottom-right) over a faint smoke tint. */
-  --glass-tint: rgba(34, 34, 42, 0.2);
-  --glass: linear-gradient(135deg, rgba(255, 255, 255, 0.17) 0%, rgba(255, 255, 255, 0.06) 26%, rgba(255, 255, 255, 0.025) 62%, rgba(255, 255, 255, 0.1) 100%);
+  /* Glass material: a curved highlight at the top, a caustic at the bottom and a faint diagonal sheen,
+     over almost no tint. */
+  --glass-tint: rgba(16, 16, 26, 0.1);
+  --glass: 
+    radial-gradient(70% 90px at 16% 0%, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0.05) 55%, transparent 100%),
+    radial-gradient(60% 70px at 62% 100%, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0.03) 60%, transparent 100%),
+    linear-gradient(135deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0) 34%, rgba(255, 255, 255, 0) 70%, rgba(255, 255, 255, 0.05) 100%);
   /* Rim highlight: brightness around the edge. */
-  --rim: linear-gradient(135deg, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.24) 20%, rgba(255, 255, 255, 0.06) 50%, rgba(255, 255, 255, 0.16) 78%, rgba(255, 255, 255, 0.5) 100%);
-  /* Thickness: inner highlight on the top edge, inner shadow on the bottom edge, a soft inner glow. */
-  --glass-rim: inset 0 1px 1px rgba(255, 255, 255, 0.3), inset 0 -1px 1px rgba(0, 0, 0, 0.25), inset 0 14px 26px -18px rgba(255, 255, 255, 0.3), inset 0 -18px 26px -22px rgba(0, 0, 0, 0.5);
-  --glass-shadow: 0 1px 1px rgba(0, 0, 0, 0.25), 0 14px 34px -14px rgba(0, 0, 0, 0.7);
+  --rim: linear-gradient(135deg, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0.4) 18%, rgba(255, 255, 255, 0.08) 46%, rgba(255, 255, 255, 0.14) 70%, rgba(255, 255, 255, 0.7) 100%);
+  /* Thickness, outside in: top and bottom edge lights, cool and warm fringes, bevel band, refraction ring, inner glow. */
+  --glass-rim: inset 0 1.5px 1px rgba(255, 255, 255, 0.5), inset 0 -1.5px 1px rgba(255, 255, 255, 0.16), inset 1.5px 0 1px rgba(130, 200, 255, 0.3), inset -1.5px 0 1px rgba(255, 170, 130, 0.22), inset 0 0 0 6px rgba(255, 255, 255, 0.04), inset 0 0 9px 3px rgba(0, 0, 0, 0.3), inset 0 0 44px rgba(255, 255, 255, 0.05);
+  --glass-shadow: 0 1px 1px rgba(0, 0, 0, 0.3), 0 18px 40px -16px rgba(0, 0, 0, 0.75);
   --glass-shadow-hover: 0 1px 1px rgba(0, 0, 0, 0.25), 0 22px 44px -16px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.05);
   /* Pointer spotlight: peak brightness on the rim, and how much of it is cut inside the card. */
   --spot-a: 0.45;
   --spot-cut: 0.8;
-  --control: linear-gradient(180deg, rgba(255, 255, 255, 0.17), rgba(255, 255, 255, 0.08));
-  --control-hover: linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.13));
-  --control-rim: inset 0 1px 0.5px rgba(255, 255, 255, 0.42), inset 0 -1px 0.5px rgba(255, 255, 255, 0.08), inset 0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 20px -8px rgba(0, 0, 0, 0.5);
+  --control: radial-gradient(90% 14px at 50% 0%, rgba(255, 255, 255, 0.3), transparent 100%), linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.03) 60%, rgba(255, 255, 255, 0.1));
+  --control-hover: radial-gradient(90% 14px at 50% 0%, rgba(255, 255, 255, 0.42), transparent 100%), linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.07) 60%, rgba(255, 255, 255, 0.16));
+  --control-rim: inset 0 1px 0.5px rgba(255, 255, 255, 0.6), inset 0 -1px 0.5px rgba(255, 255, 255, 0.2), inset 1px 0 0.5px rgba(130, 200, 255, 0.24), inset -1px 0 0.5px rgba(255, 170, 130, 0.18), inset 0 0 5px 1px rgba(0, 0, 0, 0.22), 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 20px -8px rgba(0, 0, 0, 0.55);
   --lens: linear-gradient(180deg, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.2));
   --lens-rim: inset 0 1px 0.5px rgba(255, 255, 255, 0.7), inset 0 -1px 0.5px rgba(255, 255, 255, 0.16), 0 2px 8px rgba(0, 0, 0, 0.35);
   --tinted-rim: inset 0 1px 0.5px rgba(255, 255, 255, 0.55), inset 0 -1px 1px rgba(0, 0, 0, 0.18), 0 4px 14px -4px color-mix(in srgb, var(--accent) 70%, transparent);
@@ -57,12 +63,13 @@
   --sheet: rgba(34, 34, 40, 0.9);
   --knob: linear-gradient(180deg, #ffffff, #e4e4ea);
   /* Wallpaper: a few colored glows. The top bar's veil covers the top strip with the window color. */
-  --ambient:
-    radial-gradient(52% 60% at 4% 36%, rgba(10, 132, 255, 0.62), transparent 72%),
-    radial-gradient(50% 58% at 98% 32%, rgba(191, 90, 242, 0.54), transparent 72%),
-    radial-gradient(56% 54% at 74% 104%, rgba(48, 209, 158, 0.4), transparent 72%),
-    radial-gradient(48% 52% at 18% 106%, rgba(255, 55, 95, 0.4), transparent 72%),
-    radial-gradient(40% 44% at 50% 56%, rgba(94, 92, 230, 0.34), transparent 72%);
+  --ambient: 
+    radial-gradient(46% 56% at 2% 30%, rgba(10, 132, 255, 0.95), transparent 70%),
+    radial-gradient(44% 54% at 100% 26%, rgba(191, 90, 242, 0.9), transparent 70%),
+    radial-gradient(50% 50% at 76% 104%, rgba(20, 200, 150, 0.75), transparent 70%),
+    radial-gradient(44% 50% at 14% 106%, rgba(255, 55, 95, 0.78), transparent 70%),
+    radial-gradient(30% 34% at 46% 52%, rgba(255, 159, 10, 0.4), transparent 72%),
+    radial-gradient(60% 60% at 50% 50%, rgba(70, 60, 220, 0.5), transparent 75%);
 }
 
 :root[data-theme="glass"]:where([data-scheme="light"]) {
@@ -72,7 +79,7 @@
   --card: #ffffff;
   --border: rgba(60, 60, 67, 0.14);
   --text: #1d1d1f;
-  --text2: #62626a;
+  --text2: #4c4c58;
   --bg2: rgba(120, 120, 128, 0.14);
   --menu-bg: rgba(250, 250, 255, 0.82);
 
@@ -86,17 +93,20 @@
   --track: #e2e2ea;
   --spark-fill-top: 0.26;
 
-  --glass-tint: rgba(255, 255, 255, 0.3);
-  --glass: linear-gradient(135deg, rgba(255, 255, 255, 0.86) 0%, rgba(255, 255, 255, 0.34) 28%, rgba(255, 255, 255, 0.18) 62%, rgba(255, 255, 255, 0.56) 100%);
-  --rim: linear-gradient(135deg, #ffffff 0%, rgba(255, 255, 255, 0.75) 24%, rgba(255, 255, 255, 0.3) 52%, rgba(255, 255, 255, 0.55) 78%, #ffffff 100%);
-  --glass-rim: inset 0 1px 1px #ffffff, inset 0 -1px 1px rgba(0, 0, 0, 0.04), inset 0 14px 26px -18px rgba(255, 255, 255, 0.9), inset 0 -18px 26px -22px rgba(90, 90, 140, 0.22);
-  --glass-shadow: 0 1px 2px rgba(40, 40, 80, 0.06), 0 14px 32px -16px rgba(40, 40, 90, 0.3);
+  --glass-tint: rgba(255, 255, 255, 0.14);
+  --glass: 
+    radial-gradient(70% 90px at 16% 0%, rgba(255, 255, 255, 0.85) 0%, rgba(255, 255, 255, 0.3) 55%, transparent 100%),
+    radial-gradient(60% 70px at 62% 100%, rgba(255, 255, 255, 0.6) 0%, rgba(255, 255, 255, 0.18) 60%, transparent 100%),
+    linear-gradient(135deg, rgba(255, 255, 255, 0.3) 0%, rgba(255, 255, 255, 0.04) 34%, rgba(255, 255, 255, 0.04) 70%, rgba(255, 255, 255, 0.26) 100%);
+  --rim: linear-gradient(135deg, #ffffff 0%, rgba(255, 255, 255, 0.85) 20%, rgba(255, 255, 255, 0.35) 48%, rgba(255, 255, 255, 0.5) 72%, #ffffff 100%);
+  --glass-rim: inset 0 1.5px 1px #ffffff, inset 0 -1.5px 1px rgba(255, 255, 255, 0.85), inset 1.5px 0 1px rgba(150, 210, 255, 0.55), inset -1.5px 0 1px rgba(255, 190, 160, 0.5), inset 0 0 0 6px rgba(255, 255, 255, 0.2), inset 0 0 9px 3px rgba(50, 60, 140, 0.16), inset 0 0 40px rgba(255, 255, 255, 0.3);
+  --glass-shadow: 0 1px 2px rgba(40, 40, 80, 0.08), 0 18px 36px -18px rgba(40, 40, 110, 0.45);
   --glass-shadow-hover: 0 1px 2px rgba(40, 40, 80, 0.06), 0 22px 44px -18px rgba(40, 40, 90, 0.42);
   --spot-a: 0.9;
   --spot-cut: 0.8;
-  --control: linear-gradient(180deg, rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.52));
-  --control-hover: linear-gradient(180deg, #ffffff, rgba(255, 255, 255, 0.78));
-  --control-rim: inset 0 1px 0.5px #ffffff, inset 0 -1px 0.5px rgba(0, 0, 0, 0.04), inset 0 0 0 0.5px rgba(255, 255, 255, 0.8), 0 1px 2px rgba(40, 40, 80, 0.1), 0 8px 20px -8px rgba(40, 40, 90, 0.3);
+  --control: radial-gradient(90% 14px at 50% 0%, rgba(255, 255, 255, 0.95), transparent 100%), linear-gradient(180deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.22) 60%, rgba(255, 255, 255, 0.45));
+  --control-hover: radial-gradient(90% 14px at 50% 0%, #ffffff, transparent 100%), linear-gradient(180deg, rgba(255, 255, 255, 0.75), rgba(255, 255, 255, 0.45) 60%, rgba(255, 255, 255, 0.7));
+  --control-rim: inset 0 1px 0.5px #ffffff, inset 0 -1px 0.5px rgba(255, 255, 255, 0.8), inset 1px 0 0.5px rgba(150, 210, 255, 0.5), inset -1px 0 0.5px rgba(255, 190, 160, 0.45), inset 0 0 5px 1px rgba(50, 60, 140, 0.12), 0 1px 2px rgba(40, 40, 80, 0.12), 0 8px 20px -8px rgba(40, 40, 110, 0.35);
   --lens: linear-gradient(180deg, #ffffff, rgba(255, 255, 255, 0.86));
   --lens-rim: inset 0 1px 0.5px #ffffff, inset 0 -1px 0.5px rgba(0, 0, 0, 0.05), 0 2px 8px rgba(40, 40, 90, 0.2);
   --tinted-rim: inset 0 1px 0.5px rgba(255, 255, 255, 0.6), inset 0 -1px 1px rgba(0, 0, 0, 0.12), 0 4px 14px -4px color-mix(in srgb, var(--accent) 60%, transparent);
@@ -104,12 +114,13 @@
   --veil: rgba(242, 242, 247, 0.72);
   --sheet: rgba(250, 250, 253, 0.9);
   --knob: linear-gradient(180deg, #ffffff, #f4f4f8);
-  --ambient:
-    radial-gradient(52% 60% at 4% 36%, rgba(0, 122, 255, 0.5), transparent 72%),
-    radial-gradient(50% 58% at 98% 32%, rgba(175, 82, 222, 0.46), transparent 72%),
-    radial-gradient(56% 54% at 74% 104%, rgba(48, 209, 158, 0.42), transparent 72%),
-    radial-gradient(48% 52% at 18% 106%, rgba(255, 55, 95, 0.36), transparent 72%),
-    radial-gradient(40% 44% at 50% 56%, rgba(255, 190, 40, 0.26), transparent 72%);
+  --ambient: 
+    radial-gradient(46% 56% at 2% 30%, rgba(0, 122, 255, 0.78), transparent 70%),
+    radial-gradient(44% 54% at 100% 26%, rgba(175, 82, 222, 0.72), transparent 70%),
+    radial-gradient(50% 50% at 76% 104%, rgba(30, 200, 150, 0.68), transparent 70%),
+    radial-gradient(44% 50% at 14% 106%, rgba(255, 55, 95, 0.6), transparent 70%),
+    radial-gradient(30% 34% at 46% 52%, rgba(255, 190, 40, 0.5), transparent 72%),
+    radial-gradient(60% 60% at 50% 50%, rgba(110, 120, 255, 0.35), transparent 75%);
 }
 
 :root[data-theme="glass"] .app { position: relative; background: var(--ambient), var(--bg); }
