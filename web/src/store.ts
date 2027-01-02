@@ -1,14 +1,13 @@
 import { PRESETS } from './types'
 import { create } from 'zustand'
-import type { Annotation, ConfigResponse, Frame, Snapshot, TimeMode } from './types'
+import type { Annotation, ConfigResponse, Snapshot, TimeMode } from './types'
 import type { AuthInfo } from './api'
 
 
 interface VitalsStore {
   view: 'monitor' | 'about'
   timeMode: TimeMode
-  frame: Frame | null
-  snapshot: Snapshot | null  // from the first load and from polling
+  snapshot: Snapshot | null  // from the live stream or HTTP fallback
   config: ConfigResponse | null
   annotations: Annotation[]
   expanded: string | null    // id of the expanded card
@@ -22,7 +21,6 @@ interface VitalsStore {
 
   setView: (v: VitalsStore['view']) => void
   setTimeMode: (m: TimeMode) => void
-  pushFrame: (f: Frame) => void
   setSnapshot: (s: Snapshot | null) => void
   setConfig: (c: ConfigResponse | null) => void
   setAnnotations: (a: Annotation[]) => void
@@ -34,7 +32,6 @@ interface VitalsStore {
 export const useStore = create<VitalsStore>((set) => ({
   view: 'monitor',
   timeMode: { kind: 'preset', ...PRESETS[0] },
-  frame: null,
   snapshot: null,
   config: null,
   annotations: [],
@@ -46,7 +43,6 @@ export const useStore = create<VitalsStore>((set) => ({
 
   setView: (view) => set({ view }),
   setTimeMode: (timeMode) => set({ timeMode }),
-  pushFrame: (frame) => set({ frame }),
   setSnapshot: (snapshot) => set({ snapshot }),
   // Responses can arrive out of order (two quick menu clicks, a poll racing an event).
   // Drop a config with an older rev, or the page reverts to stale settings.

@@ -17,6 +17,8 @@ export function gapThreshold(times: number[]): number {
 
 export function splitAtGaps<P extends { t: number }>(points: P[]): P[][] {
   if (points.length === 0) return []
+  // Most windows are continuous. Only compute the median when a gap is possible.
+  if (!points.some((p, i) => i > 0 && p.t - points[i - 1].t > ORDINARY)) return [points]
   const limit = gapThreshold(points.map((p) => p.t))
   const runs: P[][] = [[points[0]]]
   for (let i = 1; i < points.length; i++) {

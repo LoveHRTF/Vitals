@@ -10,16 +10,18 @@ export function installSpotlight(): void {
 
   const write = () => {
     queued = false
-    if (!card || !card.isConnected) return
-    const box = card.getBoundingClientRect()
-    card.style.setProperty('--mx', `${Math.round(x - box.left)}px`)
-    card.style.setProperty('--my', `${Math.round(y - box.top)}px`)
+    const target = card
+    card = null // do not retain the last hovered card after a theme or page change
+    if (!target?.isConnected) return
+    const box = target.getBoundingClientRect()
+    target.style.setProperty('--mx', `${Math.round(x - box.left)}px`)
+    target.style.setProperty('--my', `${Math.round(y - box.top)}px`)
   }
 
   document.addEventListener(
     'pointermove',
     e => {
-      if (e.pointerType === 'touch' || still.matches) return
+      if (document.documentElement.dataset.theme !== 'glass' || e.pointerType === 'touch' || still.matches) return
       const hit = e.target instanceof Element ? e.target.closest<HTMLElement>('.card') : null
       if (!hit) return
       card = hit

@@ -241,8 +241,11 @@ async fn snapshot(
     }
     let mut snap = state.snapshot();
     snap.config_rev = state.config_rev.load(std::sync::atomic::Ordering::Relaxed);
-    // The default series plus read/write for each current disk, by disk name: the front end draws the
-    // per-disk charts from this when WebSocket frames stop arriving.
+    // External clients keep the original history block. The UI fills its charts
+    // from the history endpoint and live updates, so it can skip this work.
+    if q.history.as_deref() == Some("0") {
+        return Json(snap).into_response();
+    }
     let disk_names: Vec<String> = snap
         .disk
         .devices
@@ -283,6 +286,8 @@ async fn device(State(state): State<Arc<AppState>>) -> Json<crate::types::Device
 #[derive(Deserialize)]
 struct TokenQuery {
     token: Option<String>,
+    history: Option<String>,
+    live: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -544,6 +549,9 @@ async fn post_config(
     {
         let mut cfg = state.config.write().unwrap();
         if let Some(p) = patch.port {
+            if p == 0 {
+                return (StatusCode::BAD_REQUEST, "port must be between 1 and 65535").into_response();
+            }
             cfg.port = p;
         }
         if let Some(l) = patch.lan_enabled {
@@ -650,18 +658,14 @@ async fn ws_stream(
         return (StatusCode::UNAUTHORIZED, "token required").into_response();
     }
     let session = if state.trusted(&addr) { None } else { session };
-    ws.on_upgrade(move |socket| handle_ws(socket, state, remote, session))
+    let live = q.live.as_deref() == Some("1");
+    ws.on_upgrade(move |socket| handle_ws(socket, state, remote, session, live))
 }
 
-async fn handle_ws(mut socket: axum::extract::ws::WebSocket, state: Arc<AppState>, remote: bool, session: Option<(String, String)>) {
+async fn handle_ws(mut socket: axum::extract::ws::WebSocket, state: Arc<AppState>, remote: bool, session: Option<(String, String)>, live: bool) {
     use axum::extract::ws::Message;
     use futures::StreamExt;
     let mut rx = state.tx.subscribe();
-    if let Ok(f) = rx.recv().await {
-        if socket.send(Message::Text(serde_json::to_string(&f).unwrap_or_default().into())).await.is_err() {
-            return;
-        }
-    }
     loop {
         tokio::select! {
             r = rx.recv() => {
@@ -672,8 +676,8 @@ async fn handle_ws(mut socket: axum::extract::ws::WebSocket, state: Arc<AppState
                         if let Some((id, secret)) = &session {
                             if !state.token_alive(id, secret) { break; }
                         }
-                        let txt = serde_json::to_string(&f).unwrap_or_default();
-                        if socket.send(Message::Text(txt.into())).await.is_err() { break; }
+                        let Some(txt) = f.message(live) else { continue };
+                        if socket.send(Message::Text(txt)).await.is_err() { break; }
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(_) => break,
@@ -722,6 +726,12 @@ async fn metrics(State(state): State<Arc<AppState>>) -> Response {
         if let Some(pct) = b.pct {
             out.push_str(&format!("vitals_battery_pct {}\n", pct));
         }
+    }
+    if let Some(mb) = snap.selfmon.footprint_mb {
+        out.push_str(&format!("vitals_self_footprint_mb {mb}\n"));
+    }
+    if let Some(mb) = snap.selfmon.webkit_mb {
+        out.push_str(&format!("vitals_webkit_footprint_mb {mb}\n"));
     }
     out.push_str(&format!("vitals_self_cpu_pct {}\nvitals_self_rss_mb {}\n", snap.selfmon.cpu_pct, snap.selfmon.rss_mb));
     let mut headers = axum::http::HeaderMap::new();
@@ -772,12 +782,16 @@ async fn helper_install(
     if !state.trusted(&addr) && !token_ok(&state, &headers, q.token.as_deref()) {
         return (StatusCode::UNAUTHORIZED, "token required").into_response();
     }
-    match tokio::task::spawn_blocking(crate::collectors::power::install_helper).await {
-        Ok(Ok(msg)) => {
-            state.power_wake.notify_one();
-            Json(serde_json::json!({ "ok": true, "detail": msg })).into_response()
-        }
-        Ok(Err(e)) => Json(serde_json::json!({ "ok": false, "detail": e.to_string() })).into_response(),
+    // A window may be closed or reloaded during authorization. Let the bounded
+    // installation and the collector wake-up finish independently of its HTTP request.
+    let wake = state.power_wake.clone();
+    let task = tokio::spawn(async move {
+        let message = crate::collectors::power::install_helper().await?;
+        wake.notify_one();
+        Ok::<_, anyhow::Error>(message)
+    });
+    match task.await.unwrap_or_else(|err| Err(err.into())) {
+        Ok(msg) => Json(serde_json::json!({ "ok": true, "detail": msg })).into_response(),
         Err(e) => Json(serde_json::json!({ "ok": false, "detail": e.to_string() })).into_response(),
     }
 }

@@ -222,11 +222,12 @@
   -webkit-mask: linear-gradient(rgba(0, 0, 0, var(--spot-cut)) 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(rgba(0, 0, 0, var(--spot-cut)) 0 0) content-box exclude, linear-gradient(#000 0 0);
-  opacity: 0;
-  transition: opacity 0.55s cubic-bezier(0.3, 0, 0.3, 1);
+  /* Retire the masked layer after the pointer glow has faded out. */
+  opacity: 0; visibility: hidden;
+  transition: opacity 0.55s cubic-bezier(0.3, 0, 0.3, 1), visibility 0s 0.55s;
 }
 :root[data-theme="glass"] .card:hover { box-shadow: var(--glass-rim), var(--glass-shadow-hover); }
-:root[data-theme="glass"] .card:hover::after { opacity: 1; transition-duration: 0.35s; }
+:root[data-theme="glass"] .card:hover::after { opacity: 1; visibility: visible; transition: opacity 0.35s cubic-bezier(0.3, 0, 0.3, 1); }
 /* No spotlight on the dragged card: it follows the pointer, so the glow would jitter. */
 :root[data-theme="glass"] .grid-item.dragging > .card::after { opacity: 0; }
 /* Menu bar panel: half-strength spotlight on its small, glanceable cards. */
@@ -378,7 +379,11 @@
 @keyframes glass-lens-in { from { transform: scale(0.72, 0.86); filter: blur(3px) brightness(1.5); } }
 @keyframes glass-tip-in { from { opacity: 0; transform: scale(0.86); filter: blur(6px); } }
 
-/* The card entrance animates opacity and blur only: transforms belong to the reorder code. */
+/* Fade dashboard cards individually. Blurring the entire scrollable grid at
+   the same time as each card creates a second set of large backing surfaces. */
+@keyframes glass-fade { from { opacity: 0; } }
+:root[data-theme="glass"] .app:not(.panel) .main > div:has(> .grid) { animation: none; }
+:root[data-theme="glass"] .app:not(.panel) .grid-item > .card { animation-name: glass-fade; }
 :root[data-theme="glass"] .main > div { animation: glass-view-in 0.42s cubic-bezier(0.2, 0.9, 0.3, 1); }
 :root[data-theme="glass"] .grid-item > .card,
 :root[data-theme="glass"] .about-card { animation-name: glass-condense; animation-duration: 0.5s; animation-timing-function: ease-out; }

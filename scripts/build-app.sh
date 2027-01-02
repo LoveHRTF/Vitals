@@ -6,8 +6,10 @@
 #                                    opens on another Mac with a double-click
 #
 # Output:
-#   target/release/bundle/macos/Vitals.app      the signed and verified app
+#   target/<profile>/bundle/macos/Vitals.app    the signed and verified app
 #   dist/Vitals-<version>-macos-arm64.zip       the file to distribute
+# The profile is `release` for --release and `local` otherwise: an optimized build that keeps the
+# debug assertions and is never notarized.
 #
 # One-time setup on the build Mac for releases:
 #   1. Install a "Developer ID Application" certificate in the keychain.
@@ -41,7 +43,10 @@ if [ "$RELEASE" = "yes" ] && [ "$IDENTITY" = "-" ]; then
   echo "--release 需要钥匙串里有 Developer ID Application 证书" >&2
   exit 1
 fi
-APP="$ROOT/target/release/bundle/macos/Vitals.app"
+PROFILE=release
+[ "$RELEASE" = "yes" ] || PROFILE=local
+APP="$ROOT/target/$PROFILE/bundle/macos/Vitals.app"
+# tauri.conf.json lists the helper by a fixed path, so it is always built with the release profile.
 HELPER="$ROOT/target/release/vitals-helper"
 
 if [ "$(uname -s)" != "Darwin" ] || [ "$(uname -m)" != "arm64" ]; then
@@ -66,7 +71,12 @@ echo "==> 前端"
 npm run build --prefix web
 
 echo "==> vitalsd + vitals-helper"
-cargo build --locked -p vitalsd --release
+if [ "$PROFILE" = "release" ]; then
+  cargo build --locked -p vitalsd --release
+else
+  cargo build --locked -p vitalsd --profile local
+  cargo build --locked -p vitalsd --release --bin vitals-helper
+fi
 
 # The helper is copied into the bundle as a resource and tauri does not sign it, so sign it first.
 echo "==> 签名 vitals-helper，身份 ${IDENTITY}"
@@ -78,7 +88,12 @@ else
 fi
 
 echo "==> Vitals.app"
-(cd app && cargo tauri build)
+if [ "$PROFILE" = "release" ]; then
+  (cd app && cargo tauri build)
+else
+  # tauri-cli reads --profile from the arguments after `--`, and then does not add --release.
+  (cd app && cargo tauri build -- --profile local)
+fi
 
 echo "==> 校验签名"
 codesign --verify --deep --strict "$APP"

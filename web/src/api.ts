@@ -98,13 +98,16 @@ export const api = {
   tokens: () => jget<AccessToken[]>('/api/v1/tokens'),
   createToken: (name: string) => jpost<AccessToken[]>('/api/v1/tokens', { name }),
   deleteToken: (id: string) => request<AccessToken[]>(`/api/v1/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  snapshot: () => jget<Snapshot>('/api/v1/snapshot'),
+  snapshot: () => jget<Snapshot>('/api/v1/snapshot?history=0'),
   device: () => jget<Snapshot['device']>('/api/v1/device'),
   config: () => jget<ConfigResponse>('/api/v1/config'),
   setConfig: (patch: Record<string, unknown>) => jpost<ConfigResponse>('/api/v1/config', patch),
   powerSudo: (enable: boolean) => jpost<{ ok: boolean; detail: string }>('/api/v1/power/sudo', { enable }),
   // Root helper (LaunchDaemon + Unix socket)
-  helperInstall: () => jpost<{ ok: boolean; detail: string }>('/api/v1/helper/install', {}),
+  helperInstall: () => request<{ ok: boolean; detail: string }>('/api/v1/helper/install', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    signal: AbortSignal.timeout(135000),
+  }),
   helperStatus: () => jget<{ installed: boolean; socket: boolean }>('/api/v1/helper/status'),
   clientLog: (obj: unknown) => {
     try {
@@ -131,7 +134,7 @@ export function wsUrl(path: string): string {
   const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
   const t = token()
   const base = `${proto}://${window.location.host}${path}`
-  return t ? `${base}?token=${encodeURIComponent(t)}` : base
+  return t ? `${base}${path.includes('?') ? '&' : '?'}token=${encodeURIComponent(t)}` : base
 }
 
 export type { Frame }

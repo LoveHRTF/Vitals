@@ -1,6 +1,5 @@
-//! Temperature and health of each SSD, without sudo: `smartctl -j -x diskN`.
-//! Scanned every 60 s (SMART data and disk temperature do not need 1 Hz). Without smartctl it falls back to
-//! system_profiler (model / serial / capacity / "Verified", no numbers) and the diagnostics suggest installing it.
+//! Read SMART through macOS IOKit on a background worker.
+mod native;
 
 use std::time::{Duration, Instant};
 
@@ -16,32 +15,6 @@ pub struct SsdCollector {
     detail: String,
 }
 
-/// Finds smartctl. PATH is not enough: an app started from Finder or a LaunchAgent has only
-/// /usr/bin:/bin:/usr/sbin:/sbin in its PATH, without the Homebrew directories, so `which smartctl` works
-/// in a terminal and never in the packaged app.
-pub fn find_smartctl() -> Option<String> {
-    const CANDIDATES: [&str; 6] = [
-        "/opt/homebrew/bin/smartctl",
-        "/opt/homebrew/sbin/smartctl",
-        "/usr/local/bin/smartctl",
-        "/usr/local/sbin/smartctl",
-        "/opt/local/sbin/smartctl",
-        "/opt/local/bin/smartctl",
-    ];
-    use std::os::unix::fs::PermissionsExt;
-    let executable = |path: &std::path::Path| {
-        path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    };
-    if let Some(p) = CANDIDATES.iter().find(|p| executable(std::path::Path::new(p))) {
-        return Some(p.to_string());
-    }
-    // Fallback: PATH, for a run from a terminal.
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .map(|dir| dir.join("smartctl"))
-        .find(|path| path.is_absolute() && executable(path))
-        .map(|path| path.to_string_lossy().into_owned())
-}
-
 impl SsdCollector {
     pub fn new() -> Self {
         Self { cached: Vec::new(), last: None, worker: None, detail: "SSD scan in progress".into() }
@@ -51,7 +24,7 @@ impl SsdCollector {
         &self.detail
     }
 
-    // The 1 Hz tick only reads the cache. The next scan starts 60 s after the previous one finishes; scans
+    // Each sampling tick only reads the cache. The next scan starts 60 s after the previous one finishes; scans
     // never overlap.
     pub fn sample(&mut self) -> Vec<SsdInfo> {
         if let Some(worker) = &self.worker {
@@ -73,21 +46,27 @@ impl SsdCollector {
     }
 
     fn scan() -> (Vec<SsdInfo>, String) {
-        let Some(smartctl) = find_smartctl() else {
-            let devices = Self::scan_system_profiler();
-            let detail = format!("{} disks (system_profiler 60s); smartctl not installed — brew install smartmontools", devices.len());
-            return (devices, detail);
-        };
         let Some(disks) = physical_disks() else {
-            return (vec![], "diskutil list failed or timed out".into());
+            return (Self::scan_system_profiler(), "diskutil unavailable (system_profiler)".into());
         };
         let mut out = Vec::new();
-        for bsd in disks {
-            if let Some(info) = query_disk(&smartctl, &bsd) {
+        for (bsd, _) in &disks {
+            if let Some(info) = native::read(bsd).and_then(|report| parse_report(bsd, &report)) {
                 out.push(info);
             }
         }
-        let detail = format!("{} disks (smartctl 60s)", out.len());
+        let native_count = out.len();
+        // A USB bridge without SMART passthrough cannot be fixed by probing NVMe
+        // controllers again. Only request a basic report for a missing internal disk.
+        if disks.iter().any(|(bsd, internal)| *internal && !out.iter().any(|d| d.bsd == *bsd)) {
+            for info in Self::scan_system_profiler() {
+                if disks.iter().any(|(bsd, _)| *bsd == info.bsd)
+                    && !out.iter().any(|d| d.bsd == info.bsd) {
+                    out.push(info);
+                }
+            }
+        }
+        let detail = format!("{native_count}/{} disks (IOKit SMART, 60s), {} basic", disks.len(), out.len()-native_count);
         (out, detail)
     }
 
@@ -160,41 +139,7 @@ pub fn parse_system_profiler_nvme(v: &serde_json::Value) -> Vec<SsdInfo> {
     out
 }
 
-/// Device types to try in order when the bare probe (`smartctl -j -x diskN`) cannot detect the device type
-/// or returns no SMART data. sat = USB-SATA/ATAPI bridges (the most common external SSD enclosures); the
-/// rest are vendor-specific USB bridge types. The bare probe works through a bridge with full passthrough,
-/// but not through every enclosure.
-const BRIDGE_TYPES: [&str; 5] = ["sat", "usbjmicron", "sntasmedia", "usbcypress", "usbprolific"];
-
-fn query_disk(smartctl: &str, bsd: &str) -> Option<SsdInfo> {
-    query_disk_with(bsd, |bsd, extra| {
-        let mut args = vec!["-j", "-x"];
-        args.extend_from_slice(extra);
-        args.push(bsd);
-        // On a timeout or a failed start, skip this disk so the bridge chain does not wait again.
-        // A non-zero exit can still carry SMART data.
-        let out = run(smartctl, &args, Duration::from_secs(5))
-            .inspect_err(|err| tracing::warn!("smartctl {bsd}: {err}"))?;
-        Ok(serde_json::from_slice(&out.stdout).ok())
-    })
-}
-
-fn query_disk_with(
-    bsd: &str,
-    run: impl Fn(&str, &[&str]) -> std::io::Result<Option<serde_json::Value>>,
-) -> Option<SsdInfo> {
-    let name = bsd.trim_start_matches("/dev/");
-    for bridge in std::iter::once(None).chain(BRIDGE_TYPES.into_iter().map(Some)) {
-        let args = bridge.map(|kind| ["-d", kind]);
-        let json = run(bsd, args.as_ref().map_or(&[], |a| &a[..])).ok()?;
-        if let Some(info) = json.and_then(|v| parse_smartctl(name, &v)) {
-            return Some(info);
-        }
-    }
-    None
-}
-
-fn physical_disks() -> Option<Vec<String>> {
+fn physical_disks() -> Option<Vec<(String, bool)>> {
     let output = run("/usr/sbin/diskutil", &["list"], Duration::from_secs(10)).ok()?;
     if !output.status.success() {
         return None;
@@ -202,25 +147,22 @@ fn physical_disks() -> Option<Vec<String>> {
     Some(physical_disks_in(&String::from_utf8_lossy(&output.stdout)))
 }
 
-/// `diskutil list` text → device paths of the physical whole disks. A header looks like
+/// `diskutil list` text → physical BSD names and internal flags. A header looks like
 /// "/dev/disk0 (internal, physical):". diskutil on early Apple Silicon writes only "(internal):" for the
 /// internal disk, which counts too; synthesized disks and disk images do not.
-fn physical_disks_in(text: &str) -> Vec<String> {
-    let mut disks: Vec<String> = text
+fn physical_disks_in(text: &str) -> Vec<(String, bool)> {
+    let mut disks: Vec<(String, bool)> = text
         .lines()
         .filter_map(super::disk::list_header)
         .filter(|(_, attrs)| super::disk::header_is_physical(attrs))
-        .map(|(name, _)| format!("/dev/{}", name))
+        .map(|(name, attrs)| (name.to_owned(), attrs.to_ascii_lowercase().contains("internal")))
         .collect();
     disks.dedup();
     disks
 }
 
-/// `smartctl -j -x` JSON → SsdInfo. NVMe uses nvme_smart_health_information_log; SATA uses
-/// ata_smart_attributes (temperature and power-on time are in the generic top-level fields).
-/// A disk with no SMART data at all (typically a USB enclosure: macOS does not forward SMART commands)
-/// gives None, not an empty record marked FAILED.
-pub fn parse_smartctl(bsd: &str, v: &serde_json::Value) -> Option<SsdInfo> {
+/// Summarize a native SMART report without exposing the full log in the live stream.
+pub fn parse_report(bsd: &str, v: &serde_json::Value) -> Option<SsdInfo> {
     let f = |x: Option<&serde_json::Value>| x.and_then(|x| x.as_f64());
     let model = v.get("model_name").and_then(|x| x.as_str()).unwrap_or("").to_string();
     let serial = v.get("serial_number").and_then(|x| x.as_str()).unwrap_or("").to_string();
@@ -284,7 +226,7 @@ pub fn parse_smartctl(bsd: &str, v: &serde_json::Value) -> Option<SsdInfo> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_smartctl, parse_system_profiler_nvme, physical_disks_in, query_disk_with, Duration, Instant, SsdCollector};
+    use super::{parse_report, parse_system_profiler_nvme, physical_disks_in, Duration, Instant, SsdCollector};
     use serde_json::json;
 
     #[test]
@@ -319,12 +261,12 @@ mod tests {
     fn physical_disks_from_diskutil_list_headers() {
         // A 256 GB M1 Mac mini + one external disk + one mounted disk image.
         let text = include_str!("fixtures/diskutil_list_m1_mini.txt");
-        assert_eq!(physical_disks_in(text), vec!["/dev/disk0", "/dev/disk4"]);
+        assert_eq!(physical_disks_in(text), vec![("disk0".into(), true), ("disk4".into(), false)]);
         // Apple Silicon on macOS 11 / 12: the internal disk's header has no "physical".
         let old = "/dev/disk0 (internal):\n   0: GUID_partition_scheme 251.0 GB disk0\n\
                    /dev/disk3 (synthesized):\n   0: APFS Container Scheme - +245.1 GB disk3\n\
                    /dev/disk5 (disk image):\n   0: GUID_partition_scheme +1.2 GB disk5\n";
-        assert_eq!(physical_disks_in(old), vec!["/dev/disk0"]);
+        assert_eq!(physical_disks_in(old), vec![("disk0".into(), true)]);
     }
 
     #[test]
@@ -337,7 +279,7 @@ mod tests {
                 "data_units_read": 2000000, "data_units_written": 1000000, "power_on_hours": 1234, "media_errors": 0
             }
         });
-        let s = parse_smartctl("disk6", &v).unwrap();
+        let s = parse_report("disk6", &v).unwrap();
         assert_eq!(s.bsd, "disk6");
         assert_eq!(s.report.as_deref(), Some(&v));
         let summary = serde_json::to_value(&s).unwrap();
@@ -364,7 +306,7 @@ mod tests {
                 { "id": 241, "name": "Total_LBAs_Written", "value": 99, "raw": { "value": 39062500000u64 } }
             ] }
         });
-        let s = parse_smartctl("disk4", &v).unwrap();
+        let s = parse_report("disk4", &v).unwrap();
         assert_eq!(s.temp_c, Some(33.0));
         assert_eq!(s.life_pct, Some(94.0));
         assert_eq!(s.pct_used, Some(6.0));
@@ -374,85 +316,15 @@ mod tests {
 
     #[test]
     fn no_smart_data_is_not_reported_as_failed() {
-        // A USB enclosure: smartctl only reports that it cannot open the device; there is no SMART field.
-        let v = json!({ "smartctl": { "exit_status": 2, "messages": [{ "string": "Unable to detect device type" }] } });
-        assert!(parse_smartctl("disk4", &v).is_none());
-        // A model name only, with no SMART verdict or data: no entry either.
-        let v = json!({ "model_name": "Some Bridge", "smartctl": { "exit_status": 4 } });
-        assert!(parse_smartctl("disk4", &v).is_none());
-    }
-
-    #[test]
-    fn bridge_fallback_when_bare_probe_fails() {
-        // The bare probe cannot detect the device type (typical for a USB bridge without passthrough) → `-d sat` succeeds.
-        let bare = json!({ "smartctl": { "exit_status": 2, "messages": [{ "string": "Unable to detect device type" }] } });
-        let sat = json!({
-            "model_name": "Samsung SSD 860 EVO 1TB",
-            "smart_status": { "passed": true },
-            "temperature": { "current": 33 },
-            "ata_smart_attributes": { "table": [ { "id": 194, "value": 90, "raw": { "value": 33 } } ] }
-        });
-        let calls = std::cell::RefCell::new(Vec::new());
-        let s = query_disk_with("/dev/disk5", |bsd, extra| {
-            calls.borrow_mut().push((bsd.to_string(), extra.join(" ")));
-            Ok(if extra.is_empty() { Some(bare.clone()) }
-            else if extra == ["-d", "sat"] { Some(sat.clone()) }
-            else { None })
-        }).unwrap();
-        assert_eq!(s.bsd, "disk5");
-        assert_eq!(s.temp_c, Some(33.0));
-        assert_eq!(s.overall, "PASSED");
-        let calls = calls.borrow();
-        assert_eq!(calls[0], ("/dev/disk5".to_string(), "".to_string())); // the bare probe first
-        assert_eq!(calls[1], ("/dev/disk5".to_string(), "-d sat".to_string())); // the first bridge type succeeds
-    }
-
-    #[test]
-    fn bare_probe_success_skips_bridge_chain() {
-        // The bare probe succeeds (a USB NVMe bridge with full passthrough) → no bridge type is tried.
-        let nvme = json!({
-            "model_name": "Samsung SSD 970 PRO 512GB",
-            "smart_status": { "passed": true },
-            "nvme_smart_health_information_log": { "temperature": 41, "percentage_used": 1, "power_on_hours": 7230 }
-        });
-        let calls = std::cell::RefCell::new(0);
-        let s = query_disk_with("/dev/disk4", |_, _| {
-            *calls.borrow_mut() += 1;
-            Ok(Some(nvme.clone()))
-        }).unwrap();
-        assert_eq!(s.temp_c, Some(41.0));
-        assert_eq!(s.life_pct, Some(99.0));
-        assert_eq!(*calls.borrow(), 1);
-    }
-
-    #[test]
-    fn all_probes_fail_gives_none() {
-        // A disk with no SMART at all: the bare probe and the 5 bridge types return nothing → None (no empty record).
-        let calls = std::cell::RefCell::new(0);
-        let s = query_disk_with("/dev/disk9", |_, _| {
-            *calls.borrow_mut() += 1;
-            Ok(Some(json!({ "smartctl": { "exit_status": 2 } })))
-        });
-        assert!(s.is_none());
-        assert_eq!(*calls.borrow(), 6); // 1 bare + 5 bridge types
-    }
-
-    #[test]
-    fn timeout_skips_remaining_bridge_probes() {
-        let calls = std::cell::Cell::new(0);
-        let info = query_disk_with("/dev/disk1", |_, _| {
-            calls.set(calls.get() + 1);
-            Err(std::io::ErrorKind::TimedOut.into())
-        });
-        assert!(info.is_none());
-        assert_eq!(calls.get(), 1);
+        assert!(parse_report("disk4", &json!({})).is_none());
+        assert!(parse_report("disk4", &json!({"model_name":"Some Bridge"})).is_none());
     }
 
     #[test]
     fn sample_uses_cache_while_worker_runs_then_refreshes() {
         let mut collector = SsdCollector::new();
         let data = json!({ "temperature": { "current": 35 }, "smart_status": { "passed": true } });
-        collector.cached.push(parse_smartctl("disk0", &data).unwrap());
+        collector.cached.push(parse_report("disk0", &data).unwrap());
         let (tx, rx) = std::sync::mpsc::channel();
         collector.worker = Some(std::thread::spawn(move || {
             rx.recv_timeout(Duration::from_secs(2)).unwrap();

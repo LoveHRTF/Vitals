@@ -71,11 +71,14 @@ await withServer([], async ({ baseURL, browser, env, daemon, appKey }) => {
     core_types: [{ label: 'E', level: 1, count: 4 }, { label: 'P', level: 0, count: 12 }],
     memory_type: 'LPDDR5', memory_speed: '3200 MHz',
   }
-  await web.page.route('**/api/v1/snapshot', async route => {
+  // Feed device fixtures through the HTTP fallback, without a live frame replacing them.
+  await web.page.routeWebSocket('**/api/v1/stream*', () => {})
+  await web.page.route('**/api/v1/snapshot*', async route => {
     const snapshot = await (await route.fetch()).json()
     Object.assign(snapshot.device, device)
     await route.fulfill({ json: snapshot })
   })
+  await web.page.reload()
   await web.page.waitForFunction(() => document.title === 'Vitals · Desk · MacBook Pro')
   const title = id => web.page.locator(`[data-card="${id}"] .card-title`).textContent()
   assert.equal(await title('cpu'), 'CPU · Apple M3 Max · 12P + 4E')
@@ -85,7 +88,7 @@ await withServer([], async ({ baseURL, browser, env, daemon, appKey }) => {
   await web.page.waitForFunction(() => document.title === 'Vitals · MacBook Pro')
   assert.equal(await title('gpu'), 'GPU · Apple M3 Max')
   assert.equal(await title('mem'), 'Unified memory · LPDDR5')
-  await web.page.unroute('**/api/v1/snapshot')
+  await web.page.unroute('**/api/v1/snapshot*')
   assert.equal(await web.page.locator('.card-resize').count(), 0)
   assert.equal(await web.page.locator('.card-menu-btn').count(), 0)
   assert.equal(await web.page.locator('.topbar .settings-btn').count(), 0)
@@ -107,13 +110,13 @@ await withServer([], async ({ baseURL, browser, env, daemon, appKey }) => {
   assert.equal(await link.getAttribute('target'), '_blank')
   assert.match(await web.page.locator('.kv').last().textContent(), /GitHub/, 'the link is the last row')
   assert.equal(await web.page.locator('.about-grid button:not([data-serial] button), .about-grid input, .about-grid select, .about-grid a:not(.about-link)').count(), 0, 'nothing on the Info page changes anything')
-  // The serial number is masked after its third character until Show is clicked
+  // The serial number is masked after its fourth character until Show is clicked
   const serial = web.page.locator('[data-serial]')
   const masked = (await serial.textContent()).replace('Show', '')
-  assert.match(masked, /^.{3}•+$/)
+  assert.match(masked, /^.{4}•+$/)
   await serial.getByRole('button').click()
   const revealed = (await serial.textContent()).replace('Hide', '')
-  assert.ok(!revealed.includes('•') && revealed.startsWith(masked.slice(0, 3)) && revealed.length === masked.length)
+  assert.ok(!revealed.includes('•') && revealed.startsWith(masked.slice(0, 4)) && revealed.length === masked.length)
   await web.page.waitForTimeout(5500) // one refresh of the page's polling
   assert.deepEqual(requests, [], 'the web page sends no request that changes anything')
   assert.deepEqual(web.errors, [])
@@ -126,6 +129,7 @@ await withServer([], async ({ baseURL, browser, env, daemon, appKey }) => {
   assert.equal(await app.page.locator('[data-card="cpu"] .card-menu-btn').count(), 1)
   assert.equal(await app.page.locator('.topbar .info-btn').count(), 0)
   await app.page.locator('.topbar .settings-btn').click()
+  await app.page.locator('.about-grid').waitFor()
   const sections = await app.page.locator('.about-grid [data-section]').evaluateAll(els => els.map(el => el.dataset.section))
   for (const s of ['mac', 'appearance', 'service', 'tokens', 'cards', 'diagnostics']) assert.ok(sections.includes(s), `the app shows the ${s} section`)
   const tokens = app.page.locator('[data-section="tokens"]')
@@ -149,6 +153,7 @@ await withServer([], async ({ baseURL, browser, env, daemon, appKey }) => {
   console.log('Sampling interval')
   await app.page.locator('.topbar .settings-btn').click()
   const service = app.page.locator('[data-section="service"]')
+  await service.waitFor()
   const rows = await service.locator('.kv').evaluateAll(els => els.map(el => el.dataset.setting ?? ''))
   assert.equal(rows[rows.indexOf('sample-interval') + 1], 'retention', 'the sampling interval is the row above data retention')
   const choices = service.locator('[data-setting="sample-interval"] .seg button')
@@ -192,7 +197,13 @@ await withServer([], async ({ baseURL, browser, env, daemon, appKey }) => {
     const context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 900 } })
     let installs = 0
     await context.route('**/api/v1/helper/status', route => route.fulfill({ json: { installed: false, socket: false } }))
-    await context.route('**/api/v1/helper/install', route => { installs++; return route.fulfill({ json: { ok: true, detail: '' } }) })
+    let finishAuthorization
+    const pending = new Promise(resolve => { finishAuthorization = resolve })
+    await context.route('**/api/v1/helper/install', async route => {
+      installs++
+      if (installs === 1) await pending
+      return route.fulfill({ json: { ok: installs === 2, detail: '' } })
+    })
     const inApp = await context.newPage()
     inApp.setDefaultTimeout(10000)
     await inApp.goto('/?app=1&k=' + appKey)
@@ -208,7 +219,17 @@ await withServer([], async ({ baseURL, browser, env, daemon, appKey }) => {
     await inApp.reload()
     await prompt.getByRole('button', { name: 'Install' }).click()
     await prompt.waitFor({ state: 'detached' })
+    const notice = inApp.locator('.helper-progress')
+    await notice.getByRole('status').waitFor()
+    await inApp.locator('.settings-btn').click()
+    await inApp.locator('.about-grid').waitFor()
+    assert.ok(await inApp.getByRole('button', { name: 'Installing helper…' }).isDisabled())
     assert.equal(installs, 1)
+    finishAuthorization()
+    await notice.getByRole('alert').waitFor()
+    await notice.getByRole('button', { name: 'Retry' }).click()
+    await notice.waitFor({ state: 'detached' })
+    assert.equal(installs, 2)
     const inBrowser = await context.newPage()
     await inBrowser.goto('/')
     await inBrowser.locator('[data-card="cpu"]').waitFor()

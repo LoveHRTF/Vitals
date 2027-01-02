@@ -243,7 +243,7 @@ pub struct BattMetrics {
     pub time_min: Option<i64>,
 }
 
-/// From `smartctl -j`, refreshed every 60 s.
+/// From macOS IOKit SMART, refreshed every 60 s.
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct SsdInfo {
     /// Kept out of the per-second snapshot and WebSocket payloads.
@@ -313,6 +313,19 @@ pub struct TempSensor {
 pub struct SelfMetrics {
     pub cpu_pct: f64,
     pub rss_mb: f64,
+    #[serde(default)]
+    pub footprint_mb: Option<f64>,
+    #[serde(default)]
+    pub webkit_mb: Option<f64>,
+}
+
+impl SelfMetrics {
+    /// The memory the app is responsible for: its own process plus the WebKit helpers it owns,
+    /// on the basis Activity Monitor uses. `rss_mb` counts clean shared mappings as well and is
+    /// kept for /metrics only.
+    pub fn mem_mb(&self) -> f64 {
+        self.footprint_mb.unwrap_or(self.rss_mb) + self.webkit_mb.unwrap_or(0.0)
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -369,50 +382,46 @@ pub struct HistoryBlock {
     pub series: BTreeMap<String, Vec<f64>>,
 }
 
-/// WebSocket push frame: a snapshot without `device` and `history`.
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
-pub struct Frame {
-    pub ts: String,
-    pub ts_ms: i64,
-    pub cpu: CpuMetrics,
-    pub gpu: GpuMetrics,
-    pub ane: AneMetrics,
-    pub mem: MemMetrics,
-    pub disk: DiskMetrics,
-    pub net: BTreeMap<String, IfaceMetrics>,
-    pub battery: Option<BattMetrics>,
-    pub fans: Vec<FanMetrics>,
-    pub temps: Vec<TempSensor>,
-    pub selfmon: SelfMetrics,
-    #[serde(default)]
-    pub thermal: String,
-    #[serde(default)]
-    pub ssds: Vec<SsdInfo>,
-    #[serde(default)]
-    pub processes: Vec<ProcessInfo>,
-    #[serde(default)]
-    pub wifi: Option<WifiInfo>,
+/// Borrow the legacy WS fields only when a subscriber requests them.
+#[derive(Serialize)]
+pub struct Frame<'a> {
+    pub ts: &'a String,
+    pub ts_ms: &'a i64,
+    pub cpu: &'a CpuMetrics,
+    pub gpu: &'a GpuMetrics,
+    pub ane: &'a AneMetrics,
+    pub mem: &'a MemMetrics,
+    pub disk: &'a DiskMetrics,
+    pub net: &'a BTreeMap<String, IfaceMetrics>,
+    pub battery: &'a Option<BattMetrics>,
+    pub fans: &'a Vec<FanMetrics>,
+    pub temps: &'a Vec<TempSensor>,
+    pub selfmon: &'a SelfMetrics,
+    pub thermal: &'a String,
+    pub ssds: &'a Vec<SsdInfo>,
+    pub processes: &'a Vec<ProcessInfo>,
+    pub wifi: &'a Option<WifiInfo>,
 }
 
-impl Frame {
-    pub fn from_snapshot(s: &Snapshot) -> Self {
+impl<'a> From<&'a Snapshot> for Frame<'a> {
+    fn from(s: &'a Snapshot) -> Self {
         Self {
-            ts: s.ts.clone(),
-            ts_ms: s.ts_ms,
-            cpu: s.cpu.clone(),
-            gpu: s.gpu.clone(),
-            ane: s.ane.clone(),
-            mem: s.mem.clone(),
-            disk: s.disk.clone(),
-            net: s.net.clone(),
-            battery: s.battery.clone(),
-            fans: s.fans.clone(),
-            temps: s.temps.clone(),
-            selfmon: s.selfmon.clone(),
-            thermal: s.thermal.clone(),
-            ssds: s.ssds.clone(),
-            processes: s.processes.clone(),
-            wifi: s.wifi.clone(),
+            ts: &s.ts,
+            ts_ms: &s.ts_ms,
+            cpu: &s.cpu,
+            gpu: &s.gpu,
+            ane: &s.ane,
+            mem: &s.mem,
+            disk: &s.disk,
+            net: &s.net,
+            battery: &s.battery,
+            fans: &s.fans,
+            temps: &s.temps,
+            selfmon: &s.selfmon,
+            thermal: &s.thermal,
+            ssds: &s.ssds,
+            processes: &s.processes,
+            wifi: &s.wifi,
         }
     }
 }

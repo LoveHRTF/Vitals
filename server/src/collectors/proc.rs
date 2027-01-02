@@ -27,17 +27,31 @@ struct Prev {
     t: Instant,
 }
 
+// WebKit services are launched by launchd. A parent PID comparison would miss
+// them. Resolve the macOS attribution API optionally and never count unrelated
+// WebKit processes if it is unavailable.
+type ResponsiblePid = unsafe extern "C" fn(i32) -> i32;
+
+fn responsible_pid() -> Option<ResponsiblePid> {
+    static LOOKUP: std::sync::OnceLock<Option<ResponsiblePid>> = std::sync::OnceLock::new();
+    *LOOKUP.get_or_init(|| unsafe {
+        let symbol = libc::dlsym(libc::RTLD_DEFAULT, c"responsibility_get_pid_responsible_for_pid".as_ptr());
+        if symbol.is_null() { None } else { Some(std::mem::transmute::<*mut c_void, ResponsiblePid>(symbol)) }
+    })
+}
+
 pub struct ProcCollector {
     prev: HashMap<i32, Prev>,
     last_scan: Option<Instant>,
     cached: Vec<ProcessInfo>,
+    pub webkit_mb: Option<f64>,
     proc_count: u32,
     thread_count: u32,
 }
 
 impl ProcCollector {
     pub fn new() -> Self {
-        Self { prev: HashMap::new(), last_scan: None, cached: Vec::new(), proc_count: 0, thread_count: 0 }
+        Self { prev: HashMap::new(), last_scan: None, cached: Vec::new(), webkit_mb: None, proc_count: 0, thread_count: 0 }
     }
 
     pub fn counts(&self) -> (u32, u32) {
@@ -80,6 +94,8 @@ impl ProcCollector {
         let mut rows: Vec<ProcessInfo> = Vec::with_capacity(pids.len());
         let mut seen: std::collections::HashSet<i32> = std::collections::HashSet::with_capacity(pids.len());
 
+        let own_pid = std::process::id() as i32;
+        let mut webkit_mb = None;
         for &pid in &pids {
             if pid <= 0 {
                 continue;
@@ -120,6 +136,9 @@ impl ProcCollector {
                 format!("pid-{}", pid)
             };
 
+            if name.starts_with("com.apple.WebKit.") && responsible_pid().is_some_and(|owner| unsafe { owner(pid) } == own_pid) {
+                *webkit_mb.get_or_insert(0.0) += mem_mb;
+            }
             rows.push(ProcessInfo { pid, name, cpu_pct, mem_mb, disk_read_mbs: d_r_mbs.max(0.0), disk_write_mbs: d_w_mbs.max(0.0) });
         }
 
@@ -129,6 +148,8 @@ impl ProcCollector {
 
         rows.sort_by(|a, b| b.cpu_pct.partial_cmp(&a.cpu_pct).unwrap_or(std::cmp::Ordering::Equal));
         rows.truncate(TOP_N);
+        rows.shrink_to_fit();
         self.cached = rows;
+        self.webkit_mb = webkit_mb;
     }
 }

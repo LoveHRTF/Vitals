@@ -1,18 +1,20 @@
 import { wsUrl } from './api'
 import { useStore } from './store'
-import type { Frame } from './types'
+import type { Snapshot } from './types'
 
 let streamWs: WebSocket | null = null
 let streamRetry = 0
 let closed = false
 let retryTimer: ReturnType<typeof setTimeout> | undefined
 
-function connectStream() {
+type Receive = (sample: Snapshot) => void
+
+function connectStream(receive: Receive) {
   if (closed) return
   try {
-    streamWs = new WebSocket(wsUrl('/api/v1/stream'))
+    streamWs = new WebSocket(wsUrl('/api/v1/stream?live=1'))
   } catch {
-    scheduleStream()
+    scheduleStream(receive)
     return
   }
   streamWs.onopen = () => {
@@ -21,25 +23,25 @@ function connectStream() {
   }
   streamWs.onmessage = (ev) => {
     try {
-      const f = JSON.parse(ev.data) as Frame
-      useStore.getState().pushFrame(f)
+      const sample = JSON.parse(ev.data) as Snapshot
+      if (sample.device && sample.ts_ms) receive(sample)
     } catch { /* ignore malformed */ }
   }
   streamWs.onclose = () => {
     useStore.getState().setWsConnected(false)
-    scheduleStream()
+    scheduleStream(receive)
   }
   streamWs.onerror = () => streamWs?.close()
 }
 
-function scheduleStream() {
+function scheduleStream(receive: Receive) {
   const delay = Math.min(30000, 1000 * 2 ** streamRetry++)
-  retryTimer = setTimeout(connectStream, delay)
+  retryTimer = setTimeout(() => connectStream(receive), delay)
 }
 
-export function startWs() {
+export function startWs(receive: Receive) {
   closed = false
-  connectStream()
+  connectStream(receive)
 }
 
 export function stopWs() {
@@ -47,6 +49,8 @@ export function stopWs() {
   clearTimeout(retryTimer)
   if (streamWs) {
     // Detach first: the close handler would schedule a reconnect that outlives a quick stop and start
+    streamWs.onopen = null
+    streamWs.onmessage = null
     streamWs.onclose = null
     streamWs.onerror = null
     streamWs.close()

@@ -3,12 +3,20 @@ members = ["server", "app"]
 resolver = "2"
 
 [workspace.package]
-version = "1.0.1"
+version = "1.0.2"
 edition = "2021"
 
 [profile.release]
 opt-level = 2
 lto = true
 strip = true
+
+# Optimized local app, with development assertions and no distribution signing.
+[profile.local]
+inherits = "dev"
+opt-level = 2
+debug = 0
+incremental = false
+
 [patch.crates-io]
 tray-icon = { path = "third_party/tray-icon" }

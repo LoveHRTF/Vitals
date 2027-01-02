@@ -81,17 +81,52 @@ const FRAME_SERIES: Record<string, (f: Frame) => number | null> = {
   'batt.rate_w': (f) => f.battery?.rate_w ?? null,
   'batt.charging': (f) => (f.battery ? (f.battery.charging ? 1 : 0) : null),
   'self.cpu_pct': (f) => f.selfmon?.cpu_pct ?? null,
-  'self.rss_mb': (f) => f.selfmon?.rss_mb ?? null,
+  // The id keeps its historical name so saved configs stay valid; the value is the memory the app
+  // is responsible for (its own process plus its WebKit helpers), not the resident set.
+  'self.rss_mb': (f) => f.selfmon ? (f.selfmon.footprint_mb ?? f.selfmon.rss_mb) + (f.selfmon.webkit_mb ?? 0) : null,
   'fan.rpm': (f) => f.fans.find(fan => fan.name === 'Fan 0')?.rpm ?? null,
   'ssd.temp_c': (f) => (f.ssds ?? []).reduce((m: number | null, s) => (s.temp_c != null ? (m == null ? s.temp_c : Math.max(m, s.temp_c)) : m), null),
   'ssd.pct_used': (f) => (f.ssds ?? []).reduce((m: number | null, s) => (s.pct_used != null ? (m == null ? s.pct_used : Math.max(m, s.pct_used)) : m), null),
   'thermal': (f) => (f.thermal === 'critical' ? 3 : f.thermal === 'serious' ? 2 : f.thermal === 'fair' ? 1 : 0),
 }
 
+type History = Record<string, [number, number][]>
+
+function sampleValue(frame: Frame, name: string): number | null {
+  if (FRAME_SERIES[name]) return FRAME_SERIES[name](frame)
+  if (name.startsWith('cpu.core.')) return frame.cpu.per_core?.[Number(name.slice(9))] ?? null
+  const disk = /^disk\.(disk\d+)\.(read_mbs|write_mbs)$/.exec(name)
+  if (disk) {
+    const device = frame.disk.devices?.find(d => d.name === disk[1])
+    return (disk[2] === 'read_mbs' ? device?.read_mbs : device?.write_mbs) ?? null
+  }
+  const fan = fanIndexOf(name)
+  return fan == null ? null : frame.fans.find(f => f.name === `Fan ${fan}`)?.rpm ?? null
+}
+
+function appendSample(rows: History, frame: Frame, seconds: number): History {
+  const t = Math.floor(frame.ts_ms / 1000)
+  const next: History = {}
+  for (const [name, values] of Object.entries(rows)) {
+    let first = 0
+    while (first < values.length && values[first][0] < t - seconds) first++
+    if (values.length && values[values.length - 1][0] >= t) {
+      next[name] = first ? values.slice(first) : values
+    } else {
+      const points = values.slice(first)
+      points.push([t, sampleValue(frame, name) ?? NaN])
+      next[name] = points
+    }
+  }
+  return next
+}
+
 function histToPoints(rows: [number, number][] | undefined): SparkPoint[] {
   if (!rows) return []
   // isFinite(null) === true, so null must be excluded explicitly (fan.rpm without fans, power before it is enabled)
-  return rows.filter(([, v]) => v != null && isFinite(v)).map(([t, v]) => ({ t, v }))
+  const result: SparkPoint[] = []
+  for (const [t, v] of rows) if (Number.isFinite(v)) result.push({ t, v })
+  return result
 }
 
 const fmtGb = (v: number) => `${v.toFixed(1)} GB`
@@ -170,16 +205,16 @@ function hardwareTitle(label: string, ...parts: (string | undefined)[]) {
 }
 
 export function Monitor() {
-  const { frame, snapshot, timeMode, config, setExpanded, setConfig } = useStore()
+  const snapshot = useStore(s => s.snapshot)
+  const timeMode = useStore(s => s.timeMode)
+  const config = useStore(s => s.config)
+  const { setExpanded, setConfig } = useStore.getState()
   const range = currentRange(timeMode)
   const sampleS = config?.sample_interval_s || 1
 
   const cpuMode = config?.cpu_display_mode ?? 'total'
-  // A frame is live until the next one is overdue by 2 s.
-  const liveMs = sampleS * 1000 + 2000
-  const livePerCore = frame && Date.now() - frame.ts_ms <= liveMs ? frame.cpu.per_core ?? [] : []
-  const curPerCore = snapshot?.cpu.per_core ?? []
-  const coreN = Math.max(livePerCore.length, curPerCore.length)
+  const nowPerCore = snapshot?.cpu.per_core ?? []
+  const coreN = nowPerCore.length
   const groupKey = JSON.stringify(snapshot?.device.core_types ?? snapshot?.device.cores ?? null)
   const groups = useMemo(() => coreGroups(snapshot?.device, coreN), [groupKey, coreN]) // eslint-disable-line react-hooks/exhaustive-deps
   const groupsByLevel = useMemo(() => byLevel(groups), [groups])
@@ -187,25 +222,50 @@ export function Monitor() {
   const diskKey = diskNames.join(',')
   const fanKey = snapshot?.fans.map(fan => fan.name).join(',') ?? ''
   const fanLines = useMemo(() => fanSeries(snapshot?.fans ?? []), [fanKey])
-  const series = useMemo(() => [...new Set([...Object.keys(FRAME_SERIES), ...fanLines.map(line => line.name)])], [fanLines])
+  // Numeric labels use the current snapshot. History is fetched for every reading FRAME_SERIES can
+  // produce, so a metric added there reaches the charts without a second list to keep in step; the
+  // per-core, per-disk and per-fan names are appended below. The extras come from settings.
+  const extraSeries = (config?.custom_series ?? []).join(',')
+  const series = useMemo(() => [...new Set([
+    ...Object.keys(FRAME_SERIES),
+    ...fanLines.map(line => line.name), ...(extraSeries ? extraSeries.split(',') : []),
+  ])], [fanLines, extraSeries])
 
-  const [hist, setHist] = useState<Record<string, [number, number][]> | null>(null)
+  const [hist, setHist] = useState<History | null>(null)
   useEffect(() => {
     let cancelled = false
+    let loading = false
     setHist(null)
-    const load = () => {
-      const names = [...series]
-      if (cpuMode !== 'total') for (let i = 0; i < coreN; i++) names.push(`cpu.core.${i}`)
-      for (const n of diskKey ? diskKey.split(',') : []) names.push(`disk.${n}.read_mbs`, `disk.${n}.write_mbs`)
+    const names = [...series]
+    if (cpuMode !== 'total') for (let i = 0; i < coreN; i++) names.push(`cpu.core.${i}`)
+    for (const n of diskKey ? diskKey.split(',') : []) names.push(`disk.${n}.read_mbs`, `disk.${n}.write_mbs`)
+    // Only raw (one-second bucket) ranges can append frames directly. Longer
+    // ranges stay on the server's downsampling path and custom ranges stay fixed.
+    const live = timeMode.kind === 'preset' && timeMode.seconds <= 600
+    const load = async () => {
+      if (loading || (document.hidden && timeMode.kind === 'preset')) return
+      loading = true
       const { from, to } = currentRange(timeMode)
-      api.history(names, from, to)
-        .then((r) => { if (!cancelled) setHist(r.series) })
-        .catch(() => { /* retried on the next round */ })
+      try {
+        const { series: rows } = await api.history(names, from, to)
+        if (!cancelled) {
+          const latest = useStore.getState().snapshot
+          setHist(live && latest ? appendSample(rows, latest, timeMode.seconds) : rows)
+        }
+      } catch { /* retried on the next round */ }
+      finally { loading = false }
     }
-    load()
-    // No new points arrive between two samples, so a longer interval needs fewer reloads.
-    const stop = timeMode.kind === 'preset' ? everyWhileVisible(load, Math.max(3, sampleS) * 1000) : undefined
-    return () => { cancelled = true; stop?.() }
+    void load()
+    // Reconcile missed samples after reconnect, on return to the window and
+    // periodically. Normal dashboard updates do not re-fetch five minutes of data.
+    const stop = timeMode.kind === 'preset' ? everyWhileVisible(load, live ? 60000 : Math.max(3, sampleS) * 1000) : undefined
+    const unsubscribe = live ? useStore.subscribe((state, prev) => {
+      const snap = state.snapshot
+      if (!snap || snap === prev.snapshot || document.hidden) return
+      if (prev.snapshot && snap.ts_ms - prev.snapshot.ts_ms > sampleS * 1000 + 1500) void load()
+      setHist(old => old && appendSample(old, snap, timeMode.seconds))
+    }) : undefined
+    return () => { cancelled = true; stop?.(); unsubscribe?.() }
   }, [timeMode, cpuMode, coreN, diskKey, series, sampleS])
 
   const points = useMemo(() => {
@@ -277,29 +337,18 @@ export function Monitor() {
   }, [mode, hist, coreN, groups]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const cur = snapshot
-  const latest = (name: string): number | null => {
-    if (!frame || Date.now() - frame.ts_ms > liveMs) return null
-    if (FRAME_SERIES[name]) return FRAME_SERIES[name](frame)
-    const fan = fanIndexOf(name)
-    if (fan != null) return frame.fans.find((f) => f.name === `Fan ${fan}`)?.rpm ?? null
-    return null
-  }
-
-  const lv = <T,>(frameVal: T | null | undefined, curVal: T | null | undefined, dflt: T): T =>
-    frameVal ?? curVal ?? dflt
-
-  const cpuUtil = lv(latest('cpu.util'), cur?.cpu.util, 0)
-  const cpuTemp = lv(latest('cpu.temp_c'), cur?.cpu.temp_c, null)
-  const pkgW = lv(latest('cpu.package_w'), cur?.cpu.package_w, null)
-  const nowPerCore = livePerCore.length ? livePerCore : curPerCore
+  const latest = (name: string) => cur ? sampleValue(cur, name) : null
+  const cpuUtil = latest('cpu.util') ?? 0
+  const cpuTemp = latest('cpu.temp_c')
+  const pkgW = latest('cpu.package_w')
   const typeUtil = groupsByLevel.map((g) => ({ label: g.label, pct: avgPct(pick(g, nowPerCore)) }))
   // The frequency series follow perflevel, not the letters in their names: freq_p_mhz = level 0, freq_e_mhz = level 1
   const lvlLabel = (lvl: number) => groups.find((g) => g.level === lvl)?.label
-  const load1 = lv(latest('cpu.load1'), cur?.cpu.load?.[0], null)
-  const freqP = lv(latest('cpu.freq_p_mhz'), cur?.cpu.freq_p_mhz, null)
-  const freqE = lv(latest('cpu.freq_e_mhz'), cur?.cpu.freq_e_mhz, null)
+  const load1 = latest('cpu.load1')
+  const freqP = latest('cpu.freq_p_mhz')
+  const freqE = latest('cpu.freq_e_mhz')
   // Third level: only chips with three levels have a value (the E cores of an M6)
-  const freqL2 = lv(latest('cpu.freq_l2_mhz'), cur?.cpu.freq_l2_mhz, null)
+  const freqL2 = latest('cpu.freq_l2_mhz')
   // Lines of the frequency card: one per core level this Mac has, named and colored like the core types on the CPU card
   const freqLines = ([[0, 'cpu.freq_p_mhz', freqP], [1, 'cpu.freq_e_mhz', freqE], [2, 'cpu.freq_l2_mhz', freqL2]] as const)
     .flatMap(([level, series, now]) => {
@@ -309,16 +358,16 @@ export function Monitor() {
   const throttled = cur?.cpu.throttled ?? false
   const procCount = cur?.cpu.proc_count ?? 0
   const threadCount = cur?.cpu.thread_count ?? 0
-  const memUsed = lv(latest('mem.used_gb'), cur?.mem.used_gb, 0)
+  const memUsed = latest('mem.used_gb') ?? 0
   const memTotal = cur?.mem.total_gb ?? 0
   const pressure = cur?.mem.pressure ?? 'normal'
-  const swap = lv(latest('mem.swap_gb'), cur?.mem.swap_gb, 0)
-  const gpuUtil = lv(latest('gpu.util'), cur?.gpu.util, null)
-  const gpuPower = lv(latest('gpu.power_w'), cur?.gpu.power_w, null)
-  const gpuTemp = lv(latest('gpu.temp_c'), cur?.gpu.temp_c, null)
-  const anePower = lv(latest('ane.power_w'), cur?.ane.power_w, null)
-  const netRx = lv(latest('net.rx_mbs'), cur ? Object.values(cur.net).reduce((s, i) => s + i.rx_mbs, 0) : null, 0)
-  const netTx = lv(latest('net.tx_mbs'), cur ? Object.values(cur.net).reduce((s, i) => s + i.tx_mbs, 0) : null, 0)
+  const swap = latest('mem.swap_gb') ?? 0
+  const gpuUtil = latest('gpu.util')
+  const gpuPower = latest('gpu.power_w')
+  const gpuTemp = latest('gpu.temp_c')
+  const anePower = latest('ane.power_w')
+  const netRx = latest('net.rx_mbs') ?? 0
+  const netTx = latest('net.tx_mbs') ?? 0
   const batt = cur?.battery ?? null
   const fans = cur?.fans ?? []
   const ssds = cur?.ssds ?? []
@@ -329,7 +378,7 @@ export function Monitor() {
   const wifi = cur?.wifi ?? null
   const tcp = cur?.tcp_established ?? 0
 
-  const boardW = lv(latest('power.board_w'), cur?.cpu.board_w, null)
+  const boardW = latest('power.board_w')
   const useSoc = boardW == null && (pkgW != null || gpuPower != null)
   const powerLabel = useSoc ? 'SoC' : tr('System', '整机')
   const powerW = useSoc ? (pkgW ?? 0) + (gpuPower ?? 0) + (anePower ?? 0) : boardW
@@ -530,6 +579,15 @@ export function Monitor() {
     const layout = measureRects()
     const from = prevRects.current
     prevRects.current = layout
+    // Use the existing layout measurement. Off-screen entrances and reorders
+    // would allocate backing layers just to animate cards nobody can see.
+    const outside = (r: DOMRect) => r.top > innerHeight + 48 || r.bottom < -48
+    if (!entered) {
+      for (const [id, el] of items) {
+        const rect = layout.get(id)
+        if (rect && outside(rect)) el.dataset.skipEntrance = ''
+      }
+    }
     // Right after the page opens the layout is still settling (the config and the disk list arrive
     // one after the other): no animation, the cards appear in place
     if (reducedMotion() || (!entered && !resized && !dragId)) { renderFloat(); return }
@@ -539,6 +597,7 @@ export function Monitor() {
       const prev = from.get(id)
       const now = layout.get(id)
       if (!prev || !now) continue // a new card plays the entrance animation
+      if ((prev.top > innerHeight + 48 && now.top > innerHeight + 48) || (prev.bottom < -48 && now.bottom < -48)) continue
       const dx = prev.left - now.left
       const dy = prev.top - now.top
       const sx = prev.width / Math.max(1, now.width)

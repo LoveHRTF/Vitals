@@ -65,13 +65,11 @@ impl PowerManager {
         let wake = self.wake.clone();
         tokio::spawn(async move {
             loop {
-                let st = {
+                {
                     let mut s = state.lock().unwrap();
                     s.available = false;
                     s.detail = "starting powermetrics…".into();
-                    s.clone()
-                };
-                let _ = st;
+                }
                 // Prefer the root helper socket (no prompt, single instance); fall back to a `sudo -n` subprocess.
                 // The helper drops a client whose write fails, so this side can be disconnected silently (EOF).
                 // A short-lived connection or an EOF therefore counts as a failure: start the subprocess now and try
@@ -92,7 +90,13 @@ impl PowerManager {
                     }
                 }
                 if !helper_ok {
-                    match run_powermetrics(&state).await {
+                    // A newly installed helper should take over even when the sudo
+                    // fallback is still streaming. Its child uses kill_on_drop.
+                    let result = tokio::select! {
+                        _ = wake.notified() => continue,
+                        result = run_powermetrics(&state) => result,
+                    };
+                    match result {
                         Ok(()) => {
                             let mut s = state.lock().unwrap();
                             s.available = false;
@@ -171,9 +175,18 @@ fn b64_encode(data: &[u8]) -> String {
     out
 }
 
+async fn bounded_install(command: &mut Command, limit: Duration) -> anyhow::Result<std::process::Output> {
+    let child = command.kill_on_drop(true).stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).spawn()?;
+    Ok(tokio::time::timeout(limit, child.wait_with_output()).await
+        .map_err(|_| anyhow::anyhow!("helper installation timed out"))??)
+}
+
 /// Installs the root LaunchDaemon: the helper binary goes to /Library/PrivilegedHelperTools, plus
 /// com.vitals.helper.plist and `launchctl bootstrap`. One administrator prompt, none afterwards.
-pub fn install_helper() -> anyhow::Result<String> {
+pub async fn install_helper() -> anyhow::Result<String> {
+    static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = INSTALL.try_lock().map_err(|_| anyhow::anyhow!("installation already running"))?;
     let exe = std::env::current_exe()?;
     // App bundle: Contents/MacOS/vitalsd → Contents/Resources/…. Tauri keeps the relative path of "../…"
     // resources (Resources/_up_/target/release/vitals-helper). A dev tree falls back to target/release/vitals-helper.
@@ -201,15 +214,25 @@ pub fn install_helper() -> anyhow::Result<String> {
 </plist>\n";
     // The plist goes through base64: its double quotes would break the osascript `do shell script` string.
     let b64 = b64_encode(plist.as_bytes());
-    let script = format!(
-        "do shell script \"mkdir -p /Library/PrivilegedHelperTools /Library/LaunchDaemons && cp '{}' /Library/PrivilegedHelperTools/vitals-helper && chown root:wheel /Library/PrivilegedHelperTools/vitals-helper && chmod 755 /Library/PrivilegedHelperTools/vitals-helper && printf '%s' '{}' | base64 -D > /Library/LaunchDaemons/com.vitals.helper.plist && chown root:wheel /Library/LaunchDaemons/com.vitals.helper.plist && chmod 644 /Library/LaunchDaemons/com.vitals.helper.plist && (launchctl bootstrap system /Library/LaunchDaemons/com.vitals.helper.plist 2>/dev/null || launchctl load -w /Library/LaunchDaemons/com.vitals.helper.plist 2>/dev/null || true) && launchctl kickstart -k system/com.vitals.helper\" with administrator privileges with prompt \"Vitals 安装 root 特权助手：功耗/频率/GPU 利用率/ANE + SMC 风扇深度指标，装完零弹窗。\"",
-        src.display(),
-        b64
-    );
-    let out = std::process::Command::new("/usr/bin/osascript").arg("-e").arg(&script).output()?;
+    // Pass the path as an argument, including when the app lives under a directory
+    // containing spaces or quotes. RunAtLoad starts a freshly bootstrapped daemon.
+    let script = format!(r#"on run argv
+set sourceFile to quoted form of (item 1 of argv)
+do shell script "set -e; mkdir -p /Library/PrivilegedHelperTools /Library/LaunchDaemons; /usr/bin/install -o root -g wheel -m 755 " & sourceFile & " /Library/PrivilegedHelperTools/vitals-helper; printf '%s' '{b64}' | /usr/bin/base64 -D > /Library/LaunchDaemons/com.vitals.helper.plist; chown root:wheel /Library/LaunchDaemons/com.vitals.helper.plist; chmod 644 /Library/LaunchDaemons/com.vitals.helper.plist; if /bin/launchctl print system/com.vitals.helper >/dev/null 2>&1; then /bin/launchctl kickstart -k system/com.vitals.helper; else /bin/launchctl bootstrap system /Library/LaunchDaemons/com.vitals.helper.plist; fi" with administrator privileges with prompt "Vitals — Install privileged helper"
+end run"#);
+    let mut command = Command::new("/usr/bin/osascript");
+    command.arg("-e").arg(script).arg(src);
+    let out = bounded_install(&mut command, Duration::from_secs(120)).await?;
     if !out.status.success() {
         anyhow::bail!("授权未完成: {}", String::from_utf8_lossy(&out.stderr).trim());
     }
+    // Bootstrap can return before the daemon has created its socket. Do not
+    // wake the collector too early and strand it in the 60-second retry delay.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while tokio::net::UnixStream::connect(HELPER_SOCK).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }).await.map_err(|_| anyhow::anyhow!("helper did not start in time"))?;
     Ok("特权助手已安装（com.vitals.helper root LaunchDaemon）".into())
 }
 
@@ -573,6 +596,16 @@ fn parse_line(s: &mut PowerState, line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn helper_authorization_has_a_deadline_and_reports_failures() {
+        let mut slow = Command::new("/bin/sleep");
+        slow.arg("15");
+        let error = bounded_install(&mut slow, Duration::from_millis(50)).await.unwrap_err();
+        assert!(error.to_string().contains("timed out"));
+        let failed = bounded_install(&mut Command::new("/usr/bin/false"), Duration::from_secs(3)).await.unwrap();
+        assert!(!failed.status.success());
+    }
 
     #[test]
     fn parses_power_freq_residency_throttle() {

@@ -500,6 +500,13 @@ button { font-family: var(--font); }
   color: var(--text); padding: 8px 10px; font-size: 13px; outline: none;
 }
 .prompt-box input:focus { border-color: var(--blue); }
+.helper-progress {
+  position: fixed; z-index: 90; bottom: 18px; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 32px);
+  color: var(--text); background: var(--bg); border: 1px solid var(--border);
+  padding: 10px 16px; border-radius: 12px; font-size: 13px; box-shadow: 0 4px 16px #0002;
+}
+.helper-progress:has([role="status"]) { pointer-events: none; }
 .prompt-text { font-size: 13px; line-height: 1.5; color: var(--text2); }
 .prompt-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .icon-btn.primary { background: var(--accent); color: var(--accent-ink); border: none; font-weight: 600; }
@@ -675,6 +682,7 @@ button { font-family: var(--font); }
 .main > div { animation: view-in var(--t-slow) var(--ease); }
 .grid-item > .card, .about-card { animation: card-in 0.36s var(--ease) backwards; }
 /* The entrance plays once: a reorder moves card DOM nodes, which would otherwise replay it and make cards flash. */
+.grid-item[data-skip-entrance] > .card, .grid-item[data-skip-entrance] > .card::before, .grid-item[data-skip-entrance] > .card::after,
 .grid.entered > .grid-item > .card, .grid.entered > .grid-item > .card::before, .grid.entered > .grid-item > .card::after { animation: none !important; }
 .grid-item:nth-child(2) > .card, .about-card:nth-child(2) { animation-delay: 30ms; }
 .grid-item:nth-child(3) > .card, .about-card:nth-child(3) { animation-delay: 60ms; }
@@ -835,9 +843,16 @@ html.panel, html.panel body { background: transparent; }
    so there is no rounded frame. */
 html.gauge, html.gauge body { overflow: hidden; }
 .app.panel.gauge { border: 0 !important; border-radius: 0 !important; }
-.gauge-head { padding: 5px 8px 5px 12px; }
+.gauge-head { padding: 5px 8px 5px 12px; position: relative; }
 .gauge-head .brand { font-size: 13px; }
-.gauge-head .icon-btn { width: 26px; height: 26px; flex: none; }
+.gauge-head .icon-btn { width: 26px; height: 26px; flex: none; margin-left: auto; }
+/* The Mac's name, centred in the head however wide the brand and the button are. CPU and memory
+   are already the first cards below, so the head only names the machine. */
+.gauge-head .gauge-name {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  max-width: 52%; color: var(--text2); font-size: 12px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 
 /* Settings → Cards: one drag-to-reorder list per surface */
 .card-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px 20px; margin-bottom: 16px; }

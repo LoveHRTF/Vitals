@@ -81,8 +81,8 @@ export function SmartDetails({ bsd, disk }: { bsd: string; disk?: SsdInfo }) {
   }, [bsd, available, disk?.serial, disk?.model])
 
   if (!disk) return <div className="hint">{tr(
-    'No SMART data for this drive. Scanning may still be in progress. Some USB enclosures block SMART. To install smartctl, run brew install smartmontools.',
-    '该盘暂无 SMART 数据。可能仍在扫描，或 USB 硬盘盒不支持透传。可通过 brew install smartmontools 安装 smartctl。',
+    'No SMART data for this drive. Scanning may still be in progress. Some USB enclosures block SMART.',
+    '该盘暂无 SMART 数据。可能仍在扫描，或 USB 硬盘盒不支持透传。',
   )}</div>
 
   const log = report?.nvme_smart_health_information_log

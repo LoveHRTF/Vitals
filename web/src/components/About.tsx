@@ -1,3 +1,5 @@
+import { version } from "../../package.json"
+import { installHelper, useInstallation } from './HelperPrompt'
 import { CardLists } from './CardLists'
 import { coreCount, locale, tr } from '../i18n'
 // Settings page. Toggle labels are nouns ("Local network access", "Menu bar panel"), not sentences.
@@ -154,7 +156,7 @@ const SINGLE_SCHEME = ['pink']
 
 const onOff = (v: string | undefined) => (v === 'On' ? tr('On', '已开启') : v === 'Off' ? tr('Off', '已关闭') : '')
 
-/** The serial number shows its first three characters until "Show" is clicked. */
+/** The serial number shows its first four characters until "Show" is clicked. */
 function Serial({ value }: { value: string }) {
   const [shown, setShown] = useState(false)
   return (
@@ -162,7 +164,7 @@ function Serial({ value }: { value: string }) {
       <button className="link-btn" style={{ marginRight: 8 }} aria-pressed={shown} onClick={() => setShown(!shown)}>
         {shown ? tr('Hide', '隐藏') : tr('Show', '显示')}
       </button>
-      {shown ? value : value.slice(0, 3) + '•'.repeat(Math.max(0, value.length - 3))}
+      {shown ? value : value.slice(0, 4) + '•'.repeat(Math.max(0, value.length - 4))}
     </span>
   )
 }
@@ -230,12 +232,13 @@ export function About() {
   const { snapshot, config, setConfig } = useStore()
   const [busy, setBusy] = useState(false)
   const [retDays, setRetDays] = useState<number | null>(null)
+  const installing = useInstallation(s => s.phase === 'installing')
   const [helper, setHelper] = useState<{ installed: boolean; socket: boolean } | null>(null)
   useEffect(() => {
     const load = () => api.helperStatus().then(setHelper).catch(() => {})
     load()
     return everyWhileVisible(load, 10000)
-  }, [])
+  }, [installing])
   useEffect(() => {
     if (config) setRetDays(config.log_retention_days ?? 7)
   }, [config?.log_retention_days])
@@ -249,6 +252,10 @@ export function About() {
   const fanKey = snapshot?.fans.map((f) => f.name).join(',') ?? ''
   const metricOptions = useMemo(() => seriesOptions(snapshot), [fanKey, snapshot?.battery == null, d?.core_types?.length]) // eslint-disable-line react-hooks/exhaustive-deps
   const self = snapshot?.selfmon
+  // The app's memory in one number: the process itself plus the WebKit helpers attributed to it.
+  const selfMemMb = self && (self.footprint_mb != null || self.webkit_mb != null)
+    ? (self.footprint_mb ?? 0) + (self.webkit_mb ?? 0)
+    : null
   const collectors = snapshot?.collectors ?? []
   const cfg = config
   const scheme = cfg?.color_scheme ?? 'auto'
@@ -280,7 +287,7 @@ export function About() {
   })() : '—'
 
   return (
-    <div className="about-grid">
+    <div className="about-grid" data-editing={busy || retDays !== (cfg?.log_retention_days ?? 7) || undefined}>
       <div className="about-card" data-section="mac">
         <h3>{tr('This Mac', '本机配置')}</h3>
         {macRows(d, snapshot, uptime).map(([k, v]) => (
@@ -369,8 +376,15 @@ export function About() {
           <span className="k">{tr('Port', '端口')}</span>
           <span className="v">
             <input
-              type="number" defaultValue={cfg?.port ?? 8787} style={{ width: 80, background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--text)', borderRadius: 6, padding: '3px 6px' }}
-              onBlur={(e) => { const p = parseInt(e.target.value); if (p > 0 && p !== cfg?.port) patch({ port: p }) }}
+              type="number" defaultValue={cfg?.port ?? 8787}
+              onInput={e => { e.currentTarget.toggleAttribute('data-editing', e.currentTarget.value !== String(cfg?.port)) }} style={{ width: 80, background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--text)', borderRadius: 6, padding: '3px 6px' }}
+              onBlur={e => {
+                const input = e.currentTarget
+                const port = Number(input.value)
+                if (port > 0 && port !== cfg?.port) void patch({ port }).then(() => {
+                  if (Number(input.value) === port) input.removeAttribute('data-editing')
+                })
+              }}
             />
           </span>
         </div>
@@ -444,8 +458,13 @@ export function About() {
           ))}
         </div>
         <div className="kv" style={{ marginTop: 10 }}>
-          <span className="k">{tr('vitalsd resource usage', 'vitalsd 自身占用')}</span>
-          <span className="v">{self ? `CPU ${self.cpu_pct.toFixed(1)}% · RSS ${self.rss_mb.toFixed(0)} MB` : '—'}</span>
+          <span className="k">{tr('Vitals resource usage', 'Vitals 自身占用')}</span>
+          <span className="v">{self ? <>
+            CPU {self.cpu_pct.toFixed(1)}%
+            {/* The app's whole memory: its own process plus the WebKit helpers it owns, on the
+                same basis Activity Monitor uses. RSS stays in /metrics and the collector diagnostics. */}
+            {selfMemMb != null && <> · {tr('Memory', '内存')} {selfMemMb.toFixed(0)} MB</>}
+          </> : '—'}</span>
         </div>
         <div className="kv">
           <span className="k">{tr('Privileged helper', '特权助手（root daemon）')}</span>
@@ -454,18 +473,14 @@ export function About() {
             {helper == null ? '—' : helper.installed ? (helper.socket ? tr('Running · no prompts', '运行中 · 零弹窗') : tr('Installed · socket unavailable', '已安装 · socket 未起')) : tr('Not installed', '未安装')}
             {/* The button stays when the helper is installed: after a Vitals upgrade a reinstall puts the new binary in place */}
             {CAN_EDIT && helper != null && (
-              <button className="link-btn" style={{ marginLeft: 8 }} disabled={busy} onClick={async () => {
-                setBusy(true)
-                try { await api.helperInstall() } catch { /* the password prompt was cancelled */ }
-                setBusy(false)
-                api.helperStatus().then(setHelper).catch(() => {})
-              }}>{helper.installed ? tr('Reinstall', '重新安装') : tr('Install', '安装')}</button>
+              <button className="link-btn" style={{ marginLeft: 8 }} disabled={installing} onClick={installHelper}>
+                {installing ? tr('Installing helper…', '正在安装特权助手…') : helper.installed ? tr('Reinstall', '重新安装') : tr('Install', '安装')}</button>
             )}
           </span>
         </div>
         <div className="kv">
           <span className="k">{tr('Version', '版本')}</span>
-          <span className="v">Vitals 1.0.1 · build {config?.build ?? 'dev'} · vitalsd</span>
+          <span className="v">Vitals {version} · build {config?.build ?? 'dev'} · vitalsd</span>
         </div>
         <div className="kv">
           <span className="k">GitHub</span>

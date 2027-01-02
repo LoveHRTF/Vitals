@@ -33,6 +33,7 @@ impl SelfMon {
             self.prev_cpu_ns = cpu_ns;
             self.prev_time = Some(now);
         }
-        SelfMetrics { cpu_pct, rss_mb }
+        let footprint_mb = (rc == 0).then_some(ru.ri_phys_footprint as f64 / 1e6);
+        SelfMetrics { cpu_pct, rss_mb, footprint_mb, webkit_mb: None }
     }
 }

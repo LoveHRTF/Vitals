@@ -69,6 +69,7 @@ fn main() -> anyhow::Result<()> {
                 bind,
                 token,
                 require_token,
+                on_state: None,
                 // The server alone has no settings page; tests set this to act as the app.
                 app_key: std::env::var("VITALS_APP_KEY").ok().filter(|k| !k.is_empty()),
             };

@@ -13,7 +13,9 @@ function toLocalInput(ts: number): string {
 }
 
 export function TopBar() {
-  const { view, setView, timeMode, setTimeMode } = useStore()
+  const view = useStore(s => s.view)
+  const timeMode = useStore(s => s.timeMode)
+  const { setView, setTimeMode } = useStore.getState()
   const showTime = view === 'monitor'
   const settingsLabel = CAN_EDIT ? tr('Settings', '设置') : tr('Info', '信息')
 

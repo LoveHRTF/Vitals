@@ -49,19 +49,79 @@ interface Props {
 
 const W = 300
 
-export function Sparkline({ points, color, height = 44, formatValue, formatTime, xDomain, yDomain, yFloor, multi, hideYAxis }: Props) {
+// Keep the chart box in layout, but only build SVGs within about one card
+// row of the viewport. A single observer serves every graph in this window.
+interface ObservedCard {
+  near: boolean
+  listeners: Set<(visible: boolean) => void>
+}
+const plots = new Map<Element, ObservedCard>()
+let observer: IntersectionObserver | undefined
+
+export function Sparkline(props: Props) {
   const ref = useRef<HTMLDivElement>(null)
+  const [near, setNear] = useState(typeof IntersectionObserver === 'undefined')
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el || typeof IntersectionObserver === 'undefined') return
+    // Observe the card as a unit. The per-core list has its own scroll
+    // container and all its rows should be ready as soon as the card is near.
+    const card = el.closest('.card') ?? el
+    observer ??= new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const item = plots.get(entry.target)
+        if (!item) continue
+        item.near = entry.isIntersecting
+        item.listeners.forEach(update => update(item.near))
+      }
+    }, { root: el.closest('.main'), rootMargin: '320px 0px' })
+    const item = plots.get(card) ?? { near: false, listeners: new Set<(visible: boolean) => void>() }
+    if (!plots.has(card)) {
+      plots.set(card, item)
+      observer.observe(card)
+    }
+    item.listeners.add(setNear)
+    setNear(item.near)
+    return () => {
+      item.listeners.delete(setNear)
+      if (!item.listeners.size) {
+        observer?.unobserve(card)
+        plots.delete(card)
+      }
+      if (!plots.size) {
+        observer?.disconnect()
+        observer = undefined
+      }
+    }
+  }, [])
+  return <div ref={ref} className="spark" style={{ height: props.height ?? 44 }}>
+    {near && <Plot {...props} />}
+  </div>
+}
+
+function Plot({ points, color, height = 44, formatValue, formatTime, xDomain, yDomain, yFloor, multi, hideYAxis }: Props) {
   const plotRef = useRef<HTMLDivElement>(null)
   // Gradient of the area fill. The theme's CSS variables set the opacity at the top and the bottom.
   const gradientId = `spark${useId().replace(/[^a-zA-Z0-9]/g, '')}`
   const [hover, setHover] = useState<{ x: number; y: number; px: number; py: number; t: number } | null>(null)
 
-  const series: SparkSeries[] = multi && multi.length ? multi : [{ points, color }]
+  // Keep the SVG paths stable during pointer movement and share their time scale with the tooltip.
+  const series = useMemo<SparkSeries[]>(() => multi?.length ? multi : [{ points, color }], [multi, points, color])
 
-  const { paths, min, max } = useMemo(() => {
+  const { paths, min, max, start, duration } = useMemo(() => {
     let mn = Infinity, mx = -Infinity
+    let t0 = xDomain ? xDomain[0] : Infinity
+    let t1 = xDomain ? xDomain[1] : -Infinity
     for (const s of series) {
-      for (const p of s.points) { if (p.v == null || !isFinite(p.v)) continue; if (p.v < mn) mn = p.v; if (p.v > mx) mx = p.v }
+      for (const p of s.points) {
+        if (!Number.isFinite(p.v)) continue
+        mn = Math.min(mn, p.v)
+        mx = Math.max(mx, p.v)
+        if (!xDomain) {
+          t0 = Math.min(t0, p.t)
+          t1 = Math.max(t1, p.t)
+        }
+      }
     }
     if (!isFinite(mn)) { mn = 0; mx = 0 }
     if (yDomain) { mn = yDomain[0]; mx = yDomain[1] }
@@ -69,16 +129,6 @@ export function Sparkline({ points, color, height = 44, formatValue, formatTime,
     if (mx - mn < 1e-9) {
       if (yFloor != null) { mx = mn > 0 ? mn * 1.25 : 1 } // flat data: extend upward only, so the axis stays non-negative
       else { mn -= 0.5; mx += 0.5 }
-    }
-    let t0 = xDomain ? xDomain[0] : Infinity
-    let t1 = xDomain ? xDomain[1] : -Infinity
-    for (const s of series) {
-      const valid = s.points.filter((p) => p.v != null && isFinite(p.v))
-      if (!valid.length) continue
-      if (!xDomain) {
-        t0 = Math.min(t0, valid[0].t)
-        t1 = Math.max(t1, valid[valid.length - 1].t)
-      }
     }
     if (!isFinite(t0)) { t0 = 0; t1 = 1 }
     const span = Math.max(1, t1 - t0)
@@ -101,7 +151,7 @@ export function Sparkline({ points, color, height = 44, formatValue, formatTime,
       }
       return { d, area, color: s.color, filled }
     })
-    return { paths: out, min: mn, max: mx }
+    return { paths: out, min: mn, max: mx, start: t0, duration: span }
   }, [series, height, xDomain, yDomain, yFloor]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const onMove = (e: React.MouseEvent) => {
@@ -109,15 +159,7 @@ export function Sparkline({ points, color, height = 44, formatValue, formatTime,
     if (!el) return
     const rect = el.getBoundingClientRect()
     const fx = (e.clientX - rect.left) / rect.width
-    let t0 = xDomain ? xDomain[0] : Infinity
-    let t1 = xDomain ? xDomain[1] : -Infinity
-    for (const s of series) {
-      const valid = s.points.filter((p) => p.v != null && isFinite(p.v))
-      if (!valid.length) continue
-      if (!xDomain) { t0 = Math.min(t0, valid[0].t); t1 = Math.max(t1, valid[valid.length - 1].t) }
-    }
-    if (!isFinite(t0)) return
-    const target = t0 + fx * Math.max(1, t1 - t0)
+    const target = start + fx * duration
     let best: SparkPoint | null = null
     for (const s of series) {
       for (const p of s.points) {
@@ -151,28 +193,17 @@ export function Sparkline({ points, color, height = 44, formatValue, formatTime,
   const hasData = paths.some((p) => p.d)
   const hoverRows = hover
     ? series.map((s) => {
-        const valid = s.points.filter((p) => p.v != null && isFinite(p.v))
         let best: SparkPoint | null = null
-        for (const p of valid) if (!best || Math.abs(p.t - hover.t) < Math.abs(best.t - hover.t)) best = p
+        for (const p of s.points) {
+          if (Number.isFinite(p.v) && (!best || Math.abs(p.t - hover.t) < Math.abs(best.t - hover.t))) best = p
+        }
         return { color: s.color, label: s.label, v: best?.v ?? null }
       })
     : []
-  const hx = hover
-    ? (() => {
-        let t0 = xDomain ? xDomain[0] : Infinity
-        let t1 = xDomain ? xDomain[1] : -Infinity
-        for (const s of series) {
-          const valid = s.points.filter((p) => p.v != null && isFinite(p.v))
-          if (!valid.length) continue
-          if (!xDomain) { t0 = Math.min(t0, valid[0].t); t1 = Math.max(t1, valid[valid.length - 1].t) }
-        }
-        if (!isFinite(t0)) return 0
-        return ((hover.t - t0) / Math.max(1, t1 - t0)) * W
-      })()
-    : 0
+  const hx = hover ? ((hover.t - start) / duration) * W : 0
 
   return (
-    <div ref={ref} className="spark" style={{ height }}>
+    <>
       {hasData ? (
         <>
           {!hideYAxis && (
@@ -239,6 +270,6 @@ export function Sparkline({ points, color, height = 44, formatValue, formatTime,
       ) : (
         <svg viewBox={`0 0 ${W} ${height}`}><line x1={0} y1={height / 2} x2={W} y2={height / 2} stroke="var(--border)" strokeWidth={1} /></svg>
       )}
-    </div>
+    </>
   )
 }

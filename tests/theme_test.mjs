@@ -323,6 +323,8 @@ await withUi(async page => {
   await done
   assert.equal((await config(page)).color_scheme, 'dark', 'turning "follow system" off keeps what is on screen')
   const seg = appearance.locator('.seg button')
+  // The POST response can arrive before React commits the new controls.
+  await seg.first().waitFor({ state: 'visible' })
   assert.equal(await seg.count(), 2)
   done = saved()
   await seg.first().click()

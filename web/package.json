@@ -1,13 +1,13 @@
 {
   "name": "vitals-web",
   "private": true,
-  "version": "1.0.1",
+  "version": "1.0.2",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "test": "npm run build && cargo build --locked -p vitalsd && cargo test --locked -p vitalsd && node ../tests/r2_ui_test.mjs && node ../tests/click_tour.mjs && node ../tests/mobile_lan_test.mjs && node ../tests/topology_ui_test.mjs && node ../tests/theme_test.mjs && node ../tests/panel_test.mjs && node ../tests/gap_test.mjs && node ../tests/login_test.mjs && node ../tests/cards_test.mjs && node ../tests/web_readonly_test.mjs && node ../tests/language_test.mjs"
+    "test": "npm run build && cargo build --locked -p vitalsd && cargo test --locked -p vitalsd && node ../tests/r2_ui_test.mjs && node ../tests/click_tour.mjs && node ../tests/mobile_lan_test.mjs && node ../tests/topology_ui_test.mjs && node ../tests/theme_test.mjs && node ../tests/panel_test.mjs && node ../tests/gap_test.mjs && node ../tests/login_test.mjs && node ../tests/cards_test.mjs && node ../tests/web_readonly_test.mjs && node ../tests/language_test.mjs && node ../tests/live_updates_test.mjs && node ../tests/hibernate_test.mjs"
   },
   "dependencies": {
     "@fontsource-variable/fredoka": "^6.0.0",

@@ -586,7 +586,7 @@ await withUi(async page => {
   await cpu.locator('.card-charts').waitFor({ state: 'detached' })
 
   // The narrowest four-column layout, with three clusters at full load, four fans and some sensors missing.
-  await page.routeWebSocket('**/api/v1/stream', () => {})
+  await page.routeWebSocket('**/api/v1/stream*', () => {})
   await page.route('**/api/v1/history?*', async route => {
     const response = await route.fetch()
     const data = await response.json()
@@ -595,7 +595,7 @@ await withUi(async page => {
     data.series['gpu.power_w'] = [[now - 1, 50], [now, 100.1]]
     await route.fulfill({json: data})
   })
-  await page.route('**/api/v1/snapshot', async route => {
+  await page.route('**/api/v1/snapshot*', async route => {
     const data = structuredClone(s)
     data.device.core_types = ['E', 'P', 'S'].map((label, i) => ({ label, count: 6, level: 2 - i }))
     Object.assign(data.cpu, { per_core: Array(18).fill(1), util: 1, board_w: null, package_w: 111.3, temp_c: 100 })

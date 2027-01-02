@@ -104,7 +104,7 @@ export async function withUi(test) {
     page.on('crash', () => errors.push('renderer crash'))
     page.on('pageerror', e => { errors.push(e.message); if (process.env.VITALS_TEST_DEBUG) console.log('PAGEERROR', e.message) })
     page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()) })
-    const stream = page.waitForEvent('websocket', ws => ws.url().endsWith('/api/v1/stream'))
+    const stream = page.waitForEvent('websocket', ws => new URL(ws.url()).pathname === '/api/v1/stream')
     // The key stays with the tab, so later page.goto('/') calls are still the app.
     await page.goto('/?k=' + appKey)
     const ws = await stream

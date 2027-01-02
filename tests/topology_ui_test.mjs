@@ -31,8 +31,8 @@ await withUi(async page => {
   const real = await (await page.request.get('/api/v1/snapshot')).json()
   let machine = MACHINES[0]
   let hardware = null // { fans, battery }: overrides the fans / battery in the snapshot
-  await page.routeWebSocket('**/api/v1/stream', () => {})
-  await page.route('**/api/v1/snapshot', async route => {
+  await page.routeWebSocket('**/api/v1/stream*', () => {})
+  await page.route('**/api/v1/snapshot*', async route => {
     const data = structuredClone(real)
     data.device.chip = 'Apple ' + machine.name.split(' (')[0]
     data.device.core_types = machine.segs.map(([label, count, level]) => ({ label, name: NAMES[label], count, level }))

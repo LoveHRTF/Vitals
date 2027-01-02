@@ -30,7 +30,7 @@ Track **40+ metrics** across CPU, GPU, memory, power, temperature, fans, and dis
 
 Export as **CSV or JSON** for analysis, or use the **HTTP API** or **Prometheus** to integrate Vitals with your monitoring tools.
 
-Token-based access to device in network.
+Use a token to check readings from another device on your local network.
 
 <p align="center">
   <img width="1080" alt="Accessing Vitals hardware metrics over a local network" src="https://github.com/user-attachments/assets/64be20a5-3288-4113-94ea-dfb02a5590da">
@@ -44,6 +44,7 @@ Token-based access to device in network.
 
 [Download Vitals from Releases](https://github.com/LoveHRTF/Vitals/releases) or build it from source.
 
+Vitals reads SMART data directly from supported NVMe and ATA drives through macOS. No additional disk utilities are required.
 
 ## License
 

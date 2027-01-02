@@ -1,8 +1,8 @@
 import { tr, locale } from './i18n'
 import React, { useEffect, useLayoutEffect, useState } from 'react'
 import { api, setToken, setUnauthorizedHandler, token } from './api'
-import { About } from './components/About'
-import { ExpandedView } from './components/ExpandedChart'
+import { lazy, Suspense } from 'react'
+import { prepareSleep, restoreDashboard, restoreScroll } from './hibernate'
 import { Login } from './components/Login'
 import { Monitor } from './components/Monitor'
 import { TopBar } from './components/TopBar'
@@ -69,8 +69,8 @@ function Panel() {
 function Gauge() {
   const snapshot = useStore((s) => s.snapshot)
   const stop = (e: React.SyntheticEvent) => { e.stopPropagation(); e.preventDefault() }
-  const cpu = snapshot?.cpu?.util
-  const mem = snapshot?.mem
+  // The head names the Mac on show. CPU and memory are already the first cards below it.
+  const machine = snapshot?.device?.computer_name?.trim() || snapshot?.device?.product_name?.trim() || ''
   // In the app the window height follows the content: when the grid changes height, report the
   // content height to the native side, which clamps it to the screen. A manual window resize does
   // not trigger this, because one column of fixed-height cards keeps its height.
@@ -97,10 +97,7 @@ function Gauge() {
   return (<>
     <div className="panel-head gauge-head">
       <span className="brand">Vitals<span className="dot">.</span></span>
-      <span className="panel-summary">
-        {cpu != null && `CPU ${(cpu * 100).toFixed(0)}%`}
-        {mem?.used_gb != null && ` · ${tr('MEM', '内存')} ${mem.used_gb.toFixed(1)} GB`}
-      </span>
+      <span className="gauge-name">{machine}</span>
       <button className="icon-btn gauge-full" title={tr('Full window', '完整界面')} aria-label={tr('Full window', '完整界面')} onClick={leaveGauge}>
         <ExpandIcon />
       </button>
@@ -111,12 +108,23 @@ function Gauge() {
   </>)
 }
 
-export default function App() {
-  const { view, snapshot, setSnapshot, setConfig, config, auth, authInfo, setAuth } = useStore()
+const About = lazy(() => import('./components/About').then(m => ({ default: m.About })))
+const ExpandedView = lazy(() => import('./components/ExpandedChart').then(m => ({ default: m.ExpandedView })))
+const initialTop = restoreDashboard()
 
-  const device = auth === 'ok' ? snapshot?.device : undefined
-  const name = device?.computer_name?.trim()
-  const model = device?.product_name?.trim() || (device?.model !== 'Unknown' ? device?.model : '')
+export default function App() {
+  const view = useStore(s => s.view)
+  const expanded = useStore(s => s.expanded)
+  const config = useStore(s => s.config)
+  const auth = useStore(s => s.auth)
+  const authInfo = useStore(s => s.authInfo)
+  const ready = useStore(s => !!s.snapshot && !!s.config)
+  const { setSnapshot, setConfig, setAuth } = useStore.getState()
+  const name = useStore(s => !IN_APP && s.auth === 'ok' ? s.snapshot?.device.computer_name?.trim() : '')
+  const model = useStore(s => {
+    const device = !IN_APP && s.auth === 'ok' ? s.snapshot?.device : undefined
+    return device?.product_name?.trim() || (device?.model !== 'Unknown' ? device?.model : '')
+  })
   useEffect(() => {
     if (IN_APP) return
     // The floating window is titled by the Mac it shows: device name and model.
@@ -224,7 +232,7 @@ export default function App() {
   }, [auth, shown, setConfig])
   useEffect(() => {
     if (auth !== 'ok' || !shown) return
-    // The config is fetched once, then again whenever the rev in the polled snapshot differs from ours.
+    // The config is fetched once, then again whenever the rev in the live snapshot differs from ours.
     // The native menu's vitals-config event only makes this faster: the rev check also covers a lost
     // event, a failed request, and pages open on other devices.
     let fetching = false
@@ -233,33 +241,65 @@ export default function App() {
       fetching = true
       api.config().then(setConfig).catch(() => {}).finally(() => { fetching = false })
     }
+    let stopped = false
+    let lastStream = -Infinity
+    let polling = false
     const onSnapshot = (snap: Parameters<typeof setSnapshot>[0]) => {
-      setSnapshot(snap)
-      const have = useStore.getState().config
-      if (snap?.config_rev != null && (!have || have.rev !== snap.config_rev)) refreshConfig()
+      if (stopped || !snap) return
+      const state = useStore.getState()
+      if (state.snapshot?.ts_ms !== snap.ts_ms) setSnapshot(snap)
+      if (snap.config_rev != null && state.config?.rev !== snap.config_rev) refreshConfig()
     }
-    api.snapshot().then(onSnapshot).catch(() => {})
+    // One update per sample. HTTP bootstraps the page and takes over on a
+    // disconnected or stalled socket. A late HTTP reply cannot roll back a frame.
+    const poll = async () => {
+      const started = performance.now()
+      if (polling || (useStore.getState().wsConnected && started - lastStream < sampleInterval() * 1000 + 1500)) return
+      polling = true
+      try {
+        const snap = await api.snapshot()
+        if (lastStream < started) onSnapshot(snap)
+      } catch { /* retry on the next tick */ }
+      finally { polling = false }
+    }
+    void poll()
     refreshConfig()
     window.addEventListener('vitals-config', refreshConfig)
-    startWs()
-    // The snapshot changes once per sample, so poll at the sampling interval.
-    let timer: ReturnType<typeof setTimeout>
-    const poll = () => {
-      api.snapshot().then(onSnapshot).catch(() => {})
-      timer = setTimeout(poll, sampleInterval() * 1000)
-    }
-    timer = setTimeout(poll, sampleInterval() * 1000)
-    // A shorter interval must not wait out the rest of a long one.
+    startWs(snap => {
+      lastStream = performance.now()
+      onSnapshot(snap)
+    })
+    let timer = setInterval(poll, sampleInterval() * 1000)
     const unsubscribe = useStore.subscribe((s, prev) => {
       if (s.config?.sample_interval_s === prev.config?.sample_interval_s) return
-      clearTimeout(timer)
-      timer = setTimeout(poll, sampleInterval() * 1000)
+      clearInterval(timer)
+      timer = setInterval(poll, sampleInterval() * 1000)
     })
-    return () => { clearTimeout(timer); unsubscribe(); stopWs(); window.removeEventListener('vitals-config', refreshConfig) }
+    return () => {
+      stopped = true
+      clearInterval(timer)
+      unsubscribe()
+      stopWs()
+      window.removeEventListener('vitals-config', refreshConfig)
+    }
   }, [setSnapshot, setConfig, auth, shown])
 
+  useEffect(() => {
+    if (!IN_APP || IS_COMPACT) return
+    window.addEventListener('vitals-sleep', prepareSleep)
+    return () => window.removeEventListener('vitals-sleep', prepareSleep)
+  }, [])
+  const pendingTop = React.useRef(initialTop)
   // The monitor and settings views share one scroll container: start each view at the top
-  useEffect(() => { document.querySelector('.app > .main')?.scrollTo(0, 0) }, [view])
+  useEffect(() => {
+    if (!ready || !pendingTop.current) return
+    const top = pendingTop.current
+    pendingTop.current = 0
+    return restoreScroll(top)
+  }, [ready, view])
+  useLayoutEffect(() => {
+    document.querySelector('.app > .main')?.scrollTo(0, 0)
+  }, [view])
 
   return (
     <AppErrorBoundary>
@@ -269,9 +309,9 @@ export default function App() {
         <HelperPrompt />
         <div className="main">
           {view === 'monitor' && <Monitor />}
-          {view === 'about' && <About />}
+          {view === 'about' && <Suspense fallback={null}><About /></Suspense>}
         </div>
-        <ExpandedView />
+        {expanded && <Suspense fallback={null}><ExpandedView /></Suspense>}
       </>)}
     </div>
     </AppErrorBoundary>

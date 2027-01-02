@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use rusqlite::{params, Connection};
 
-use crate::types::{Annotation, Frame};
+use crate::types::{Annotation, Snapshot};
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS samples_1s (
@@ -256,6 +256,14 @@ const HISTORY_TIERS: [(u32, &str); 3] = [
            AND NOT EXISTS (SELECT 1 FROM samples_1m WHERE ts >= f.ts AND ts < f.ts + 300)"),
 ];
 
+fn read_json<T: serde::de::DeserializeOwned + Default>(row: &rusqlite::Row<'_>, col: usize) -> rusqlite::Result<T> {
+    use rusqlite::types::ValueRef;
+    Ok(match row.get_ref(col)? {
+        ValueRef::Text(bytes) | ValueRef::Blob(bytes) => serde_json::from_slice(bytes).unwrap_or_default(),
+        _ => T::default(),
+    })
+}
+
 impl Db {
     pub fn open(path: &Path) -> anyhow::Result<Self> {
         let conn = Connection::open(path)?;
@@ -276,7 +284,7 @@ impl Db {
         Ok(Self { conn: Mutex::new(conn) })
     }
 
-    pub fn insert_sample(&self, ts_s: i64, f: &Frame) -> anyhow::Result<()> {
+    pub fn insert_sample(&self, ts_s: i64, f: &Snapshot) -> anyhow::Result<()> {
         let conn = self.conn.lock().unwrap();
         let per_core = serde_json::to_string(&f.cpu.per_core)?;
         let temps = serde_json::to_string(&f.temps)?;
@@ -334,7 +342,7 @@ impl Db {
                 f.battery.as_ref().and_then(|b| b.pct).unwrap_or(nan),
                 charging,
                 rpm[0],
-                f.selfmon.cpu_pct, f.selfmon.rss_mb,
+                f.selfmon.cpu_pct, f.selfmon.mem_mb(),
                 f.cpu.load[0], f.cpu.load[1], f.cpu.load[2],
                 f.cpu.freq_p_mhz.unwrap_or(nan), f.cpu.freq_e_mhz.unwrap_or(nan), f.cpu.throttled as i32,
                 f.cpu.proc_count as i64, f.cpu.thread_count as i64,
@@ -403,66 +411,67 @@ impl Db {
             );
             let mut stmt = conn.prepare(&sql)?;
             let mut rows = stmt.query(params![from, to])?;
-            let mut buckets: Vec<(i64, Vec<f64>)> = Vec::new();
+            // Stream each result directly into its final series, including duplicate
+            // requested keys only once in the output map.
+            let mut columns = vec![Vec::new(); col_series.len()];
             while let Some(row) = rows.next()? {
-                let bts: i64 = row.get(0)?;
-                let mut vals = Vec::with_capacity(col_series.len());
-                for i in 0..col_series.len() {
-                    let v: Option<f64> = row.get(i + 1)?;
-                    vals.push(v.unwrap_or(f64::NAN));
+                let ts = row.get(0)?;
+                for (i, column) in columns.iter_mut().enumerate() {
+                    let value: Option<f64> = row.get(i + 1)?;
+                    column.push((ts, value.unwrap_or(f64::NAN)));
                 }
-                buckets.push((bts, vals));
             }
-            for (i, s) in col_series.iter().enumerate() {
-                out.insert(
-                    s.to_string(),
-                    buckets.iter().map(|(ts, vals)| (*ts, vals[i])).collect(),
-                );
-            }
+            out.extend(col_series.into_iter().cloned().zip(columns));
         }
 
         if !blob_series.is_empty() {
-            let mut stmt = conn.prepare(&format!("{} ORDER BY ts", samples("per_core, temps, disks")))?;
+            // Select only required JSON columns. Decode a retained row once for all its
+            // cores, sensors and disks, then drop it before advancing the cursor.
+            enum Field<'a> { Core(usize), Temp(&'a str), Disk(&'a str, usize) }
+            #[derive(serde::Deserialize)]
+            struct Reading { name: String, temp_c: Option<f64> }
+            let mut fields = Vec::new();
+            let mut columns = ["NULL"; 3];
+            for name in blob_series {
+                let field = if let Some(core) = name.strip_prefix("cpu.core.") {
+                    let Ok(i) = core.parse() else { continue };
+                    columns[0] = "per_core";
+                    Field::Core(i)
+                } else if let Some(sensor) = name.strip_prefix("temp.") {
+                    columns[1] = "temps";
+                    Field::Temp(sensor)
+                } else if let Some((bsd, dir)) = crate::store::ring::disk_series(name) {
+                    columns[2] = "disks";
+                    Field::Disk(bsd, usize::from(dir == "write_mbs"))
+                } else {
+                    continue;
+                };
+                fields.push((name, field, Vec::new()));
+            }
+            let mut stmt = conn.prepare(&format!("{} ORDER BY ts", samples(&columns.join(", "))))?;
             let mut rows = stmt.query(params![from, to])?;
-            // Blob columns can be NULL (rows older than the column), so read them as Option; otherwise one NULL row
-            // fails the whole query. Downsample while reading, so that the JSON of the whole window is not held in
-            // memory; the first row has no predecessor and is always kept.
-            let mut sampled = Vec::new();
             let mut last = None;
             while let Some(row) = rows.next()? {
                 let ts: i64 = row.get(0)?;
                 if last.is_some_and(|prev| ts.saturating_sub(prev) < step) {
                     continue;
                 }
-                let pc: Option<String> = row.get(2)?;
-                let tp: Option<String> = row.get(3)?;
-                let dk: Option<String> = row.get(4)?;
-                sampled.push((ts, pc.unwrap_or_default(), tp.unwrap_or_default(), dk.unwrap_or_default()));
                 last = Some(ts);
-            }
-            for s in &blob_series {
-                let mut vals = Vec::new();
-                if let Some(idx) = s.strip_prefix("cpu.core.") {
-                    if let Ok(i) = idx.parse::<usize>() {
-                        for (ts, pc, _, _) in &sampled {
-                            let arr: Vec<f64> = serde_json::from_str(pc).unwrap_or_default();
-                            vals.push((*ts, arr.get(i).copied().unwrap_or(f64::NAN)));
-                        }
-                    }
-                } else if let Some((bsd, field)) = crate::store::ring::disk_series(s) {
-                    let idx = if field == "read_mbs" { 0 } else { 1 };
-                    for (ts, _, _, dk) in &sampled {
-                        let map: BTreeMap<String, [f64; 2]> = serde_json::from_str(dk).unwrap_or_default();
-                        vals.push((*ts, map.get(bsd).map(|v| v[idx]).unwrap_or(f64::NAN)));
-                    }
-                } else if let Some(tname) = s.strip_prefix("temp.") {
-                    for (ts, _, tp, _) in &sampled {
-                        let arr: Vec<serde_json::Value> = serde_json::from_str(tp).unwrap_or_default();
-                        let v = arr.iter().find(|v| v["name"].as_str() == Some(tname)).and_then(|v| v["temp_c"].as_f64()).unwrap_or(f64::NAN);
-                        vals.push((*ts, v));
-                    }
+                // A NULL is expected for columns missing from older samples.
+                let cores: Vec<f64> = read_json(row, 2)?;
+                let temps: Vec<Reading> = read_json(row, 3)?;
+                let disks: BTreeMap<String, [f64; 2]> = read_json(row, 4)?;
+                for (_, field, values) in &mut fields {
+                    let value = match *field {
+                        Field::Core(i) => cores.get(i).copied(),
+                        Field::Temp(name) => temps.iter().find(|t| t.name == name).and_then(|t| t.temp_c),
+                        Field::Disk(bsd, i) => disks.get(bsd).map(|rates| rates[i]),
+                    };
+                    values.push((ts, value.unwrap_or(f64::NAN)));
                 }
-                out.insert(s.to_string(), vals);
+            }
+            for (name, _, values) in fields {
+                out.insert(name.clone(), values);
             }
         }
 
@@ -536,7 +545,7 @@ mod tests {
         let now = chrono::Utc::now().timestamp() / 300 * 300;
         let names = ["cpu.util".into(), "cpu.core.0".into()];
         for (ts, util) in [(now - 2 * 86400, 0.25), (now - 3600, 0.75)] {
-            let mut f = Frame::default();
+            let mut f = Snapshot::default();
             f.cpu.util = util;
             f.cpu.per_core = vec![util];
             db.insert_sample(ts, &f).unwrap();
@@ -577,7 +586,7 @@ mod tests {
         db.conn.lock().unwrap().execute(
             "INSERT INTO samples_1m(ts, cpu_util) VALUES (?1, 0.25)", [t],
         ).unwrap();
-        let mut f = Frame::default();
+        let mut f = Snapshot::default();
         f.cpu.util = 0.75;
         f.cpu.package_w = Some(2.5);
         db.insert_sample(t + 60, &f).unwrap();
@@ -593,7 +602,7 @@ mod tests {
     fn chip_power_matches_live_missing_zero_and_partial_readings() {
         let db = Db::open(Path::new(":memory:")).unwrap();
         let t = chrono::Utc::now().timestamp() / 60 * 60 - 60;
-        let mut frames = vec![Frame::default(); 5];
+        let mut frames = vec![Snapshot::default(); 5];
         frames[1].ane.power_w = Some(1.0);
         frames[2].cpu.package_w = Some(0.0);
         frames[3].gpu.power_w = Some(2.0);
@@ -621,7 +630,7 @@ mod tests {
         let t = chrono::Utc::now().timestamp() / 60 * 60 - 120;
         let names = ["fan.rpm".into(), "fan.0.rpm".into(), "fan.1.rpm".into()];
         db.conn.lock().unwrap().execute("INSERT INTO samples_1s(ts,fan_rpm) VALUES (?1,990)", [t]).unwrap();
-        let mut f = Frame::default();
+        let mut f = Snapshot::default();
         f.fans.push(FanMetrics { name: "Fan 1".into(), rpm: 0 });
         db.insert_sample(t + 1, &f).unwrap();
         f.fans[0].rpm = 1240;
@@ -648,10 +657,33 @@ mod tests {
     }
 
     #[test]
+    fn history_handles_mixed_columns_and_legacy_sensor_rows() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let ts = chrono::Utc::now().timestamp();
+        db.conn.lock().unwrap().execute(
+            "INSERT INTO samples_1s(ts,per_core,temps,disks) VALUES (?1,?2,?3,?4)",
+            params![ts, "[0.25,0.75]", r#"[{"name":"die","temp_c":51},{"name":"fan","temp_c":null}]"#,
+                r#"{"disk0":[14.0,3.5]}"#],
+        ).unwrap();
+        let groups = [
+            (vec!["cpu.core.0", "cpu.core.1"], vec![0.25, 0.75]),
+            (vec!["disk.disk0.write_mbs", "disk.disk0.read_mbs"], vec![3.5, 14.0]),
+            (vec!["temp.die", "disk.disk0.write_mbs", "cpu.core.1"], vec![51.0, 3.5, 0.75]),
+        ];
+        for (names, values) in groups {
+            let series = names.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+            let (_, result) = db.query_history(&series, ts, ts + 1, None).unwrap();
+            for (name, value) in names.iter().zip(values) {
+                assert_eq!(result[*name], [(ts, value)]);
+            }
+        }
+    }
+
+    #[test]
     fn history_keeps_first_blob_sample_and_respects_step() {
         let db = Db::open(Path::new(":memory:")).unwrap();
         let now = chrono::Utc::now().timestamp();
-        let mut frame = Frame::default();
+        let mut frame = Snapshot::default();
         frame.cpu.per_core = vec![0.25];
         for t in now - 2..=now {
             db.insert_sample(t, &frame).unwrap();

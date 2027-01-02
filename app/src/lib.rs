@@ -17,8 +17,12 @@ static SERVER_READY: AtomicBool = AtomicBool::new(false);
 /// Why the server last failed to start (for example, the port is taken). Shown on the splash page.
 static SERVER_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
+static SERVER: std::sync::Mutex<std::sync::Weak<vitalsd::api::AppState>> =
+    std::sync::Mutex::new(std::sync::Weak::new());
+
 fn server_port() -> u16 {
-    vitalsd::Config::load().port
+    SERVER.lock().unwrap().upgrade()
+        .map_or(0, |server| server.bound_port.load(Ordering::Acquire))
 }
 
 /// One random key per launch. The server opens its settings routes only to requests that carry it;
@@ -31,6 +35,7 @@ fn app_key() -> &'static str {
 /// Minimal HTTP client for the in-process server. Loopback requests need no token.
 fn http(method: &str, path: &str, body: Option<&str>) -> Result<String, String> {
     let port = server_port();
+    if port == 0 { return Err("listener not ready".into()); }
     let mut stream = std::net::TcpStream::connect(format!("127.0.0.1:{}", port)).map_err(|e| e.to_string())?;
     let timeout = Some(std::time::Duration::from_secs(3));
     stream.set_read_timeout(timeout).map_err(|e| e.to_string())?;
@@ -94,11 +99,221 @@ fn autostart_installed() -> bool {
     vitalsd::service::is_installed()
 }
 
-fn show_main(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
-        let _ = w.set_focus();
+// Explicit hides can destroy the window. A minimized window keeps its Dock
+// entry and unloads only the page. Covering a window never triggers either.
+struct MainFrame {
+    position: tauri::PhysicalPosition<i32>,
+    size: tauri::PhysicalSize<u32>,
+    resume: String,
+}
+static MAIN_FRAME: std::sync::Mutex<Option<MainFrame>> = std::sync::Mutex::new(None);
+static MAIN_HIDDEN: std::sync::Mutex<Option<(std::time::Instant, bool)>> = std::sync::Mutex::new(None);
+static MINIMIZED_PAGE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+static BACKGROUND: AtomicBool = AtomicBool::new(false);
+
+// AppKit hides the application as a whole on Cmd-H, without closing the
+// window. Remember whether to restore the dashboard on Cmd-Tab as well.
+#[cfg(target_os = "macos")]
+fn mac_hidden() -> bool {
+    objc2::MainThreadMarker::new().is_some_and(|mtm| {
+        objc2_app_kit::NSApplication::sharedApplication(mtm).isHidden()
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn sync_app_visibility(app: &AppHandle) {
+    static HIDDEN: AtomicBool = AtomicBool::new(false);
+    let hidden = mac_hidden();
+    if HIDDEN.swap(hidden, Ordering::Relaxed) == hidden { return; }
+    if hidden {
+        if MAIN_HIDDEN.lock().unwrap().is_none()
+            && app.get_webview_window("main").is_some_and(|w| !w.is_minimized().unwrap_or(true))
+        {
+            RESTORE_ON_UNHIDE.store(true, Ordering::Relaxed);
+            *MAIN_HIDDEN.lock().unwrap() = Some((std::time::Instant::now(), false));
+        }
+    } else if RESTORE_ON_UNHIDE.swap(false, Ordering::Relaxed) {
+        *MAIN_HIDDEN.lock().unwrap() = None;
+        if BACKGROUND.load(Ordering::Relaxed) { show_main(app); }
     }
+}
+
+static RESTORE_ON_UNHIDE: AtomicBool = AtomicBool::new(false);
+
+fn window_url(label: &str, port: u16) -> tauri::Url {
+    let surface = match label {
+        PANEL => "panel=1&",
+        GAUGE => "gauge=1&",
+        _ => "",
+    };
+    format!("http://127.0.0.1:{port}/?{surface}app=1&k={}&v={}", app_key(), vitalsd::BUILD_ID).parse().expect("valid url")
+}
+
+// Relative HTTP and WS requests, including the watchdog, cannot discover a new
+// origin. Recreate the authenticated URL for every live surface, even hidden ones.
+fn follow_listener(app: &AppHandle) {
+    let port = server_port();
+    if port == 0 { return; }
+    for label in ["main", PANEL, GAUGE] {
+        if label == "main" && MINIMIZED_PAGE.lock().unwrap().is_some() { continue; }
+        if let Some(window) = app.get_webview_window(label) {
+            if window.url().is_ok_and(|u| u.port_or_known_default() == Some(port)) { continue; }
+            if let Err(err) = window.navigate(window_url(label, port)) {
+                eprintln!("Could not move {label} to port {port}: {err}");
+            }
+        }
+    }
+}
+
+fn bind_main(window: &tauri::WebviewWindow, cfg: &vitalsd::Config) {
+    apply_window_theme(window, &cfg.theme, &cfg.color_scheme);
+    let app = window.app_handle().clone();
+    window.on_window_event(move |event| match event {
+        tauri::WindowEvent::ThemeChanged(appearance) => {
+            if let Some(main) = app.get_webview_window("main") {
+                let theme = WINDOW_THEME.lock().unwrap().clone();
+                paint_title_bar(&main, &theme, Some(*appearance));
+                refresh_dock_icon(&app);
+            }
+        }
+        tauri::WindowEvent::Focused(true) => {
+            if let Some(main) = app.get_webview_window("main") {
+                restore_minimized(&main);
+            }
+        }
+        // Closing the dashboard puts it away instead of quitting, the same as the floating window's
+        // close button: the app stays in the menu bar and "Open Vitals" or the Dock icon brings the
+        // window back. Hiding also starts the idle timer that retires the WebView.
+        tauri::WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            hide_main(&app);
+        }
+        _ => {}
+    });
+}
+
+fn create_main(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
+    let mut config = app.config().app.windows.iter().find(|c| c.label == "main").unwrap().clone();
+    let port = server_port();
+    if SERVER_READY.load(Ordering::Relaxed) && port != 0 {
+        let mut url = window_url("main", port);
+        if let Some(saved) = MAIN_FRAME.lock().unwrap().as_ref() {
+            url.set_fragment(Some(&saved.resume));
+        }
+        config.url = tauri::WebviewUrl::External(url);
+    }
+    let window = tauri::WebviewWindowBuilder::from_config(app, &config)?.build()?;
+    bind_main(&window, &vitalsd::Config::load());
+    if let Some(saved) = MAIN_FRAME.lock().unwrap().take() {
+        #[cfg(debug_assertions)]
+        eprintln!("Vitals: restoring dashboard");
+        let _ = window.set_size(saved.size);
+        if window.available_monitors().unwrap_or_default().iter().any(|monitor| {
+            let area = monitor.work_area();
+            let x = i64::from(saved.position.x) - i64::from(area.position.x);
+            let y = i64::from(saved.position.y) - i64::from(area.position.y);
+            x + i64::from(saved.size.width) > 64 && x + 64 < i64::from(area.size.width)
+                && y >= -32 && y + 32 < i64::from(area.size.height)
+        }) {
+            let _ = window.set_position(saved.position);
+        }
+    }
+    Ok(window)
+}
+
+fn show_main(app: &AppHandle) {
+    RESTORE_ON_UNHIDE.store(false, Ordering::Relaxed);
+    *MAIN_HIDDEN.lock().unwrap() = None;
+    let window = match app.get_webview_window("main") {
+        Some(window) => window,
+        None => match create_main(app) {
+            Ok(window) => window,
+            Err(err) => { eprintln!("Could not reopen dashboard: {err}"); return; }
+        },
+    };
+    BACKGROUND.store(false, Ordering::Relaxed);
+    if window.is_minimized().unwrap_or(false) { let _ = window.unminimize(); }
+    restore_minimized(&window);
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
+fn hide_main(app: &AppHandle) {
+    RESTORE_ON_UNHIDE.store(false, Ordering::Relaxed);
+    if let Some(main) = app.get_webview_window("main") {
+        if main.hide().is_ok() {
+            *MAIN_HIDDEN.lock().unwrap() = Some((std::time::Instant::now(), false));
+        }
+    }
+}
+
+fn restore_minimized(main: &tauri::WebviewWindow) {
+    let port = server_port();
+    if port == 0 { return; }
+    let resume = MINIMIZED_PAGE.lock().unwrap().take();
+    if let Some(saved) = resume {
+        let mut url = window_url("main", port);
+        url.set_fragment(Some(&saved));
+        if main.navigate(url).is_err() {
+            *MINIMIZED_PAGE.lock().unwrap() = Some(saved);
+        }
+    }
+}
+
+fn request_main_sleep(app: &AppHandle) {
+    let Some(main) = app.get_webview_window("main") else { return };
+    let minimized = main.is_minimized().unwrap_or(false);
+    let app_hidden = RESTORE_ON_UNHIDE.load(Ordering::Relaxed);
+    if !minimized && !app_hidden && main.is_visible().unwrap_or(false) {
+        *MAIN_HIDDEN.lock().unwrap() = None;
+        restore_minimized(&main);
+        return;
+    }
+    if MINIMIZED_PAGE.lock().unwrap().is_some() { return; }
+    {
+        let mut hidden = MAIN_HIDDEN.lock().unwrap();
+        if minimized && hidden.is_none() {
+            *hidden = Some((std::time::Instant::now(), false));
+        }
+        let Some((at, asked)) = hidden.as_mut() else { return };
+        if at.elapsed() < WINDOW_IDLE { return; }
+        // A transient edit, open menu or delayed script may veto this request.
+        // Recheck after another idle period, always requiring a fresh safe reply.
+        *at = std::time::Instant::now();
+        *asked = true;
+    }
+    let _ = main.eval("window.dispatchEvent(new Event('vitals-sleep'))");
+}
+
+fn sleep_main(app: &AppHandle, resume: &str) {
+    // An asynchronous reply may have raced with a reopen. Recheck on the UI thread.
+    if !matches!(*MAIN_HIDDEN.lock().unwrap(), Some((_, true))) { return; }
+    if resume.len() > 96 || resume.split(',').count() != 5
+        || !resume.split(',').all(|n| n.parse::<u64>().is_ok()) { return; }
+    let Some(window) = app.get_webview_window("main") else { return };
+    #[cfg(target_os = "macos")]
+    let app_hidden = RESTORE_ON_UNHIDE.load(Ordering::Relaxed) && mac_hidden();
+    #[cfg(not(target_os = "macos"))]
+    let app_hidden = false;
+    if window.is_minimized().unwrap_or(false) {
+        *MINIMIZED_PAGE.lock().unwrap() = Some(resume.into());
+        if window.navigate("about:blank".parse().unwrap()).is_err() {
+            *MINIMIZED_PAGE.lock().unwrap() = None;
+        }
+        *MAIN_HIDDEN.lock().unwrap() = None;
+        return;
+    }
+    if !app_hidden && window.is_visible().ok() != Some(false) { return; }
+    let (Ok(position), Ok(size)) = (window.outer_position(), window.inner_size()) else { return };
+    *MAIN_FRAME.lock().unwrap() = Some(MainFrame { position, size, resume: resume.into() });
+    BACKGROUND.store(true, Ordering::Relaxed);
+    #[cfg(debug_assertions)]
+    eprintln!("Vitals: retiring dashboard");
+    if window.destroy().is_err() {
+        BACKGROUND.store(false, Ordering::Relaxed);
+        *MAIN_FRAME.lock().unwrap() = None;
+    }
+    *MAIN_HIDDEN.lock().unwrap() = None;
 }
 
 // Same order as the language picker in Settings.
@@ -172,6 +387,8 @@ fn apply_window_theme(window: &tauri::WebviewWindow, theme: &str, scheme: &str) 
 /// The event makes each page reload its config at once instead of on its next poll.
 fn apply_theme_everywhere(app: &AppHandle, theme: &str, scheme: &str) {
     let forced = forced_appearance(theme, scheme);
+    *WINDOW_THEME.lock().unwrap() = theme.to_string();
+    *WINDOW_SCHEME.lock().unwrap() = scheme.to_string();
     if let Some(window) = app.get_webview_window("main") {
         apply_window_theme(&window, theme, scheme);
         let _ = window.eval("window.dispatchEvent(new Event('vitals-config'))");
@@ -377,7 +594,9 @@ fn ensure_panel(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     if !SERVER_READY.load(Ordering::Relaxed) {
         return None;
     }
-    let url: tauri::Url = format!("http://127.0.0.1:{}/?panel=1&app=1&k={}&v={}", server_port(), app_key(), vitalsd::BUILD_ID).parse().ok()?;
+    let port = server_port();
+    if port == 0 { return None; }
+    let url = window_url(PANEL, port);
     let handle = app.clone();
     let window = tauri::WebviewWindowBuilder::new(app, PANEL, tauri::WebviewUrl::External(url))
         .title("Vitals")
@@ -427,15 +646,43 @@ fn panel_frame(icon: (f64, f64, f64, f64), work: (f64, f64, f64, f64), scale: f6
     (x.round(), y.round(), width.round(), height.round())
 }
 
+// Start the idle timer for prewarmed panels too. Only a focus loss should
+// debounce the tray click, so count an unused panel as idle from before that window.
+fn prewarm_panel(app: &AppHandle) {
+    if !BACKGROUND.load(Ordering::Relaxed) && app.get_webview_window(PANEL).is_none() && ensure_panel(app).is_some() {
+        *PANEL_HIDDEN_AT.lock().unwrap() = std::time::Instant::now().checked_sub(std::time::Duration::from_millis(350));
+    }
+}
+
+// Keep rapid menu clicks instant, then release the hidden WebView. The panel
+// holds no edits and toggle_panel recreates it on demand.
+fn release_idle_panel(app: &AppHandle) {
+    if !PANEL_HIDDEN_AT.lock().unwrap().is_some_and(|at| at.elapsed() >= WINDOW_IDLE) {
+        return;
+    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let mut hidden = PANEL_HIDDEN_AT.lock().unwrap();
+        if !hidden.is_some_and(|at| at.elapsed() >= WINDOW_IDLE) { return; }
+        *hidden = None;
+        drop(hidden);
+        if let Some(panel) = handle.get_webview_window(PANEL) {
+            if panel.is_visible().ok() == Some(false) { let _ = panel.destroy(); }
+        }
+    });
+}
+
 fn toggle_panel(app: &AppHandle, rect: tauri::Rect) {
     let Some(window) = ensure_panel(app) else { return };
     if window.is_visible().unwrap_or(false) {
         let _ = window.hide();
+        *PANEL_HIDDEN_AT.lock().unwrap() = Some(std::time::Instant::now());
         return;
     }
     if PANEL_HIDDEN_AT.lock().unwrap().is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(350)) {
         return;
     }
+    *PANEL_HIDDEN_AT.lock().unwrap() = None;
     // The tray reports physical pixels. If it ever reports logical ones, the panel screen's scale converts them.
     let fallback = window.scale_factor().unwrap_or(2.0);
     let position = rect.position.to_physical::<f64>(fallback);
@@ -485,7 +732,7 @@ fn gauge_height(wanted: f64, work_height: f64) -> f64 {
 
 /// A loaded page is most of what a window costs (60 MB and more for this one), so a floating window that has been
 /// put away for this long is destroyed. `ensure_gauge` makes it again, in the same place, when it is next opened.
-const GAUGE_IDLE: std::time::Duration = std::time::Duration::from_secs(60);
+const WINDOW_IDLE: std::time::Duration = std::time::Duration::from_secs(8);
 /// When "back to the full window" hid the floating window. None while it is open, or after it is destroyed.
 static GAUGE_PUT_AWAY: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 /// Position and size of the destroyed floating window, for the next one.
@@ -493,7 +740,7 @@ static GAUGE_FRAME: std::sync::Mutex<Option<(tauri::PhysicalPosition<i32>, tauri
 
 /// The tray thread calls this every 2 s.
 fn release_idle_gauge(app: &AppHandle) {
-    if !GAUGE_PUT_AWAY.lock().unwrap().is_some_and(|at| at.elapsed() >= GAUGE_IDLE) {
+    if !GAUGE_PUT_AWAY.lock().unwrap().is_some_and(|at| at.elapsed() >= WINDOW_IDLE) {
         return;
     }
     let handle = app.clone();
@@ -517,7 +764,9 @@ fn ensure_gauge(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     if !SERVER_READY.load(Ordering::Relaxed) {
         return None;
     }
-    let url: tauri::Url = format!("http://127.0.0.1:{}/?gauge=1&app=1&k={}&v={}", server_port(), app_key(), vitalsd::BUILD_ID).parse().ok()?;
+    let port = server_port();
+    if port == 0 { return None; }
+    let url = window_url(GAUGE, port);
     let window = tauri::WebviewWindowBuilder::new(app, GAUGE, tauri::WebviewUrl::External(url))
         .title("Vitals")
         .inner_size(GAUGE_W, GAUGE_H)
@@ -566,9 +815,7 @@ fn ensure_gauge(app: &AppHandle) -> Option<tauri::WebviewWindow> {
 fn show_gauge(app: &AppHandle) {
     let Some(window) = ensure_gauge(app) else { return };
     *GAUGE_PUT_AWAY.lock().unwrap() = None;
-    if let Some(main) = app.get_webview_window("main") {
-        let _ = main.hide();
-    }
+    hide_main(app);
     let _ = window.show();
     let _ = window.set_focus();
 }
@@ -600,9 +847,11 @@ fn run_page_action(app: &AppHandle, from: &str, action: &str) {
     if from == PANEL {
         if let Some(panel) = app.get_webview_window(PANEL) {
             let _ = panel.hide();
+            *PANEL_HIDDEN_AT.lock().unwrap() = Some(std::time::Instant::now());
         }
     }
     match action {
+        action if from == "main" && action.starts_with("sleep/") => sleep_main(app, &action[6..]),
         "open" => show_main(app),
         "quit" => app.exit(0),
         "gauge" => show_gauge(app),
@@ -669,6 +918,14 @@ fn apply_panel_material(panel: &tauri::WebviewWindow, theme: &str) {
 
 pub fn run() {
     let startup_language = serde_json::json!(vitalsd::Config::load().language);
+    let background = std::env::args().any(|arg| arg == "--serve");
+    BACKGROUND.store(background, Ordering::Relaxed);
+    let mut context = tauri::generate_context!();
+    if background {
+        for window in &mut context.config_mut().app.windows {
+            if window.label == "main" { window.create = false; }
+        }
+    }
     tauri::Builder::default()
         // Page → native actions (see run_page_action). The main window comes from tauri.conf.json and cannot take
         // its own navigation callback, so a plugin intercepts /__panel/<action> on every window.
@@ -686,10 +943,15 @@ pub fn run() {
         )
         .setup(|app| {
             // The vitalsd server runs in-process and is restarted if it fails, so a crash does not leave a dead port.
-            let port = server_port();
+            let port = vitalsd::Config::load().port;
             std::thread::spawn(move || {
                 loop {
-                    let opts = vitalsd::ServeOpts { port, lan: false, bind: None, token: None, require_token: false, app_key: Some(app_key().to_string()) };
+                    let opts = vitalsd::ServeOpts {
+                        port,
+                        app_key: Some(app_key().to_string()),
+                        on_state: Some(|state| *SERVER.lock().unwrap() = state),
+                        ..Default::default()
+                    };
                     match vitalsd::run_serve(opts) {
                         Ok(()) => break, // clean shutdown (ctrl-c): the app exits too
                         Err(e) => {
@@ -727,24 +989,10 @@ pub fn run() {
             app.manage(Menus { open_item, quit_item, sets: vec![app_set, tray_set] });
 
             if let Some(window) = app.get_webview_window("main") {
-                apply_window_theme(&window, &cfg.theme, &cfg.color_scheme);
-                let handle = window.clone();
-                window.on_window_event(move |event| match event {
-                    tauri::WindowEvent::ThemeChanged(appearance) => {
-                        let theme = WINDOW_THEME.lock().unwrap().clone();
-                        paint_title_bar(&handle, &theme, Some(*appearance));
-                        refresh_dock_icon(handle.app_handle());
-                    }
-                    // While the panel is enabled or the Dock icon is hidden, the app lives in the menu bar and closing
-                    // the main window only hides it. A destroyed window could not be brought back by "Open Vitals".
-                    tauri::WindowEvent::CloseRequested { api, .. }
-                        if PANEL_ON.load(Ordering::Relaxed) || !DOCK_ON.load(Ordering::Relaxed) =>
-                    {
-                        api.prevent_close();
-                        let _ = handle.hide();
-                    }
-                    _ => {}
-                });
+                bind_main(&window, &cfg);
+            } else {
+                *WINDOW_THEME.lock().unwrap() = cfg.theme.clone();
+                *WINDOW_SCHEME.lock().unwrap() = cfg.color_scheme.clone();
             }
             refresh_dock_icon(&handle);
             set_dock_icon_visible(&handle, cfg.dock_icon);
@@ -791,56 +1039,58 @@ pub fn run() {
                     // The panel window does not exist until the server is ready (open_when_server_is_ready).
                     let mut panel_on = false;
                     let mut applied = startup.clone();
+                    let mut window_port = port;
                     loop {
                         std::thread::sleep(std::time::Duration::from_secs(2));
+                        let app = handle.clone();
+                        let _ = handle.run_on_main_thread(move || request_main_sleep(&app));
                         release_idle_gauge(&handle);
-                        let config = http("GET", "/api/v1/config", None)
-                            .ok()
-                            .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok());
-                        if let Some(settings) = config.as_ref().and_then(Settings::from_json) {
-                            if settings != applied {
-                                applied = settings.clone();
-                                let handle2 = handle.clone();
-                                let _ = handle.run_on_main_thread(move || apply_settings(&handle2, &settings));
+                        release_idle_panel(&handle);
+                        let Some(server) = SERVER.lock().unwrap().upgrade() else { continue };
+                        let bound = server.bound_port.load(Ordering::Acquire);
+                        if bound != window_port && SERVER_READY.load(Ordering::Relaxed) {
+                            window_port = bound;
+                            if bound != 0 {
+                                let app = handle.clone();
+                                let _ = handle.run_on_main_thread(move || follow_listener(&app));
                             }
                         }
-                        // Panel switched on: create the window ahead of time so the first click has content. Off: destroy it.
-                        if let Some(want) = config.as_ref().and_then(|v| v["tray_popover"].as_bool()) {
-                            if want != panel_on {
-                                panel_on = want;
-                                PANEL_ON.store(want, Ordering::Relaxed);
-                                let _ = tray2.set_show_menu_on_left_click(!want);
-                                let handle2 = handle.clone();
-                                let _ = handle.run_on_main_thread(move || {
-                                    if want {
-                                        ensure_panel(&handle2);
-                                    } else if let Some(panel) = handle2.get_webview_window(PANEL) {
-                                        let _ = panel.destroy();
-                                    }
-                                });
-                            }
+                        let (settings, want, readout) = {
+                            let cfg = server.config.read().unwrap();
+                            let changed = applied.lang != cfg.language || applied.theme != cfg.theme
+                                || applied.scheme != cfg.color_scheme || applied.dock != cfg.dock_icon;
+                            (changed.then(|| Settings::from_config(&cfg)), cfg.tray_popover, cfg.tray_readout)
+                        };
+                        if let Some(settings) = settings {
+                            applied = settings.clone();
+                            let app = handle.clone();
+                            let _ = handle.run_on_main_thread(move || apply_settings(&app, &settings));
                         }
-                        let on = config.as_ref().and_then(|v| v["tray_readout"].as_bool());
-                        if on != readout_on {
-                            readout_on = on;
-                            if on == Some(false) {
+                        if want != panel_on {
+                            panel_on = want;
+                            PANEL_ON.store(want, Ordering::Relaxed);
+                            let _ = tray2.set_show_menu_on_left_click(!want);
+                            let app = handle.clone();
+                            let _ = handle.run_on_main_thread(move || {
+                                if want {
+                                    prewarm_panel(&app);
+                                } else if let Some(panel) = app.get_webview_window(PANEL) {
+                                    let _ = panel.destroy();
+                                }
+                            });
+                        }
+                        if readout_on != Some(readout) {
+                            readout_on = Some(readout);
+                            if !readout {
                                 last.clear();
                                 let _ = tray2.set_title(None::<&str>);
                             }
                         }
-                        if on != Some(true) {
-                            continue;
-                        }
-                        let body = match http("GET", "/api/v1/snapshot", None) {
-                            Ok(b) => b,
-                            Err(_) => continue,
+                        if !readout { continue; }
+                        let (cpu, mem) = {
+                            let snapshot = server.last_snapshot.lock().unwrap();
+                            (snapshot.cpu.util * 100.0, snapshot.mem.used_gb)
                         };
-                        let v: serde_json::Value = match serde_json::from_str(&body) {
-                            Ok(v) => v,
-                            Err(_) => continue,
-                        };
-                        let cpu = v["cpu"]["util"].as_f64().unwrap_or(0.0) * 100.0;
-                        let mem = v["mem"]["used_gb"].as_f64().unwrap_or(0.0);
                         let title = format!("CPU {:.0}% · MEM {:.0}G", cpu, mem);
                         if title != last {
                             last = title.clone();
@@ -867,9 +1117,17 @@ pub fn run() {
             uninstall_autostart,
             autostart_installed
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while running tauri application")
         .run(|app, event| {
+            // Retiring the last WebView must not terminate the tray/server. Explicit quit uses a code.
+            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = &event {
+                if BACKGROUND.load(Ordering::Relaxed) { api.prevent_exit(); }
+            }
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::MainEventsCleared = &event {
+                sync_app_visibility(app);
+            }
             // A click on the Dock icon brings the main window back.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {
@@ -935,10 +1193,11 @@ fn open_when_server_is_ready(app: AppHandle, port: u16, lang: Language) {
                 .ok()
                 .and_then(|body| serde_json::from_str::<serde_json::Value>(body).ok())
                 .is_some_and(|config| config.get("theme").is_some());
-            if ready {
+            if ready && server_port() != 0 {
                 break;
             }
-            let state = if answer.is_ok() { Startup::PortBusy } else { Startup::Starting };
+            let busy = answer.is_ok() || std::net::TcpStream::connect(("127.0.0.1", port)).is_ok();
+            let state = if busy { Startup::PortBusy } else { Startup::Starting };
             let error = SERVER_ERROR.lock().unwrap().clone();
             let status = startup_status(state, started.elapsed().as_secs(), error.as_deref(), port, lang);
             if status != shown {
@@ -955,15 +1214,14 @@ fn open_when_server_is_ready(app: AppHandle, port: u16, lang: Language) {
             // Cache-busting query string. WKWebView keeps a persistent data store and would serve a cached old
             // index.html after a restart. BUILD_ID changes with every build, so the URL misses the cache.
             if let Some(window) = handle.get_webview_window("main") {
-                let url: tauri::Url = format!("http://127.0.0.1:{}/?app=1&k={}&v={}", port, app_key(), vitalsd::BUILD_ID).parse().expect("valid url");
-                // Startup log line for "the window is blank" reports: how long the wait was and which page was left.
-                let from = window.url().map(|u| u.to_string()).unwrap_or_default();
-                eprintln!("Vitals: service ready after {:.1}s, main window {from} -> {url}", started.elapsed().as_secs_f64());
+                let url = window_url("main", server_port());
+                eprintln!("Vitals: service ready after {:.1}s", started.elapsed().as_secs_f64());
                 let _ = window.navigate(url);
             }
             if PANEL_ON.load(Ordering::Relaxed) {
-                ensure_panel(&handle);
+                prewarm_panel(&handle);
             }
+            #[cfg(debug_assertions)]
             replay_test_actions(&handle);
         });
     });
@@ -974,12 +1232,59 @@ fn open_when_server_is_ready(app: AppHandle, port: u16, lang: Language) {
 /// navigation → navigation callback → run_page_action). Each item is `action` or `window:action`; with no window,
 /// `full` belongs to the floating window and everything else to the main window. It shows that this path does not
 /// freeze where there is no Accessibility permission to click buttons. Leave the variable unset in normal use.
+#[cfg(debug_assertions)]
 fn replay_test_actions(app: &AppHandle) {
     let Ok(actions) = std::env::var("VITALS_TEST_ACTIONS") else { return };
     let app = app.clone();
     std::thread::spawn(move || {
         for action in actions.split(',').map(str::trim).filter(|a| !a.is_empty()) {
             std::thread::sleep(std::time::Duration::from_secs(3));
+            if let Some(port) = action.strip_prefix("port=").and_then(|s| s.parse::<u16>().ok()) {
+                if std::env::var_os("VITALS_HOME").is_some() {
+                    let result = set_config(serde_json::json!({ "port": port }));
+                    eprintln!("Vitals: test port {port} saved={}", result.is_ok());
+                }
+                continue;
+            }
+            if action == "origins" {
+                for label in ["main", PANEL, GAUGE] {
+                    if let Some(w) = app.get_webview_window(label) {
+                        if let Ok(url) = w.url() {
+                            eprintln!("Vitals: test page {label} {}", url.scheme());
+                            let surface = url.query_pairs().any(|(name, value)| name == label && value == "1");
+                            eprintln!("Vitals: test origin {label} {:?} surface={surface}", url.port_or_known_default());
+                        }
+                    }
+                }
+                continue;
+            }
+            if matches!(action, "hide" | "wake" | "wait" | "exit" | "apphide" | "unhide" | "close" | "minimize" | "restore" | "wake-surfaces") {
+                let handle = app.clone();
+                let command = action.to_owned();
+                let _ = app.run_on_main_thread(move || match command.as_str() {
+                    #[cfg(target_os = "macos")]
+                    "apphide" => { let _ = handle.hide(); }
+                    #[cfg(target_os = "macos")]
+                    "unhide" => { let _ = handle.show(); }
+                    "wake-surfaces" => {
+                        show_main(&handle);
+                        if let Some(panel) = ensure_panel(&handle) {
+                            if !panel.is_visible().unwrap_or(true) {
+                                *PANEL_HIDDEN_AT.lock().unwrap() = Some(std::time::Instant::now());
+                            }
+                        }
+                    }
+                    "minimize" => { if let Some(w) = handle.get_webview_window("main") { let _ = w.minimize(); } }
+                    "restore" => { if let Some(w) = handle.get_webview_window("main") { let _ = w.unminimize(); } }
+                    "hide" => hide_main(&handle),
+                    // Goes through CloseRequested, the same path as the window's own close button.
+                    "close" => { if let Some(main) = handle.get_webview_window("main") { let _ = main.close(); } }
+                    "wake" => show_main(&handle),
+                    "exit" => handle.exit(0),
+                    _ => {}
+                });
+                continue;
+            }
             let (label, action) = match action.split_once(':') {
                 Some((label, action)) => (label, action),
                 None => (if action == "full" { GAUGE } else { "main" }, action),

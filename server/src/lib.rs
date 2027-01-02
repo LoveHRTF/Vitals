@@ -29,17 +29,23 @@ pub struct ServeOpts {
     pub require_token: bool,
     /// See `AppState::app_key`.
     pub app_key: Option<String>,
+    /// The embedded menu bar can read status without repeatedly serializing the whole dashboard.
+    pub on_state: Option<fn(std::sync::Weak<api::AppState>)>,
 }
 
 impl Default for ServeOpts {
     fn default() -> Self {
-        Self { port: 8787, lan: false, bind: None, token: None, require_token: false, app_key: None }
+        Self { port: 8787, lan: false, bind: None, token: None, require_token: false, app_key: None, on_state: None }
     }
 }
 
 /// Blocks until the server fails or Ctrl-C.
 pub fn run_serve(opts: ServeOpts) -> anyhow::Result<()> {
+    // One sampler and a small set of HTTP clients share this runtime. Avoid a
+    // separate worker and allocator cache per CPU on high-core-count Macs.
+    let workers = std::thread::available_parallelism().map_or(4, |n| n.get().min(4));
     let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(workers)
         .enable_all()
         .build()?;
     rt.block_on(async move { api::serve(opts).await })

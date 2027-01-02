@@ -183,7 +183,8 @@ await withUi(async page => {
     await saved(() => row('main', 'freq').locator('.toggle').click())
     await openDashboard()
     const freq = page.locator('[data-card="freq"]')
-    await freq.waitFor()
+    await freq.scrollIntoViewIfNeeded()
+    await freq.locator('.spark-line').first().waitFor()
     assert.match(await freq.locator('.card-value').textContent(), /\d\.\d\d\s*GHz/)
     assert.ok(await freq.locator('.spark-line').count() >= 1)
     const noGrip = await page.evaluate(() => [...document.querySelectorAll('.grid-item [data-card]')]
@@ -254,8 +255,12 @@ await withUi(async page => {
     // Read-only: a click on a card does not expand it
     await page.locator('[data-card="power"]').click()
     assert.equal(await page.locator('.modal').count(), 0)
-    // Top row: name, one-line summary, back to the full window
-    assert.match(await page.locator('.gauge-head .panel-summary').textContent(), /CPU \d+% · MEM [\d.]+ GB/)
+    // Top row: the Mac's name, back to the full window. CPU and memory are the cards below, so the
+    // head no longer repeats them.
+    const head = (await page.locator('.gauge-head .gauge-name').textContent()).trim()
+    assert.ok(head.length > 0, 'the head names the Mac')
+    assert.ok(!/CPU|MEM/.test(head), 'the head does not repeat the readings')
+    assert.equal(await page.locator('.gauge-head .panel-summary').count(), 0)
     assert.equal(await page.locator('.gauge-head .gauge-full').getAttribute('aria-label'), 'Full window')
   }
   {

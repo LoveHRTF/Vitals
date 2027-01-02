@@ -170,6 +170,12 @@ impl CollectorSet {
 
     /// Samples one tick. `dt` is the time since the previous tick in seconds; `power_state` is the shared powermetrics state.
     pub fn sample(&mut self, dt: f64, power_state: &Mutex<PowerState>) -> SampledParts {
+        // Tokio workers outlive individual samples. Drain CoreWLAN/Foundation temporaries
+        // on the calling thread, before returning owned Rust values to the async loop.
+        objc2::rc::autoreleasepool(|_| self.sample_inner(dt, power_state))
+    }
+
+    fn sample_inner(&mut self, dt: f64, power_state: &Mutex<PowerState>) -> SampledParts {
         let mut diags = Vec::new();
         let trace = std::env::var("VITALS_TRACE").is_ok();
 
@@ -204,7 +210,7 @@ impl CollectorSet {
         let fans_known: Option<Vec<FanMetrics>> = smc.fans.clone().or_else(crate::collectors::power::helper_fans);
         // Some(empty): SMC reports FNum = 0 → a fanless machine, whatever the model.
         let smc_fanless = matches!(&fans_known, Some(v) if v.is_empty());
-        let mut fans = fans_known.unwrap_or_default();
+        let fans = fans_known.unwrap_or_default();
         diags.push(if self.smc.available {
             let detail = if smc_cpu_temps.is_empty() {
                 self.smc.detail.clone()
@@ -300,7 +306,7 @@ impl CollectorSet {
 
         if trace { eprintln!("[trace] ssd.sample"); }
         let mut ssds = self.ssd.sample();
-        // Without smartctl (the system_profiler fallback) there is no disk temperature. For the internal disk,
+        // Basic system_profiler records lack temperature. For the internal disk,
         // use the HID NAND sensor, which measures the flash of the internal SSD. Only when there is exactly one
         // internal disk and it has no SMART temperature.
         if let Some(nand) = group_max("nand") {
@@ -329,7 +335,8 @@ impl CollectorSet {
         });
 
         if trace { eprintln!("[trace] selfmon.sample"); }
-        let selfmon = self.selfmon.sample(dt);
+        let mut selfmon = self.selfmon.sample(dt);
+        selfmon.webkit_mb = self.proc.webkit_mb;
         diags.push(CollectorDiag { name: "self".into(), status: "ok".into(), detail: format!("cpu={:.1}% rss={:.0}MB", selfmon.cpu_pct, selfmon.rss_mb) });
 
         // No fan reading means no fan data: the front end then shows no fan card. Nothing is estimated.
